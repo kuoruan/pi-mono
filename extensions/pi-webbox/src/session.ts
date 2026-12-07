@@ -1,0 +1,129 @@
+/**
+ * One extension load: the catalog it built, the tools it registered and the
+ * provider each of those tools is bound to.
+ *
+ * Registration has no undo, so a `/webbox` save can ask for a different tool
+ * set than the session has. The session records what was actually applied, and
+ * the tools and their schema read the binding from here — a save that keeps the
+ * tool set updates it in place, a save that changes the set does not, and
+ * `/webbox status` prints both.
+ */
+
+import type { PageFetcher, ProviderCatalog } from "#src/catalog/types.ts";
+import type { WebToolsConfig } from "#src/config/schema.ts";
+import type { ActiveProvider, ProviderTool, ToolScope } from "#src/config/slots.ts";
+import { activeProviderOf, isSlotEnabled, resolveToolScope } from "#src/config/slots.ts";
+import type { InterceptorChain } from "#src/fetch/interceptors/index.ts";
+import { systemPageFetcher } from "#src/fetch/page.ts";
+
+/** The provider each registered tool uses, with the tier that decided it. */
+export interface SessionProviders {
+  search?: ActiveProvider;
+  fetch?: ActiveProvider;
+}
+
+export interface WebboxSession {
+  readonly catalog: ProviderCatalog;
+  /**
+   * The one way this load reaches the network. Carried rather than imported, so
+   * a load — or a test — can hand every provider its own transports.
+   */
+  readonly pageFetcher: PageFetcher;
+  /**
+   * The interceptor chain this load built. A value, like the catalog: a second
+   * load cannot change which specialists the first one consults.
+   */
+  readonly interceptors: InterceptorChain;
+  /** The tool set this load registered. Fixed for the life of the load. */
+  readonly scope: ToolScope;
+  /** The provider behind each tool; a same-set save updates this. */
+  providers: SessionProviders;
+}
+
+/**
+ * Reads the bindings out of an already-resolved scope: the session resolves the
+ * slots once, and every later question — which tool is enabled, which provider
+ * backs it — is answered from that one result.
+ *
+ * @param scope - The resolved slots.
+ * @returns The provider behind each slot that has one.
+ */
+function bindingsOf(scope: ToolScope): SessionProviders {
+  return { search: activeProviderOf(scope.search), fetch: activeProviderOf(scope.fetch) };
+}
+
+/** What a config, once resolved, would change about the running load. */
+export interface SessionChange {
+  /**
+   * The registered tool set differs. Registration has no undo, so only a
+   * restart can apply this.
+   */
+  toolsChanged: boolean;
+  /** A tool that would stay registered points at a different provider. */
+  bindingsChanged: boolean;
+}
+
+/**
+ * Compares one load with the slots a config resolves to, keeping the two
+ * changes apart: a save that only moves a binding applies now, and one that
+ * changes the tool set does not. Both commands report from this, so the rule
+ * lives in one place.
+ *
+ * @param session - The load in effect.
+ * @param next - The slots the config on disk resolves to.
+ * @returns Whether the tool set changes, and whether a binding does.
+ */
+export function sessionChange(session: WebboxSession, next: ToolScope): SessionChange {
+  const providers = bindingsOf(next);
+  const moved = (tool: ProviderTool): boolean =>
+    isSlotEnabled(next[tool]) && providers[tool]?.name !== session.providers[tool]?.name;
+  return {
+    toolsChanged:
+      isSlotEnabled(session.scope.search) !== isSlotEnabled(next.search) ||
+      isSlotEnabled(session.scope.fetch) !== isSlotEnabled(next.fetch),
+    bindingsChanged: moved("search") || moved("fetch"),
+  };
+}
+
+/** What a load may lend the session instead of the production network. */
+export interface SessionOptions {
+  /** The interceptor chain this load consults. */
+  interceptors: InterceptorChain;
+  /** The page fetcher every provider in this load will use. */
+  pageFetcher?: PageFetcher;
+}
+
+/**
+ * Creates the session for one extension load.
+ *
+ * @param catalog - The providers this load found.
+ * @param config - The config on disk at load time.
+ * @param options - The interceptor chain to consult, and the fetcher to lend
+ *   (the system one by default).
+ * @returns The session, with the tool set and bindings the config asks for.
+ */
+export function createSession(
+  catalog: ProviderCatalog,
+  config: WebToolsConfig,
+  options: SessionOptions,
+): WebboxSession {
+  const scope = resolveToolScope(catalog, config);
+  return {
+    catalog,
+    pageFetcher: options.pageFetcher ?? systemPageFetcher,
+    interceptors: options.interceptors,
+    scope,
+    providers: bindingsOf(scope),
+  };
+}
+
+/**
+ * Moves a running session's bindings to a saved config. The registered tool set
+ * cannot change, so a caller must only reach here when the set is unchanged.
+ *
+ * @param session - The session to update.
+ * @param config - The config that was just written.
+ */
+export function bindSession(session: WebboxSession, config: WebToolsConfig): void {
+  session.providers = bindingsOf(resolveToolScope(session.catalog, config));
+}

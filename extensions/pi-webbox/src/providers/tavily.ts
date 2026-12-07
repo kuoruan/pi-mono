@@ -1,0 +1,117 @@
+import type {
+  FetchContext,
+  FetchResponse,
+  FullProvider,
+  ProviderCredentials,
+  SearchContext,
+  SearchResponse,
+  SearchResult,
+} from "#src/catalog/types.ts";
+import { emptyContentError, readApiJson } from "#src/support/http.ts";
+
+const TAVILY_API_URL = "https://api.tavily.com/search";
+const TAVILY_EXTRACT_API_URL = "https://api.tavily.com/extract";
+const TAVILY_API_KEY_ENV_VAR = "TAVILY_API_KEY";
+export const TAVILY_PROVIDER_META = {
+  name: "tavily",
+  label: "Tavily",
+  capabilities: { search: true, fetch: true },
+  connection: { apiKey: { required: true, env: [TAVILY_API_KEY_ENV_VAR] } },
+  create: (creds: ProviderCredentials) => new TavilyProvider(creds.apiKey ?? ""),
+} as const;
+
+interface TavilyRawResult {
+  title?: string;
+  url?: string;
+  content?: string;
+}
+
+interface TavilyRawResponse {
+  results?: TavilyRawResult[];
+  detail?: string;
+  error?: string;
+}
+
+interface TavilyExtractResult {
+  url?: string;
+  raw_content?: string;
+}
+
+/** An extract request for one URL that Tavily could not read. */
+interface TavilyFailedResult {
+  url?: string;
+  error?: string;
+}
+
+interface TavilyExtractResponse {
+  results?: TavilyExtractResult[];
+  failed_results?: TavilyFailedResult[];
+}
+
+function normalizeTavilyResults(results: TavilyRawResult[]): SearchResult[] {
+  return results.map((r) => ({
+    title: r.title ?? "",
+    url: r.url ?? "",
+    snippet: r.content ?? "",
+  }));
+}
+
+export class TavilyProvider implements FullProvider {
+  readonly name = TAVILY_PROVIDER_META.name;
+  readonly label = TAVILY_PROVIDER_META.label;
+
+  constructor(private readonly apiKey: string) {}
+
+  async search(query: string, context: SearchContext): Promise<SearchResponse> {
+    const { maxResults, signal } = context;
+    const res = await fetch(TAVILY_API_URL, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        api_key: this.apiKey,
+        query,
+        max_results: maxResults,
+      }),
+      signal,
+    });
+
+    const raw = await readApiJson<TavilyRawResponse>(res, this.label, "Search");
+    return { results: normalizeTavilyResults(raw.results ?? []) };
+  }
+
+  async fetch(url: string, _raw: boolean, context: FetchContext): Promise<FetchResponse> {
+    const { signal } = context;
+    // Bearer header per current Tavily docs. Existing search() above still
+    // sends `api_key` in body (legacy form Tavily continues to accept).
+    const res = await fetch(TAVILY_EXTRACT_API_URL, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${this.apiKey}`,
+      },
+      body: JSON.stringify({
+        urls: [url],
+      }),
+      signal,
+    });
+
+    const data = await readApiJson<TavilyExtractResponse>(res, this.label, "Fetch");
+
+    if (data.failed_results && data.failed_results.length > 0) {
+      const failed = data.failed_results[0];
+      throw new Error(
+        `${this.label} Fetch API error: extraction failed for ${failed.url ?? url}: ${failed.error ?? "unknown error"}`,
+      );
+    }
+
+    const result = data.results?.[0];
+    if (!result?.raw_content) {
+      throw emptyContentError(this.label, url);
+    }
+
+    return {
+      text: result.raw_content,
+      contentType: "text/plain",
+    };
+  }
+}

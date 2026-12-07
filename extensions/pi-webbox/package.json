@@ -1,0 +1,89 @@
+{
+  "name": "pi-webbox",
+  "version": "0.1.0",
+  "description": "Web search and fetch for Pi with pluggable search providers — fork of @juicesharp/rpiv-web-tools",
+  "keywords": [
+    "brave",
+    "exa",
+    "fetch",
+    "firecrawl",
+    "jina",
+    "ollama",
+    "perplexity",
+    "pi",
+    "pi-coding-agent",
+    "pi-extension",
+    "pi-package",
+    "scrape",
+    "search",
+    "searxng",
+    "serper",
+    "tavily",
+    "web-fetch",
+    "web-search",
+    "youcom"
+  ],
+  "license": "MIT",
+  "author": "Xingwang Liao",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/kuoruan/pi-mono.git",
+    "directory": "extensions/pi-webbox"
+  },
+  "files": [
+    "index.ts",
+    "src",
+    "docs",
+    "README.md",
+    "LICENSE"
+  ],
+  "type": "module",
+  "imports": {
+    "#src/*": "./src/*",
+    "#test/*": "./tests/*",
+    "#root/*": "./*"
+  },
+  "exports": {
+    ".": {
+      "types": "./index.ts",
+      "default": "./index.ts"
+    }
+  },
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  },
+  "scripts": {
+    "check": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest"
+  },
+  "dependencies": {
+    "jiti": "catalog:",
+    "undici": "catalog:"
+  },
+  "devDependencies": {
+    "@earendil-works/pi-coding-agent": "^1.1.0",
+    "@earendil-works/pi-tui": "^1.1.0",
+    "@tsconfig/node22": "catalog:",
+    "@types/node": "catalog:",
+    "memfs": "catalog:",
+    "msw": "catalog:",
+    "typebox": "^1.3.27",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-coding-agent": ">=1.0.1 <2.0.0",
+    "@earendil-works/pi-tui": ">=1.0.1 <2.0.0",
+    "typebox": "*"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "pi": {
+    "extensions": [
+      "./index.ts"
+    ]
+  }
+}

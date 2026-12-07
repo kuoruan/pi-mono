@@ -1,0 +1,1476 @@
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { dirname } from "node:path";
+
+import { setupServer } from "msw/node";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+
+import registerWebTools from "#root/index.ts";
+import { getConfigPath } from "#src/config/config.ts";
+import type { FetchDetails } from "#src/fetch/content.ts";
+
+import {
+  answerSelects,
+  createMockCtx,
+  createMockPi,
+  registerAndCapture,
+  type Sent,
+  stubProviderOn,
+  writeConfig,
+} from "./support/index.ts";
+import {
+  createTestPageFetcher,
+  resetTransport,
+  respondWith,
+  transportCalls,
+} from "./support/transport.ts";
+
+// Provider adapters call the global `fetch`, which msw intercepts. The direct
+// `web_fetch` fetch runs on its own undici dispatcher (src/fetch/transport.ts)
+// that msw cannot see, so this load gets a page fetcher over stub ports — the
+// same seam an embedder uses, no module mocking.
+/** The parameter object `web_search` registers, with the fields a test asserts. */
+interface SearchParamsSchema {
+  properties: { max_results: { minimum: number; maximum: number; default: number } };
+}
+
+const server = setupServer();
+
+beforeAll(() => server.listen({ onUnhandledFrame: "error" }));
+afterEach(() => server.resetHandlers());
+afterAll(() => server.close());
+
+const CONFIG_PATH = getConfigPath();
+
+/**
+ * Answers every provider request whose URL satisfies `match`.
+ *
+ * @param match - URL predicate.
+ * @param reply - The response to hand back.
+ * @returns The recorded requests.
+ */
+function stubProvider(match: (url: string) => boolean, reply: () => Response) {
+  return stubProviderOn(server, match, reply);
+}
+
+beforeEach(() => {
+  resetTransport();
+  rmSync(CONFIG_PATH, { force: true });
+});
+
+describe("registerWebTools — registration", () => {
+  it("registers web_search + web_fetch tools", () => {
+    const { captured } = registerAndCapture();
+    expect(captured.tools.has("web_search")).toBe(true);
+    expect(captured.tools.has("web_fetch")).toBe(true);
+  });
+
+  it("gives each load its own interceptor chain and page fetcher", () => {
+    // The chain is a value on the session, not module state: a second load —
+    // the `/webbox` save path, a test, another embedder — cannot change what the
+    // first one consults.
+    writeConfig({ interceptors: { github: true } });
+    const first = registerAndCapture().chain;
+    writeConfig({ interceptors: { github: false } });
+    const second = registerAndCapture().chain;
+
+    expect(first.github).not.toBeNull();
+    expect(second.github).toBeNull();
+    expect(first.interceptors).toHaveLength(1);
+    expect(second.interceptors).toHaveLength(0);
+  });
+
+  it("registers /webbox command", () => {
+    const { captured } = registerAndCapture();
+    expect(captured.commands.has("webbox")).toBe(true);
+  });
+
+  it("registers only the tools whose slots are enabled", () => {
+    // Only an explicit `null` disables a slot; an omitted field takes its
+    // default, so these two configs still register both tools.
+    writeConfig({ provider: { fetch: "exa" } });
+    expect([...registerAndCapture().captured.tools.keys()]).toEqual(["web_search", "web_fetch"]);
+
+    writeConfig({ provider: { search: null } });
+    const fetchOnly = registerAndCapture();
+    expect([...fetchOnly.captured.tools.keys()]).toEqual(["web_fetch"]);
+    expect(fetchOnly.captured.commands.has("webbox")).toBe(true);
+
+    writeConfig({ provider: { fetch: null } });
+    const searchOnly = registerAndCapture();
+    expect([...searchOnly.captured.tools.keys()]).toEqual(["web_search"]);
+    expect(searchOnly.captured.commands.has("webbox")).toBe(true);
+  });
+
+  it("registers neither tool when both slots are disabled, but keeps /webbox", () => {
+    writeConfig({ provider: { search: null, fetch: null } });
+    const { captured } = registerAndCapture();
+    expect([...captured.tools.keys()]).toEqual([]);
+    expect(captured.commands.has("webbox")).toBe(true);
+  });
+
+  it("registers neither tool when a slot names an unknown provider", () => {
+    writeConfig({ provider: { search: "bogus" } });
+    const { captured } = registerAndCapture();
+    // The fetch slot still takes its default, so web_fetch is registered.
+    expect([...captured.tools.keys()]).toEqual(["web_fetch"]);
+    writeConfig({ provider: { search: "bogus", fetch: "bogus" } });
+    expect([...registerAndCapture().captured.tools.keys()]).toEqual([]);
+  });
+
+  it("registers both tools when a wrong-typed slot drops the whole provider key", () => {
+    // Salvage removes `/provider` (ADR 0002), which reads as "no scoping": the
+    // tools come back on their defaults rather than one of them going dark.
+    writeConfig({ provider: { search: 123, fetch: "exa" } } as never);
+    const { captured } = registerAndCapture();
+    expect([...captured.tools.keys()]).toEqual(["web_search", "web_fetch"]);
+  });
+
+  it("registers both tools for a string config, an empty object and no config", () => {
+    for (const config of [{ provider: "exa" }, { provider: {} }, undefined]) {
+      if (config) writeConfig(config);
+      else rmSync(CONFIG_PATH, { force: true });
+      const { captured } = registerAndCapture();
+      expect([...captured.tools.keys()]).toEqual(["web_search", "web_fetch"]);
+    }
+  });
+
+  it("web_search schema declares min:1, max:10, default:5", () => {
+    const { captured } = registerAndCapture();
+    const params = captured.tools.get("web_search")?.parameters as unknown as SearchParamsSchema;
+    expect(params.properties.max_results).toMatchObject({ minimum: 1, maximum: 10, default: 5 });
+  });
+});
+
+const PROVIDER_MATRIX = [
+  {
+    provider: "brave",
+    envVar: "BRAVE_SEARCH_API_KEY",
+    urlMatcher: (u: string) => u.includes("api.search.brave.com"),
+    buildResponse: () =>
+      JSON.stringify({
+        web: { results: [{ title: "T", url: "https://x", description: "snip" }] },
+      }),
+    emptyResponse: () => JSON.stringify({ web: { results: [] } }),
+    authHeader: "X-Subscription-Token" as string | null,
+  },
+  {
+    provider: "tavily",
+    envVar: "TAVILY_API_KEY",
+    urlMatcher: (u: string) => u.includes("api.tavily.com"),
+    buildResponse: () =>
+      JSON.stringify({ results: [{ title: "T", url: "https://x", content: "snip" }] }),
+    emptyResponse: () => JSON.stringify({ results: [] }),
+    authHeader: null,
+  },
+  {
+    provider: "serper",
+    envVar: "SERPER_API_KEY",
+    urlMatcher: (u: string) => u.includes("google.serper.dev"),
+    buildResponse: () =>
+      JSON.stringify({ organic: [{ title: "T", link: "https://x", snippet: "snip" }] }),
+    emptyResponse: () => JSON.stringify({ organic: [] }),
+    authHeader: "X-API-KEY" as string | null,
+  },
+  {
+    provider: "exa",
+    envVar: "EXA_API_KEY",
+    urlMatcher: (u: string) => u.includes("api.exa.ai"),
+    buildResponse: () =>
+      JSON.stringify({ results: [{ title: "T", url: "https://x", text: "snip" }] }),
+    emptyResponse: () => JSON.stringify({ results: [] }),
+    authHeader: "x-api-key" as string | null,
+  },
+  {
+    provider: "jina",
+    envVar: "JINA_API_KEY",
+    urlMatcher: (u: string) => u.includes("s.jina.ai"),
+    buildResponse: () =>
+      JSON.stringify({
+        code: 200,
+        status: 20000,
+        data: [{ title: "T", url: "https://x", description: "snip" }],
+      }),
+    emptyResponse: () => JSON.stringify({ code: 200, status: 20000, data: [] }),
+    authHeader: "Authorization" as string | null,
+  },
+  {
+    provider: "firecrawl",
+    envVar: "FIRECRAWL_API_KEY",
+    urlMatcher: (u: string) => u.includes("api.firecrawl.dev"),
+    buildResponse: () =>
+      JSON.stringify({
+        success: true,
+        data: [{ title: "T", url: "https://x", description: "snip" }],
+      }),
+    emptyResponse: () => JSON.stringify({ success: true, data: [] }),
+    authHeader: "Authorization" as string | null,
+  },
+  {
+    provider: "perplexity",
+    envVar: "PERPLEXITY_API_KEY",
+    urlMatcher: (u: string) => u.includes("api.perplexity.ai"),
+    buildResponse: () =>
+      JSON.stringify({ results: [{ title: "T", url: "https://x", snippet: "snip" }] }),
+    emptyResponse: () => JSON.stringify({ results: [] }),
+    authHeader: "Authorization" as string | null,
+  },
+] as const;
+
+/**
+ * The credential each provider actually put on the wire, unchanged: an
+ * `Authorization`-style header for the vendors that take one, a JSON `api_key`
+ * field for the rest. Jina, Firecrawl and Perplexity carry a `Bearer ` prefix;
+ * the callers assert the full value, prefix included.
+ *
+ * @param sent - The recorded request
+ * @param authHeader - Header name the provider authenticates with, or `null`
+ * @returns The header value, or the JSON-body key when no header is used
+ */
+function readSentAuth(sent: Sent | undefined, authHeader: string | null): string | undefined {
+  if (!sent) return undefined;
+  if (!authHeader) return JSON.parse(sent.body).api_key as string;
+  return sent.headers.get(authHeader) ?? undefined;
+}
+
+/** Providers that send the key as `Authorization: Bearer <key>`. */
+const BEARER_KEY_PROVIDERS = new Set(["jina", "firecrawl", "perplexity"]);
+
+describe.each(PROVIDER_MATRIX)(
+  "web_search.execute — $provider",
+  ({ provider, envVar, urlMatcher, buildResponse, emptyResponse, authHeader }) => {
+    it(`uses env key for ${provider}`, async () => {
+      process.env[envVar] = "env-key";
+      writeConfig({ provider });
+      const sent = stubProvider(urlMatcher, () => new Response(buildResponse(), { status: 200 }));
+      const { captured } = registerAndCapture();
+      const r = await captured.tools
+        .get("web_search")
+        ?.execute?.(
+          "tc",
+          { query: "hello", max_results: 3 },
+          undefined as never,
+          undefined as never,
+          createMockCtx(),
+        );
+      expect(r?.content[0]).toMatchObject({ type: "text" });
+      expect(readSentAuth(sent[0], authHeader)).toBe(
+        authHeader && BEARER_KEY_PROVIDERS.has(provider) ? "Bearer env-key" : "env-key",
+      );
+    });
+
+    it(`falls back to config key for ${provider}`, async () => {
+      writeConfig({ provider, apiKeys: { [provider]: "config-key" } });
+      const sent = stubProvider(urlMatcher, () => new Response(buildResponse(), { status: 200 }));
+      const { captured } = registerAndCapture();
+      await captured.tools
+        .get("web_search")
+        ?.execute?.("tc", { query: "x" }, undefined as never, undefined as never, createMockCtx());
+      expect(readSentAuth(sent[0], authHeader)).toBe(
+        authHeader && BEARER_KEY_PROVIDERS.has(provider) ? "Bearer config-key" : "config-key",
+      );
+    });
+
+    it(`throws when no key configured for ${provider}`, async () => {
+      writeConfig({ provider });
+      const { captured } = registerAndCapture();
+      await expect(
+        captured.tools
+          .get("web_search")
+          ?.execute?.(
+            "tc",
+            { query: "x" },
+            undefined as never,
+            undefined as never,
+            createMockCtx(),
+          ),
+      ).rejects.toThrow(new RegExp(`Provider "${provider}" needs an API key`));
+    });
+
+    it(`returns no-results envelope for ${provider}`, async () => {
+      process.env[envVar] = "k";
+      writeConfig({ provider });
+      stubProvider(urlMatcher, () => new Response(emptyResponse(), { status: 200 }));
+      const { captured } = registerAndCapture();
+      const r = await captured.tools
+        .get("web_search")
+        ?.execute?.("tc", { query: "x" }, undefined as never, undefined as never, createMockCtx());
+      expect(r?.content[0]).toMatchObject({ text: expect.stringContaining("No results found") });
+    });
+
+    it(`wraps non-2xx as '${provider} Search API error (status)'`, async () => {
+      const label = provider.charAt(0).toUpperCase() + provider.slice(1);
+      process.env[envVar] = "k";
+      writeConfig({ provider });
+      stubProvider(urlMatcher, () => new Response("rate limit", { status: 429 }));
+      const { captured } = registerAndCapture();
+      await expect(
+        captured.tools
+          .get("web_search")
+          ?.execute?.(
+            "tc",
+            { query: "x" },
+            undefined as never,
+            undefined as never,
+            createMockCtx(),
+          ),
+      ).rejects.toThrow(new RegExp(`${label} Search API error \\(429\\)`));
+    });
+  },
+);
+
+describe("web_fetch.execute — URL validation", () => {
+  it("throws on invalid URL", async () => {
+    const { captured } = registerAndCapture();
+    await expect(
+      captured.tools
+        .get("web_fetch")
+        ?.execute?.(
+          "tc",
+          { url: "not a url" },
+          undefined as never,
+          undefined as never,
+          createMockCtx(),
+        ),
+    ).rejects.toThrow(/Invalid URL/);
+  });
+  it("throws on non-http(s) protocol", async () => {
+    const { captured } = registerAndCapture();
+    await expect(
+      captured.tools
+        .get("web_fetch")
+        ?.execute?.(
+          "tc",
+          { url: "ftp://x.com" },
+          undefined as never,
+          undefined as never,
+          createMockCtx(),
+        ),
+    ).rejects.toThrow(/Unsupported URL protocol/);
+  });
+
+  it.each([
+    "http://localhost/",
+    "http://127.0.0.1/",
+    "http://169.254.169.254/latest/meta-data/",
+    "http://10.0.0.1/",
+    "http://192.168.1.1/",
+    "http://172.16.0.1/",
+    "http://[::1]/",
+  ])("refuses private/loopback host %s", async (url) => {
+    const { captured } = registerAndCapture();
+    await expect(
+      captured.tools
+        .get("web_fetch")
+        ?.execute?.("tc", { url }, undefined as never, undefined as never, createMockCtx()),
+    ).rejects.toThrow(/private\/loopback/);
+  });
+
+  // The previous it.each runs against the default provider (brave). SearXNG is
+  // structurally interesting because its baseUrl is allowed to point at
+  // loopback (self-hosted) — that exemption must NOT leak to web_fetch, which
+  // retrieves arbitrary URLs returned by search. The guard sits in
+  // parseAndAssertHttpUrl *before* the provider is consulted, so it should
+  // still fire when the active provider is searxng.
+  it("refuses private/loopback host when active provider is searxng", async () => {
+    writeConfig({ provider: "searxng", baseUrls: { searxng: "http://localhost:8080" } });
+    const { captured } = registerAndCapture();
+    await expect(
+      captured.tools
+        .get("web_fetch")
+        ?.execute?.(
+          "tc",
+          { url: "http://127.0.0.1/secret" },
+          undefined as never,
+          undefined as never,
+          createMockCtx(),
+        ),
+    ).rejects.toThrow(/private\/loopback/);
+  });
+});
+
+describe("web_fetch.execute — happy path", () => {
+  it("strips HTML and extracts title for text/html", async () => {
+    respondWith(
+      new Response("<html><head><title>My Page</title></head><body><p>Hello</p></body></html>", {
+        status: 200,
+        headers: { "content-type": "text/html" },
+      }),
+    );
+    const { captured } = registerAndCapture();
+    const r = await captured.tools
+      .get("web_fetch")
+      ?.execute?.(
+        "tc",
+        { url: "https://example.com" },
+        undefined as never,
+        undefined as never,
+        createMockCtx(),
+      );
+    expect(r?.content[0]).toMatchObject({ text: expect.stringContaining("My Page") });
+    expect(r?.content[0]).toMatchObject({ text: expect.stringContaining("Hello") });
+  });
+
+  it("throws on non-2xx with HTTP status in message", async () => {
+    respondWith(new Response("nope", { status: 404, statusText: "Not Found" }));
+    const { captured } = registerAndCapture();
+    await expect(
+      captured.tools
+        .get("web_fetch")
+        ?.execute?.(
+          "tc",
+          { url: "https://example.com" },
+          undefined as never,
+          undefined as never,
+          createMockCtx(),
+        ),
+    ).rejects.toThrow(/HTTP 404/);
+  });
+
+  it("throws on binary content-type", async () => {
+    respondWith(new Response("binary", { status: 200, headers: { "content-type": "image/png" } }));
+    const { captured } = registerAndCapture();
+    await expect(
+      captured.tools
+        .get("web_fetch")
+        ?.execute?.(
+          "tc",
+          { url: "https://x.com" },
+          undefined as never,
+          undefined as never,
+          createMockCtx(),
+        ),
+    ).rejects.toThrow(/Unsupported content type/);
+  });
+
+  it("returns raw=true untouched", async () => {
+    respondWith(
+      new Response("<p>raw</p>", { status: 200, headers: { "content-type": "text/html" } }),
+    );
+    const { captured } = registerAndCapture();
+    const r = await captured.tools
+      .get("web_fetch")
+      ?.execute?.(
+        "tc",
+        { url: "https://x.com", raw: true },
+        undefined as never,
+        undefined as never,
+        createMockCtx(),
+      );
+    expect(r?.content[0]).toMatchObject({ text: expect.stringContaining("<p>raw</p>") });
+  });
+
+  it("sends UA + Accept headers over the pinned transport", async () => {
+    respondWith(
+      new Response("<p>x</p>", { status: 200, headers: { "content-type": "text/html" } }),
+    );
+    const { captured } = registerAndCapture();
+    await captured.tools
+      .get("web_fetch")
+      ?.execute?.(
+        "tc",
+        { url: "https://x.com" },
+        undefined as never,
+        undefined as never,
+        createMockCtx(),
+      );
+
+    const call = transportCalls[0];
+    expect(call?.headers["User-Agent"]).toMatch(/pi-webbox/);
+    expect(call?.headers.Accept).toContain("text/html");
+    // The connection is bound to the address the guard validated.
+    expect(call?.addresses).toEqual(["93.184.216.34"]);
+  });
+
+  it("coerces content-length to numeric details.contentLength", async () => {
+    respondWith(
+      new Response("x".repeat(100), {
+        status: 200,
+        headers: { "content-type": "text/plain", "content-length": "100" },
+      }),
+    );
+    const { captured } = registerAndCapture();
+    const r = await captured.tools
+      .get("web_fetch")
+      ?.execute?.(
+        "tc",
+        { url: "https://x.com" },
+        undefined as never,
+        undefined as never,
+        createMockCtx(),
+      );
+    expect((r!.details as FetchDetails).contentLength).toBe(100);
+  });
+
+  it("falls back to defaults when config file is malformed JSON", async () => {
+    mkdirSync(dirname(CONFIG_PATH), { recursive: true });
+    writeFileSync(CONFIG_PATH, "not valid json {", "utf-8");
+    respondWith(
+      new Response("<p>hi</p>", { status: 200, headers: { "content-type": "text/html" } }),
+    );
+    const { captured } = registerAndCapture();
+    const r = await captured.tools
+      .get("web_fetch")
+      ?.execute?.(
+        "tc",
+        { url: "https://x.com" },
+        undefined as never,
+        undefined as never,
+        createMockCtx(),
+      );
+    expect(r!.content[0]).toMatchObject({ text: expect.stringContaining("hi") });
+  });
+
+  it("decodes numeric HTML entities in text/html bodies", async () => {
+    respondWith(
+      new Response("<p>&#65;&#66;&#67;</p>", {
+        status: 200,
+        headers: { "content-type": "text/html" },
+      }),
+    );
+    const { captured } = registerAndCapture();
+    const r = await captured.tools
+      .get("web_fetch")
+      ?.execute?.(
+        "tc",
+        { url: "https://x.com" },
+        undefined as never,
+        undefined as never,
+        createMockCtx(),
+      );
+    expect(r!.content[0]).toMatchObject({ text: expect.stringContaining("ABC") });
+  });
+
+  it("spills full body to temp file and appends truncation footer when truncated", async () => {
+    const fullBody = Array.from({ length: 3000 }, (_, i) => `line ${i + 1}`).join("\n");
+    respondWith(new Response(fullBody, { status: 200, headers: { "content-type": "text/plain" } }));
+    const { captured } = registerAndCapture();
+    const r = await captured.tools
+      .get("web_fetch")
+      ?.execute?.(
+        "tc",
+        { url: "https://big.com" },
+        undefined as never,
+        undefined as never,
+        createMockCtx(),
+      );
+
+    const [first] = r!.content;
+    const text = first && "text" in first ? first.text : "";
+    expect(text).toContain("Content truncated:");
+    expect(text).toContain("Full content saved to:");
+
+    const details = r!.details as FetchDetails;
+    expect(details.truncation?.truncated).toBe(true);
+    expect(details.truncation?.totalLines).toBe(3000);
+    expect(details.fullOutputPath).toBeDefined();
+    try {
+      expect(readFileSync(details.fullOutputPath as string, "utf-8")).toBe(fullBody);
+    } finally {
+      rmSync(dirname(details.fullOutputPath as string), { recursive: true, force: true });
+    }
+  });
+});
+
+// Extraction providers — those with native fetch endpoints. Each entry drives
+// the per-provider error-path assertions below: no-key throw + labeled non-2xx.
+// Search-only providers (Brave/Serper/SearXNG) no longer have their own fetch()
+// after the role split; their fallback path is asserted once in the
+// "search-only providers hand the URL to the http provider" block.
+const FETCH_ERROR_MATRIX: ReadonlyArray<{
+  provider: string;
+  envVar: string;
+  fetchUrlMatcher: (u: string) => boolean;
+  label: string;
+}> = [
+  {
+    provider: "tavily",
+    envVar: "TAVILY_API_KEY",
+    fetchUrlMatcher: (u) => u.includes("api.tavily.com/extract"),
+    label: "Tavily",
+  },
+  {
+    provider: "exa",
+    envVar: "EXA_API_KEY",
+    fetchUrlMatcher: (u) => u.includes("api.exa.ai/contents"),
+    label: "Exa",
+  },
+  {
+    provider: "jina",
+    envVar: "JINA_API_KEY",
+    fetchUrlMatcher: (u) => u.includes("r.jina.ai"),
+    label: "Jina",
+  },
+  {
+    provider: "firecrawl",
+    envVar: "FIRECRAWL_API_KEY",
+    fetchUrlMatcher: (u) => u.includes("api.firecrawl.dev/v1/scrape"),
+    label: "Firecrawl",
+  },
+  {
+    provider: "youcom",
+    envVar: "YOUCOM_API_KEY",
+    fetchUrlMatcher: (u) => u.includes("ydc-index.io/v1/contents"),
+    label: "You.com",
+  },
+];
+
+describe.each(FETCH_ERROR_MATRIX)(
+  "web_fetch.execute — $provider error paths",
+  ({ provider, envVar, fetchUrlMatcher, label }) => {
+    it(`fetch throws when no key configured for ${provider}`, async () => {
+      writeConfig({ provider });
+      const { captured } = registerAndCapture();
+      await expect(
+        captured.tools
+          .get("web_fetch")
+          ?.execute?.(
+            "tc",
+            { url: "https://example.com" },
+            undefined as never,
+            undefined as never,
+            createMockCtx(),
+          ),
+      ).rejects.toThrow(new RegExp(`Provider "${provider}" needs an API key`));
+    });
+
+    it(`fetch wraps non-2xx as '${label} Fetch API error (429)'`, async () => {
+      process.env[envVar] = "k";
+      writeConfig({ provider });
+      stubProvider(fetchUrlMatcher, () => new Response("rate limit", { status: 429 }));
+      const { captured } = registerAndCapture();
+      await expect(
+        captured.tools
+          .get("web_fetch")
+          ?.execute?.(
+            "tc",
+            { url: "https://example.com" },
+            undefined as never,
+            undefined as never,
+            createMockCtx(),
+          ),
+      ).rejects.toThrow(new RegExp(`${label} Fetch API error \\(429\\)`));
+    });
+  },
+);
+
+// Brave/Serper/SearXNG are SearchProvider-only after the role split: the
+// orchestrator falls through to the page fetcher. The dispatch is
+// provider-agnostic — one assertion per behavior is enough.
+describe.each([
+  { provider: "brave", envVar: "BRAVE_SEARCH_API_KEY" },
+  { provider: "serper", envVar: "SERPER_API_KEY" },
+  { provider: "searxng", envVar: "SEARXNG_API_KEY" },
+  { provider: "perplexity", envVar: "PERPLEXITY_API_KEY" },
+])("web_fetch.execute — $provider hands the URL to the page fetcher", ({ provider, envVar }) => {
+  it("does not throw on missing key (raw HTTP doesn't authenticate to the target)", async () => {
+    writeConfig({ provider });
+    respondWith(
+      new Response("<p>ok</p>", { status: 200, headers: { "content-type": "text/html" } }),
+    );
+    const { captured } = registerAndCapture();
+    const r = await captured.tools
+      .get("web_fetch")
+      ?.execute?.(
+        "tc",
+        { url: "https://example.com" },
+        undefined as never,
+        undefined as never,
+        createMockCtx(),
+      );
+    expect(r?.content[0]).toMatchObject({ text: expect.stringContaining("ok") });
+  });
+
+  it("wraps non-2xx as a generic HTTP error from the page fetcher", async () => {
+    process.env[envVar] = "k";
+    writeConfig({ provider });
+    respondWith(new Response("rate limit", { status: 429 }));
+    const { captured } = registerAndCapture();
+    await expect(
+      captured.tools
+        .get("web_fetch")
+        ?.execute?.(
+          "tc",
+          { url: "https://example.com" },
+          undefined as never,
+          undefined as never,
+          createMockCtx(),
+        ),
+    ).rejects.toThrow(/HTTP 429/);
+  });
+});
+
+describe("web_fetch.execute — provider fetch", () => {
+  it("brave fetch strips HTML and extracts title", async () => {
+    process.env.BRAVE_SEARCH_API_KEY = "k";
+    writeConfig({ provider: "brave" });
+    respondWith(
+      new Response("<html><head><title>My Page</title></head><body><p>Hello</p></body></html>", {
+        status: 200,
+        headers: { "content-type": "text/html" },
+      }),
+    );
+    const { captured } = registerAndCapture();
+    const r = await captured.tools
+      .get("web_fetch")
+      ?.execute?.(
+        "tc",
+        { url: "https://example.com" },
+        undefined as never,
+        undefined as never,
+        createMockCtx(),
+      );
+    expect(r?.content[0]).toMatchObject({ text: expect.stringContaining("My Page") });
+    expect(r?.content[0]).toMatchObject({ text: expect.stringContaining("Hello") });
+  });
+
+  it("brave fetch returns raw HTML when raw=true", async () => {
+    process.env.BRAVE_SEARCH_API_KEY = "k";
+    writeConfig({ provider: "brave" });
+    respondWith(
+      new Response("<p>raw</p>", { status: 200, headers: { "content-type": "text/html" } }),
+    );
+    const { captured } = registerAndCapture();
+    const r = await captured.tools
+      .get("web_fetch")
+      ?.execute?.(
+        "tc",
+        { url: "https://x.com", raw: true },
+        undefined as never,
+        undefined as never,
+        createMockCtx(),
+      );
+    expect(r?.content[0]).toMatchObject({ text: expect.stringContaining("<p>raw</p>") });
+  });
+
+  it("tavily fetch uses /extract endpoint", async () => {
+    process.env.TAVILY_API_KEY = "k";
+    writeConfig({ provider: "tavily" });
+    stubProvider(
+      (u) => u.includes("api.tavily.com/extract"),
+      () =>
+        new Response(
+          JSON.stringify({ results: [{ url: "https://x.com", raw_content: "extracted text" }] }),
+          {
+            status: 200,
+          },
+        ),
+    );
+    const { captured } = registerAndCapture();
+    const r = await captured.tools
+      .get("web_fetch")
+      ?.execute?.(
+        "tc",
+        { url: "https://x.com" },
+        undefined as never,
+        undefined as never,
+        createMockCtx(),
+      );
+    expect(r?.content[0]).toMatchObject({ text: expect.stringContaining("extracted text") });
+  });
+
+  it("follows a same-set save: the running web_fetch uses the new binding", async () => {
+    // `web_fetch` has no provider enum, so a same-set save does not rebuild it —
+    // it has to pick the new binding up from the session at call time.
+    const sent = stubProvider(
+      (u) => u.includes("api.tavily.com/extract"),
+      () =>
+        new Response(
+          JSON.stringify({ results: [{ url: "https://x.com", raw_content: "tavily" }] }),
+          {
+            status: 200,
+          },
+        ),
+    );
+    const { captured } = registerAndCapture();
+    const ctx = createMockCtx({ hasUI: true });
+    answerSelects(ctx, "Brave", "Tavily");
+    ctx.ui.input.mockResolvedValueOnce("brave-key");
+    ctx.ui.input.mockResolvedValueOnce("tavily-key");
+    await captured.commands.get("webbox")?.handler("config", ctx as never);
+
+    const r = await captured.tools
+      .get("web_fetch")
+      ?.execute?.(
+        "tc",
+        { url: "https://x.com" },
+        undefined as never,
+        undefined as never,
+        createMockCtx(),
+      );
+    expect(r?.content[0]).toMatchObject({ text: expect.stringContaining("tavily") });
+    expect(sent).toHaveLength(1);
+  });
+
+  it("tavily fetch handles failed_results", async () => {
+    process.env.TAVILY_API_KEY = "k";
+    writeConfig({ provider: "tavily" });
+    stubProvider(
+      (u) => u.includes("api.tavily.com/extract"),
+      () =>
+        new Response(
+          JSON.stringify({
+            results: [],
+            failed_results: [{ url: "https://x.com", error: "timeout" }],
+          }),
+          { status: 200 },
+        ),
+    );
+    const { captured } = registerAndCapture();
+    await expect(
+      captured.tools
+        .get("web_fetch")
+        ?.execute?.(
+          "tc",
+          { url: "https://x.com" },
+          undefined as never,
+          undefined as never,
+          createMockCtx(),
+        ),
+    ).rejects.toThrow(/extraction failed/);
+  });
+
+  it("exa fetch uses /contents endpoint", async () => {
+    process.env.EXA_API_KEY = "k";
+    writeConfig({ provider: "exa" });
+    stubProvider(
+      (u) => u.includes("api.exa.ai/contents"),
+      () =>
+        new Response(
+          JSON.stringify({
+            results: [{ title: "Page", url: "https://x.com", text: "extracted content" }],
+          }),
+          { status: 200 },
+        ),
+    );
+    const { captured } = registerAndCapture();
+    const r = await captured.tools
+      .get("web_fetch")
+      ?.execute?.(
+        "tc",
+        { url: "https://x.com" },
+        undefined as never,
+        undefined as never,
+        createMockCtx(),
+      );
+    expect(r?.content[0]).toMatchObject({ text: expect.stringContaining("extracted content") });
+    expect(r?.content[0]).toMatchObject({ text: expect.stringContaining("Page") });
+  });
+
+  it("exa fetch throws when no content returned", async () => {
+    process.env.EXA_API_KEY = "k";
+    writeConfig({ provider: "exa" });
+    stubProvider(
+      (u) => u.includes("api.exa.ai/contents"),
+      () => new Response(JSON.stringify({ results: [{ url: "https://x.com" }] }), { status: 200 }),
+    );
+    const { captured } = registerAndCapture();
+    await expect(
+      captured.tools
+        .get("web_fetch")
+        ?.execute?.(
+          "tc",
+          { url: "https://x.com" },
+          undefined as never,
+          undefined as never,
+          createMockCtx(),
+        ),
+    ).rejects.toThrow(/no content returned/);
+  });
+
+  it("jina fetch throws when response body is empty", async () => {
+    process.env.JINA_API_KEY = "k";
+    writeConfig({ provider: "jina" });
+    stubProvider(
+      (u) => u.includes("r.jina.ai"),
+      () => new Response("", { status: 200 }),
+    );
+    const { captured } = registerAndCapture();
+    await expect(
+      captured.tools
+        .get("web_fetch")
+        ?.execute?.(
+          "tc",
+          { url: "https://x.com" },
+          undefined as never,
+          undefined as never,
+          createMockCtx(),
+        ),
+    ).rejects.toThrow(/no content returned/);
+  });
+
+  it("jina fetch uses r.jina.ai reader", async () => {
+    process.env.JINA_API_KEY = "k";
+    writeConfig({ provider: "jina" });
+    stubProvider(
+      (u) => u.includes("r.jina.ai"),
+      () => new Response("extracted markdown content", { status: 200 }),
+    );
+    const { captured } = registerAndCapture();
+    const r = await captured.tools
+      .get("web_fetch")
+      ?.execute?.(
+        "tc",
+        { url: "https://x.com" },
+        undefined as never,
+        undefined as never,
+        createMockCtx(),
+      );
+    expect(r?.content[0]).toMatchObject({
+      text: expect.stringContaining("extracted markdown content"),
+    });
+  });
+
+  it("firecrawl fetch uses /v1/scrape endpoint", async () => {
+    process.env.FIRECRAWL_API_KEY = "k";
+    writeConfig({ provider: "firecrawl" });
+    stubProvider(
+      (u) => u.includes("api.firecrawl.dev/v1/scrape"),
+      () =>
+        new Response(
+          JSON.stringify({
+            success: true,
+            data: { markdown: "# Title\nPage content", metadata: { title: "Scraped Page" } },
+          }),
+          { status: 200 },
+        ),
+    );
+    const { captured } = registerAndCapture();
+    const r = await captured.tools
+      .get("web_fetch")
+      ?.execute?.(
+        "tc",
+        { url: "https://x.com" },
+        undefined as never,
+        undefined as never,
+        createMockCtx(),
+      );
+    expect(r?.content[0]).toMatchObject({ text: expect.stringContaining("Page content") });
+    expect(r?.content[0]).toMatchObject({ text: expect.stringContaining("Scraped Page") });
+  });
+
+  it("firecrawl fetch throws on success=true with empty markdown", async () => {
+    process.env.FIRECRAWL_API_KEY = "k";
+    writeConfig({ provider: "firecrawl" });
+    stubProvider(
+      (u) => u.includes("api.firecrawl.dev/v1/scrape"),
+      () =>
+        new Response(JSON.stringify({ success: true, data: { metadata: { title: "T" } } }), {
+          status: 200,
+        }),
+    );
+    const { captured } = registerAndCapture();
+    await expect(
+      captured.tools
+        .get("web_fetch")
+        ?.execute?.(
+          "tc",
+          { url: "https://x.com" },
+          undefined as never,
+          undefined as never,
+          createMockCtx(),
+        ),
+    ).rejects.toThrow(/no content returned/);
+  });
+
+  it("firecrawl fetch handles success=false", async () => {
+    process.env.FIRECRAWL_API_KEY = "k";
+    writeConfig({ provider: "firecrawl" });
+    stubProvider(
+      (u) => u.includes("api.firecrawl.dev/v1/scrape"),
+      () => new Response(JSON.stringify({ success: false }), { status: 200 }),
+    );
+    const { captured } = registerAndCapture();
+    await expect(
+      captured.tools
+        .get("web_fetch")
+        ?.execute?.(
+          "tc",
+          { url: "https://x.com" },
+          undefined as never,
+          undefined as never,
+          createMockCtx(),
+        ),
+    ).rejects.toThrow(/scrape failed/);
+  });
+
+  it("extraction providers (jina) ignore raw and never strip vendor body", async () => {
+    // Contract: Jina/Firecrawl/Tavily/Exa always return what their extraction
+    // API gave us. raw=true must NOT trigger the htmlToText pipeline that
+    // Brave/Serper run. Stub a body containing literal HTML tags and assert
+    // they survive in the output (i.e. no stripping happened).
+    process.env.JINA_API_KEY = "k";
+    writeConfig({ provider: "jina" });
+    stubProvider(
+      (u) => u.includes("r.jina.ai"),
+      () => new Response("# heading\n<p>vendor markdown</p>", { status: 200 }),
+    );
+    const { captured } = registerAndCapture();
+    const r = await captured.tools
+      .get("web_fetch")
+      ?.execute?.(
+        "tc",
+        { url: "https://x.com", raw: true },
+        undefined as never,
+        undefined as never,
+        createMockCtx(),
+      );
+    // If raw=true had triggered htmlToText, the <p> tag would be gone.
+    expect(r?.content[0]).toMatchObject({
+      text: expect.stringContaining("<p>vendor markdown</p>"),
+    });
+  });
+
+  // Branch coverage for Brave/Serper fetch(): the ?? "" content-type fallback,
+  // the "" -> undefined contentType collapse, and the undefined contentLength
+  // path when the response omits the header.
+  describe.each([
+    { provider: "brave", envVar: "BRAVE_SEARCH_API_KEY" },
+    { provider: "serper", envVar: "SERPER_API_KEY" },
+  ])("$provider fetch — header fallbacks", ({ provider, envVar }) => {
+    it("returns undefined contentType/contentLength when headers are absent", async () => {
+      process.env[envVar] = "k";
+      writeConfig({ provider });
+      // Blob with empty type stops Response from auto-deriving a content-type,
+      // so res.headers.get("content-type") returns null. content-length is
+      // likewise omitted unless we set it.
+      respondWith(new Response(new Blob(["plain body"], { type: "" }), { status: 200 }));
+      const { captured } = registerAndCapture();
+      const r = await captured.tools
+        .get("web_fetch")
+        ?.execute?.(
+          "tc",
+          { url: "https://example.com", raw: true },
+          undefined as never,
+          undefined as never,
+          createMockCtx(),
+        );
+      // toMatchObject treats `undefined` as "key absent or undefined", so use
+      // hasOwnProperty + direct equality to assert both.
+      const details = r?.details as Record<string, unknown> | undefined;
+      expect(details?.contentType).toBeUndefined();
+      expect(details?.contentLength).toBeUndefined();
+    });
+
+    it("parses Number(contentLength) when the header is present", async () => {
+      process.env[envVar] = "k";
+      writeConfig({ provider });
+      respondWith(
+        new Response("plain body", {
+          status: 200,
+          headers: { "content-type": "text/plain", "content-length": "10" },
+        }),
+      );
+      const { captured } = registerAndCapture();
+      const r = await captured.tools
+        .get("web_fetch")
+        ?.execute?.(
+          "tc",
+          { url: "https://example.com", raw: true },
+          undefined as never,
+          undefined as never,
+          createMockCtx(),
+        );
+      expect(r?.details).toMatchObject({ contentType: "text/plain", contentLength: 10 });
+    });
+  });
+
+  // Branch coverage for normalizeBraveResults: each result field is null-coalesced
+  // to "" so a partial vendor row (missing title/url/description) must not throw
+  // and must round-trip as empty strings.
+  it("brave search tolerates missing fields in organic results", async () => {
+    process.env.BRAVE_SEARCH_API_KEY = "k";
+    writeConfig({ provider: "brave" });
+    stubProvider(
+      (u) => u.includes("api.search.brave.com"),
+      () => new Response(JSON.stringify({ web: { results: [{}] } }), { status: 200 }),
+    );
+    const { captured } = registerAndCapture();
+    const r = await captured.tools
+      .get("web_search")
+      ?.execute?.("tc", { query: "x" }, undefined as never, undefined as never, createMockCtx());
+    // Empty fields land as empty strings, not crashes.
+    expect(r?.details).toMatchObject({ results: [{ title: "", url: "", snippet: "" }] });
+  });
+
+  // Branch coverage for normalizeSerperResults: same shape as Brave above.
+  it("serper search tolerates missing fields in organic results", async () => {
+    process.env.SERPER_API_KEY = "k";
+    writeConfig({ provider: "serper" });
+    stubProvider(
+      (u) => u.includes("google.serper.dev"),
+      () => new Response(JSON.stringify({ organic: [{}] }), { status: 200 }),
+    );
+    const { captured } = registerAndCapture();
+    const r = await captured.tools
+      .get("web_search")
+      ?.execute?.("tc", { query: "x" }, undefined as never, undefined as never, createMockCtx());
+    expect(r?.details).toMatchObject({ results: [{ title: "", url: "", snippet: "" }] });
+  });
+});
+
+describe("web_fetch.execute — ollama vendor fetch", () => {
+  it("ollama fetch uses /api/experimental/web_fetch endpoint", async () => {
+    writeConfig({ provider: "ollama" });
+    stubProvider(
+      (u) => u.includes("/api/experimental/web_fetch"),
+      () =>
+        new Response(
+          JSON.stringify({
+            title: "Test Page",
+            content: "extracted text",
+            links: ["https://example.com"],
+          }),
+          {
+            status: 200,
+          },
+        ),
+    );
+    const { captured } = registerAndCapture();
+    const r = await captured.tools
+      .get("web_fetch")
+      ?.execute?.(
+        "tc",
+        { url: "https://example.com" },
+        undefined as never,
+        undefined as never,
+        createMockCtx(),
+      );
+    expect(r?.content[0]).toMatchObject({ text: expect.stringContaining("extracted text") });
+    expect(r?.content[0]).toMatchObject({ text: expect.stringContaining("Test Page") });
+  });
+
+  it("ollama fetch throws when content is empty", async () => {
+    writeConfig({ provider: "ollama" });
+    stubProvider(
+      (u) => u.includes("/api/experimental/web_fetch"),
+      () =>
+        new Response(JSON.stringify({ title: "Empty", content: "", links: [] }), { status: 200 }),
+    );
+    const { captured } = registerAndCapture();
+    await expect(
+      captured.tools
+        .get("web_fetch")
+        ?.execute?.(
+          "tc",
+          { url: "https://example.com" },
+          undefined as never,
+          undefined as never,
+          createMockCtx(),
+        ),
+    ).rejects.toThrow(/no content returned/);
+  });
+
+  it("ollama fetch wraps non-2xx as 'Ollama Fetch API error (status)'", async () => {
+    writeConfig({ provider: "ollama" });
+    stubProvider(
+      (u) => u.includes("/api/experimental/web_fetch"),
+      () => new Response("bad", { status: 502 }),
+    );
+    const { captured } = registerAndCapture();
+    await expect(
+      captured.tools
+        .get("web_fetch")
+        ?.execute?.(
+          "tc",
+          { url: "https://example.com" },
+          undefined as never,
+          undefined as never,
+          createMockCtx(),
+        ),
+    ).rejects.toThrow(/Ollama Fetch API error \(502\)/);
+  });
+});
+
+describe("web_fetch.execute — interceptor before provider credentials", () => {
+  it("answers from a matched interceptor even when the fetch provider has no key", async () => {
+    // The interceptor's first refusal must not depend on whether the provider
+    // could have run: resolving it happens only after the chain declines.
+    writeConfig({ provider: { fetch: "tavily" }, interceptors: { github: true } });
+    // The vendor endpoint is stubbed so a second, credential-driven call would
+    // be visible: there must be none.
+    const sent = stubProvider(
+      () => true,
+      () => new Response("unexpected provider request", { status: 500 }),
+    );
+    const { captured, chain } = registerAndCapture();
+    const interceptor = chain.github;
+    if (!interceptor) throw new Error("expected the github interceptor to be active");
+    const intercept = vi
+      .spyOn(interceptor, "intercept")
+      .mockResolvedValue({ text: "# answered by an interceptor" });
+
+    const r = await captured.tools
+      .get("web_fetch")
+      ?.execute?.(
+        "tc",
+        { url: "https://github.com/owner/repo/blob/main/file.ts" },
+        undefined as never,
+        undefined as never,
+        createMockCtx(),
+      );
+
+    expect(r?.content[0]).toMatchObject({
+      text: expect.stringContaining("answered by an interceptor"),
+    });
+    expect(intercept).toHaveBeenCalledTimes(1);
+    expect(transportCalls).toHaveLength(0);
+    expect(sent).toHaveLength(0);
+    intercept.mockRestore();
+  });
+
+  it("reports the missing key only when the interceptor declines, with no request sent", async () => {
+    writeConfig({ provider: { fetch: "tavily" }, interceptors: { github: true } });
+    const sent = stubProvider(
+      () => true,
+      () => new Response("unexpected provider request", { status: 500 }),
+    );
+    const { captured, chain } = registerAndCapture();
+    const interceptor = chain.github;
+    if (!interceptor) throw new Error("expected the github interceptor to be active");
+    const intercept = vi.spyOn(interceptor, "intercept").mockResolvedValue(null);
+
+    await expect(
+      captured.tools
+        .get("web_fetch")
+        ?.execute?.(
+          "tc",
+          { url: "https://example.com/page.html" },
+          undefined as never,
+          undefined as never,
+          createMockCtx(),
+        ),
+    ).rejects.toThrow('Provider "tavily" needs an API key');
+
+    expect(intercept).toHaveBeenCalledTimes(1);
+    expect(transportCalls).toHaveLength(0);
+    expect(sent).toHaveLength(0);
+    intercept.mockRestore();
+  });
+});
+
+describe("web_fetch.execute — github intercept", () => {
+  it("default OFF: github.com URLs go straight to active provider (no interceptor registered)", async () => {
+    // No consumer opt-in, no user config — chain is empty. github.com URL
+    // is fetched by the active provider just like any other URL.
+    process.env.BRAVE_SEARCH_API_KEY = "k";
+    writeConfig({ provider: "brave" });
+    respondWith(
+      new Response("<html><body>plain github page</body></html>", {
+        status: 200,
+        headers: { "content-type": "text/html" },
+      }),
+    );
+    const { pi, captured } = createMockPi();
+    registerWebTools(pi, { pageFetcher: createTestPageFetcher() }); // no opt-in → off
+    const r = await captured.tools
+      .get("web_fetch")
+      ?.execute?.(
+        "tc",
+        { url: "https://github.com/owner/repo/blob/main/file.ts" },
+        undefined as never,
+        undefined as never,
+        createMockCtx(),
+      );
+    expect(r?.content[0]).toMatchObject({ text: expect.stringContaining("plain github page") });
+  });
+
+  it("user config wins: { interceptors: { github: false } } overrides consumer opt-in", async () => {
+    process.env.BRAVE_SEARCH_API_KEY = "k";
+    writeConfig({ provider: "brave", interceptors: { github: false } });
+    respondWith(
+      new Response("<html><body>plain github page</body></html>", {
+        status: 200,
+        headers: { "content-type": "text/html" },
+      }),
+    );
+    const { pi, captured } = createMockPi();
+    registerWebTools(pi, {
+      interceptors: { github: true },
+      pageFetcher: createTestPageFetcher(),
+    });
+    const r = await captured.tools
+      .get("web_fetch")
+      ?.execute?.(
+        "tc",
+        { url: "https://github.com/owner/repo/blob/main/file.ts" },
+        undefined as never,
+        undefined as never,
+        createMockCtx(),
+      );
+    expect(r?.content[0]).toMatchObject({ text: expect.stringContaining("plain github page") });
+  });
+
+  it("falls back to provider.fetch when parseGitHubUrl returns null (non-code github URL)", async () => {
+    // Even with the interceptor enabled, github.com/owner/repo/issues lands
+    // in NON_CODE_SEGMENTS, so intercept() returns null and the chain falls
+    // through to the active provider's fetch.
+    process.env.BRAVE_SEARCH_API_KEY = "k";
+    writeConfig({ provider: "brave", interceptors: { github: true } });
+    respondWith(
+      new Response("<html><body>GitHub Issues page</body></html>", {
+        status: 200,
+        headers: { "content-type": "text/html" },
+      }),
+    );
+    const { captured } = registerAndCapture();
+    const r = await captured.tools
+      .get("web_fetch")
+      ?.execute?.(
+        "tc",
+        { url: "https://github.com/owner/repo/issues" },
+        undefined as never,
+        undefined as never,
+        createMockCtx(),
+      );
+    expect(r?.content[0]).toMatchObject({ type: "text" });
+    expect(r?.content[0]).toMatchObject({ text: expect.stringContaining("GitHub Issues page") });
+  });
+
+  it("does not intercept non-GitHub URLs — active provider handles them", async () => {
+    process.env.BRAVE_SEARCH_API_KEY = "k";
+    writeConfig({ provider: "brave", interceptors: { github: true } });
+    respondWith(
+      new Response("<html><body>Not GitHub</body></html>", {
+        status: 200,
+        headers: { "content-type": "text/html" },
+      }),
+    );
+    const { captured } = registerAndCapture();
+    const r = await captured.tools
+      .get("web_fetch")
+      ?.execute?.(
+        "tc",
+        { url: "https://example.com" },
+        undefined as never,
+        undefined as never,
+        createMockCtx(),
+      );
+    expect(r?.content[0]).toMatchObject({ type: "text" });
+    expect(r?.content[0]).toMatchObject({ text: expect.stringContaining("Not GitHub") });
+  });
+
+  it("SSRF guard fires before github.com hostname check — refuses private/loopback addresses", async () => {
+    // Confirms parseAndAssertHttpUrl() runs first; private IPs cannot sneak
+    // through by having a github.com-shaped path segment.
+    writeConfig({ interceptors: { github: true } });
+    const { captured } = registerAndCapture();
+    await expect(
+      captured.tools
+        .get("web_fetch")
+        ?.execute?.(
+          "tc",
+          { url: "http://192.168.1.1/owner/repo/blob/main/file.ts" },
+          undefined as never,
+          undefined as never,
+          createMockCtx(),
+        ),
+    ).rejects.toThrow(/private|loopback/i);
+  });
+});
+
+describe("web_fetch.execute — the fetch slot", () => {
+  it("runs the configured fetch provider's native extraction", async () => {
+    process.env.TAVILY_API_KEY = "k";
+    writeConfig({ provider: { fetch: "tavily" } });
+    stubProvider(
+      (u) => u.includes("api.tavily.com/extract"),
+      () =>
+        new Response(
+          JSON.stringify({ results: [{ url: "https://x.com", raw_content: "extracted text" }] }),
+          {
+            status: 200,
+          },
+        ),
+    );
+    const { captured } = registerAndCapture();
+    const r = await captured.tools
+      .get("web_fetch")
+      ?.execute?.(
+        "tc",
+        { url: "https://x.com" },
+        undefined as never,
+        undefined as never,
+        createMockCtx(),
+      );
+    expect(r?.content[0]).toMatchObject({ text: expect.stringContaining("extracted text") });
+  });
+
+  it("throws for a fetch provider it cannot build (no silent fallback)", async () => {
+    // The slot names a provider that declares a key nobody supplied, so the
+    // adapter cannot be built and the generic path must not silently take over.
+    writeConfig({ provider: { fetch: "tavily" } });
+    const { captured } = registerAndCapture();
+    await expect(
+      captured.tools
+        .get("web_fetch")
+        ?.execute?.(
+          "tc",
+          { url: "https://x.com" },
+          undefined as never,
+          undefined as never,
+          createMockCtx(),
+        ),
+    ).rejects.toThrow(
+      'Provider "tavily" needs an API key (set TAVILY_API_KEY). Run /webbox config to configure it.',
+    );
+  });
+});
+
+// The order of the three resolution steps inside web_fetch.execute is
+// load-bearing and invisible from any single helper: URL guard first, then the
+// active provider is constructed eagerly, and only then does the interceptor
+// chain get a chance to answer. Pinned here so a later refactor cannot reorder
+// them silently.
+describe("web_fetch.execute — resolution order", () => {
+  it("rejects a bad URL before the provider is constructed", async () => {
+    // No key is set for the configured provider, so seeing the URL error first
+    // proves the URL guard runs before the provider is resolved.
+    writeConfig({ provider: { fetch: "tavily" } });
+    const sent = stubProvider(
+      () => true,
+      () => new Response("unexpected request", { status: 500 }),
+    );
+    const { captured } = registerAndCapture();
+
+    await expect(
+      captured.tools
+        .get("web_fetch")
+        ?.execute?.(
+          "tc",
+          { url: "ftp://example.com/file.txt" },
+          undefined as never,
+          undefined as never,
+          createMockCtx(),
+        ),
+    ).rejects.toThrow(/Unsupported URL protocol: ftp:/);
+    expect(sent).toHaveLength(0);
+  });
+
+  it("reports a fetch provider it cannot build, before sending any request", async () => {
+    // The chain resolves the provider only once an interceptor has declined
+    // (see fetch-content.test.ts); a missing declared key fails there, and
+    // nothing has been sent.
+    writeConfig({ provider: { fetch: "tavily" } });
+    const sent = stubProvider(
+      () => true,
+      () => new Response("unexpected request", { status: 500 }),
+    );
+    const { captured } = registerAndCapture();
+
+    await expect(
+      captured.tools
+        .get("web_fetch")
+        ?.execute?.(
+          "tc",
+          { url: "https://example.com/page.html" },
+          undefined as never,
+          undefined as never,
+          createMockCtx(),
+        ),
+    ).rejects.toThrow("needs an API key (set TAVILY_API_KEY)");
+    expect(sent).toHaveLength(0);
+  });
+});
+
+// status is a display surface, not a validation surface: a bogus env pin is
+// reported honestly and only fails when a tool actually executes.

@@ -1,0 +1,107 @@
+import type {
+  FetchContext,
+  FetchResponse,
+  FullProvider,
+  ProviderCredentials,
+  SearchContext,
+  SearchResponse,
+  SearchResult,
+} from "#src/catalog/types.ts";
+import { emptyContentError, readApiJson } from "#src/support/http.ts";
+
+const EXA_API_URL = "https://api.exa.ai/search";
+const EXA_CONTENTS_API_URL = "https://api.exa.ai/contents";
+const EXA_API_KEY_ENV_VAR = "EXA_API_KEY";
+export const EXA_PROVIDER_META = {
+  name: "exa",
+  label: "Exa",
+  capabilities: { search: true, fetch: true },
+  connection: { apiKey: { required: true, env: [EXA_API_KEY_ENV_VAR] } },
+  create: (creds: ProviderCredentials) => new ExaProvider(creds.apiKey ?? ""),
+} as const;
+const EXA_MAX_SNIPPET_CHARACTERS = 300;
+
+// Exa's documented maximum is 10 000 characters (OpenAPI schema has
+// `maximum: 10000`), but the live API accepts up to 1 000 000.
+// Using the higher value lets pi-webbox' own truncation
+// (DEFAULT_MAX_BYTES = 50 KiB) take over, which appends a
+// truncation footer and spills full content to a temp file so
+// the model can recover it with the read tool.
+const EXA_MAX_FETCH_CHARACTERS = 1_000_000;
+
+interface ExaRawResult {
+  title?: string;
+  url?: string;
+  text?: string;
+}
+
+interface ExaRawResponse {
+  results?: ExaRawResult[];
+  error?: string;
+}
+
+function normalizeExaResults(results: ExaRawResult[]): SearchResult[] {
+  return results.map((r) => ({
+    title: r.title ?? "",
+    url: r.url ?? "",
+    snippet: r.text ?? "",
+  }));
+}
+
+export class ExaProvider implements FullProvider {
+  readonly name = EXA_PROVIDER_META.name;
+  readonly label = EXA_PROVIDER_META.label;
+
+  constructor(private readonly apiKey: string) {}
+
+  async search(query: string, context: SearchContext): Promise<SearchResponse> {
+    const { maxResults, signal } = context;
+    const res = await fetch(EXA_API_URL, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-api-key": this.apiKey,
+      },
+      body: JSON.stringify({
+        query,
+        numResults: maxResults,
+        contents: {
+          text: { maxCharacters: EXA_MAX_SNIPPET_CHARACTERS },
+        },
+      }),
+      signal,
+    });
+
+    const raw = await readApiJson<ExaRawResponse>(res, this.label, "Search");
+    return { results: normalizeExaResults(raw.results ?? []) };
+  }
+
+  async fetch(url: string, _raw: boolean, context: FetchContext): Promise<FetchResponse> {
+    const { signal } = context;
+    const res = await fetch(EXA_CONTENTS_API_URL, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-api-key": this.apiKey,
+      },
+      body: JSON.stringify({
+        ids: [url],
+        text: { maxCharacters: EXA_MAX_FETCH_CHARACTERS },
+      }),
+      signal,
+    });
+
+    const data = await readApiJson<ExaRawResponse>(res, this.label, "Fetch");
+    const result = data.results?.[0];
+
+    if (!result?.text) {
+      throw emptyContentError(this.label, url);
+    }
+
+    return {
+      text: result.text,
+      title: result.title || undefined,
+      contentType: "text/plain",
+    };
+  }
+}

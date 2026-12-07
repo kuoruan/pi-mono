@@ -1,0 +1,204 @@
+/**
+ * Provider registry contract — the facts every other surface derives from.
+ *
+ * These pin what the built-in catalog promises: which providers exist, in what
+ * order, what each one advertises, and that the public
+ * `buildProvider(CATALOG, name, creds)` keeps producing the matching adapter.
+ * They are deliberately independent of the production catalog's array (names
+ * and order are written out here), so a reordering or a missing entry fails
+ * instead of being blessed by iterating the same list twice.
+ */
+
+import { setupServer } from "msw/node";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+
+import { loadProviderModules } from "#src/catalog/custom.ts";
+import { BUILTIN_PROVIDERS, buildProvider } from "#src/catalog/registry.ts";
+import { OLLAMA_PROVIDER_META } from "#src/providers/ollama.ts";
+import { SEARXNG_PROVIDER_META } from "#src/providers/searxng.ts";
+import { stubProviderOn } from "#test/support/msw.ts";
+
+const CATALOG = loadProviderModules({ builtin: BUILTIN_PROVIDERS });
+
+// Provider adapters call the global `fetch`, which msw intercepts here.
+const server = setupServer();
+
+beforeAll(() => server.listen({ onUnhandledFrame: "error" }));
+afterEach(() => server.resetHandlers());
+afterAll(() => server.close());
+
+const EXPECTED_ORDER = [
+  "brave",
+  "tavily",
+  "serper",
+  "exa",
+  "youcom",
+  "jina",
+  "firecrawl",
+  "perplexity",
+  "searxng",
+  "ollama",
+  // The plain-HTTP fetch provider, last: it is the default fetch slot, not a
+  // search backend, so it must not disturb the search order above.
+  "http",
+];
+
+describe("BUILTIN_PROVIDERS — the built-in catalog", () => {
+  it("lists the built-in providers in registration order", () => {
+    expect(BUILTIN_PROVIDERS.map((p) => p.name)).toEqual(EXPECTED_ORDER);
+  });
+
+  it("gives every provider a non-empty label distinct from its name", () => {
+    for (const meta of BUILTIN_PROVIDERS) {
+      expect(meta.label.length).toBeGreaterThan(0);
+      expect(meta.label).not.toBe(meta.name);
+    }
+  });
+
+  it("keeps the declared env vars stable — they are the documented setup path", () => {
+    expect(
+      Object.fromEntries(BUILTIN_PROVIDERS.map((p) => [p.name, p.connection?.apiKey?.env?.[0]])),
+    ).toEqual({
+      brave: "BRAVE_SEARCH_API_KEY",
+      tavily: "TAVILY_API_KEY",
+      serper: "SERPER_API_KEY",
+      exa: "EXA_API_KEY",
+      youcom: "YOUCOM_API_KEY",
+      jina: "JINA_API_KEY",
+      firecrawl: "FIRECRAWL_API_KEY",
+      perplexity: "PERPLEXITY_API_KEY",
+      searxng: "SEARXNG_API_KEY",
+      ollama: "OLLAMA_API_KEY",
+    });
+  });
+
+  it("declares the self-hosted base URL only where it applies", () => {
+    expect(
+      BUILTIN_PROVIDERS.filter((p) => p.connection?.baseUrl).map((p) => [
+        p.name,
+        p.connection?.baseUrl?.env,
+        p.connection?.baseUrl?.default,
+      ]),
+    ).toEqual([
+      ["searxng", ["SEARXNG_URL"], SEARXNG_PROVIDER_META.connection?.baseUrl?.default],
+      ["ollama", ["OLLAMA_HOST"], OLLAMA_PROVIDER_META.connection?.baseUrl?.default],
+    ]);
+  });
+
+  it("keeps youcom's YDC_API_KEY fallback in the declared env order", () => {
+    const youcom = BUILTIN_PROVIDERS.find((p) => p.name === "youcom");
+    expect(youcom?.connection?.apiKey?.env).toEqual(["YOUCOM_API_KEY", "YDC_API_KEY"]);
+  });
+
+  it("declares exactly what each provider requires", () => {
+    expect(
+      Object.fromEntries(BUILTIN_PROVIDERS.map((p) => [p.name, p.connection?.apiKey?.required])),
+    ).toEqual({
+      brave: true,
+      tavily: true,
+      serper: true,
+      exa: true,
+      youcom: true,
+      jina: true,
+      firecrawl: true,
+      perplexity: true,
+      searxng: false,
+      ollama: false,
+    });
+  });
+});
+
+describe("buildProvider — the public construction seam", () => {
+  const CREDS = { apiKey: "test-key", baseUrl: "http://selfhosted.test:9999" };
+
+  // Written out per provider: the endpoint its adapter must actually issue the
+  // search against, plus the smallest reply that endpoint's shape parses. A
+  // name wired to the wrong adapter (or an endpoint that moved) fails here
+  // without naming a class. The self-hosted pair answering the base URL the
+  // credentials supplied is also what "the base URL reaches the adapter" means
+  // observably, so those two rows replace a baseUrl field probe.
+  const SEARCH_WIRE: Record<string, { target: string; reply: unknown }> = {
+    brave: {
+      target: "https://api.search.brave.com/res/v1/web/search",
+      reply: { web: { results: [] } },
+    },
+    tavily: { target: "https://api.tavily.com/search", reply: { results: [] } },
+    serper: { target: "https://google.serper.dev/search", reply: { organic: [] } },
+    exa: { target: "https://api.exa.ai/search", reply: { results: [] } },
+    youcom: { target: "https://ydc-index.io/v1/search", reply: { results: { web: [] } } },
+    jina: { target: "https://s.jina.ai/q", reply: { data: [] } },
+    firecrawl: {
+      target: "https://api.firecrawl.dev/v1/search",
+      reply: { success: true, data: [] },
+    },
+    perplexity: { target: "https://api.perplexity.ai/search", reply: { results: [] } },
+    searxng: { target: "http://selfhosted.test:9999/search", reply: { results: [] } },
+    ollama: { target: "http://selfhosted.test:9999/api/web_search", reply: { results: [] } },
+  };
+
+  it.each(Object.entries(SEARCH_WIRE))(
+    "builds a %s adapter that searches its own endpoint",
+    async (name, { target, reply }) => {
+      const sent = stubProviderOn(
+        server,
+        () => true,
+        () => new Response(JSON.stringify(reply), { status: 200 }),
+      );
+      const provider = buildProvider(CATALOG, name, CREDS);
+
+      expect(provider.name).toBe(name);
+      if (!("search" in provider)) throw new Error(`${name} must expose search()`);
+      await provider.search("q", { maxResults: 5 });
+
+      expect(sent).toHaveLength(1);
+      const url = new URL(sent[0].url);
+      expect(`${url.origin}${url.pathname}`).toBe(target);
+    },
+  );
+
+  it("throws the same shape for an unknown name", () => {
+    expect(() => buildProvider(CATALOG, "bogus", CREDS)).toThrow(
+      'Unknown search provider: "bogus"',
+    );
+  });
+
+  it("tolerates absent credentials (the adapter reports the missing key later)", () => {
+    for (const meta of BUILTIN_PROVIDERS) {
+      expect(() => buildProvider(CATALOG, meta.name, {})).not.toThrow();
+    }
+  });
+});
+
+describe("capability — declared metadata and the adapter agree", () => {
+  // Written out rather than derived: the providers with a native fetch endpoint
+  // today, plus the built-in plain-HTTP one. A new provider must be added here
+  // deliberately.
+  const FETCH_CAPABLE = ["tavily", "exa", "youcom", "jina", "firecrawl", "ollama", "http"];
+
+  it("exposes fetch() exactly where the metadata declares it", () => {
+    for (const meta of BUILTIN_PROVIDERS) {
+      const provider = buildProvider(CATALOG, meta.name, { apiKey: "k" });
+      const available = FETCH_CAPABLE.includes(meta.name);
+      expect({
+        name: meta.name,
+        declared: meta.capabilities.fetch,
+        actual: "fetch" in provider,
+      }).toEqual({
+        name: meta.name,
+        declared: available,
+        actual: available,
+      });
+    }
+  });
+
+  it("declares search exactly where the adapter implements it", () => {
+    const declared = BUILTIN_PROVIDERS.filter((meta) => meta.capabilities.search).map(
+      (meta) => meta.name,
+    );
+    expect(declared).toEqual(EXPECTED_ORDER.filter((name) => name !== "http"));
+    for (const meta of BUILTIN_PROVIDERS) {
+      const provider = buildProvider(CATALOG, meta.name, { apiKey: "k" });
+      expect("search" in provider).toBe(meta.capabilities.search);
+    }
+  });
+});

@@ -1,0 +1,89 @@
+/**
+ * The provider catalog: one list that is both the metadata table and the
+ * construction table, because each {@link ProviderMeta} carries its own
+ * `create`. Order is user-visible — the picker and the `web_search` enum follow
+ * it.
+ *
+ * The catalog is a value, not a module-level singleton: the extension load
+ * builds one and hands it to the tools, the picker and `/webbox status`. Nothing here
+ * mutates, so two loads in one process cannot read each other's providers.
+ */
+
+import { BRAVE_PROVIDER_META } from "#src/providers/brave.ts";
+import { EXA_PROVIDER_META } from "#src/providers/exa.ts";
+import { FIRECRAWL_PROVIDER_META } from "#src/providers/firecrawl.ts";
+import { HTTP_FETCH_PROVIDER_META } from "#src/providers/http.ts";
+import { JINA_PROVIDER_META } from "#src/providers/jina.ts";
+import { OLLAMA_PROVIDER_META } from "#src/providers/ollama.ts";
+import { PERPLEXITY_PROVIDER_META } from "#src/providers/perplexity.ts";
+import { SEARXNG_PROVIDER_META } from "#src/providers/searxng.ts";
+import { SERPER_PROVIDER_META } from "#src/providers/serper.ts";
+import { TAVILY_PROVIDER_META } from "#src/providers/tavily.ts";
+import { YOUCOM_PROVIDER_META } from "#src/providers/youcom.ts";
+
+import type {
+  ProviderAdapter,
+  ProviderCatalog,
+  ProviderCredentials,
+  PageFetcher,
+  ProviderMeta,
+} from "./types.ts";
+
+// Typed as `readonly ProviderMeta[]`, not `as const`: iterators read the
+// optional META fields without per-element narrowing.
+export const BUILTIN_PROVIDERS: readonly ProviderMeta[] = [
+  BRAVE_PROVIDER_META,
+  TAVILY_PROVIDER_META,
+  SERPER_PROVIDER_META,
+  EXA_PROVIDER_META,
+  YOUCOM_PROVIDER_META,
+  JINA_PROVIDER_META,
+  FIRECRAWL_PROVIDER_META,
+  PERPLEXITY_PROVIDER_META,
+  SEARXNG_PROVIDER_META,
+  OLLAMA_PROVIDER_META,
+  HTTP_FETCH_PROVIDER_META,
+];
+
+/**
+ * The metadata registered for `name`.
+ *
+ * @param catalog - The catalog to search.
+ * @param name - The provider name.
+ * @returns Its metadata, or `undefined` when no provider claims the name.
+ */
+export function findProvider(catalog: ProviderCatalog, name: string): ProviderMeta | undefined {
+  return catalog.metas.find((candidate) => candidate.name === name);
+}
+
+/**
+ * The names a search override may take: search-capable providers only, so the
+ * error never offers a name the search slot could not use.
+ *
+ * @param catalog - The providers this session loaded.
+ * @returns The search-capable names, in registration order.
+ */
+export function searchableProviderNames(catalog: ProviderCatalog): readonly string[] {
+  return catalog.metas.filter((meta) => meta.capabilities.search).map((meta) => meta.name);
+}
+
+/**
+ * Builds the adapter registered for `name` — whichever capability it declares.
+ *
+ * @param catalog - The catalog to read.
+ * @param name - The provider name; must be one of its entries.
+ * @param creds - The API key and base URL resolved for that provider.
+ * @param pageFetcher - The page fetcher this load lends, when the provider wants one.
+ * @returns The adapter, typed by the capability its metadata declares.
+ * @throws Error when no provider is registered under `name`.
+ */
+export function buildProvider(
+  catalog: ProviderCatalog,
+  name: string,
+  creds: ProviderCredentials,
+  pageFetcher?: PageFetcher,
+): ProviderAdapter {
+  const meta = findProvider(catalog, name);
+  if (!meta) throw new Error(`Unknown search provider: "${name}"`);
+  return meta.create(creds, pageFetcher);
+}

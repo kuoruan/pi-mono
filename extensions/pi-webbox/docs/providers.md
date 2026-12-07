@@ -1,0 +1,129 @@
+# Providers and credential resolution
+
+The providers `pi-webbox` ships with, what each one needs, and the exact order in which the provider for each slot, its API key, and its base URL are resolved.
+
+## The eleven built-in providers
+
+Each tool has its own provider. Configuring one slot never discards the other providers' keys — they are stored per provider under `apiKeys.<name>`.
+
+| Provider      | `provider` name | Key env var                         | Sign up                                               | Capability                    |
+| ------------- | --------------- | ----------------------------------- | ----------------------------------------------------- | ----------------------------- |
+| Brave         | `brave`         | `BRAVE_SEARCH_API_KEY`              | [brave.com/search/api](https://brave.com/search/api/) | search only                   |
+| Tavily        | `tavily`        | `TAVILY_API_KEY`                    | [tavily.com](https://tavily.com)                      | search and fetch (plain text) |
+| Serper        | `serper`        | `SERPER_API_KEY`                    | [serper.dev](https://serper.dev)                      | search only                   |
+| Exa           | `exa`           | `EXA_API_KEY`                       | [exa.ai](https://exa.ai)                              | search and fetch (plain text) |
+| You.com       | `youcom`        | `YOUCOM_API_KEY` (or `YDC_API_KEY`) | [you.com](https://you.com)                            | search and fetch (markdown)   |
+| Jina          | `jina`          | `JINA_API_KEY`                      | [jina.ai/reader](https://jina.ai/reader)              | search and fetch (markdown)   |
+| Firecrawl     | `firecrawl`     | `FIRECRAWL_API_KEY`                 | [firecrawl.dev](https://firecrawl.dev)                | search and fetch (markdown)   |
+| Perplexity    | `perplexity`    | `PERPLEXITY_API_KEY`                | [docs.perplexity.ai](https://docs.perplexity.ai/)     | search only                   |
+| SearXNG       | `searxng`       | `SEARXNG_API_KEY` (optional)        | self-hosted — see [self-hosted.md](self-hosted.md)    | search only                   |
+| Ollama        | `ollama`        | `OLLAMA_API_KEY` (optional locally) | local or [ollama.com](https://ollama.com)             | search and fetch (plain text) |
+| Built-in HTTP | `http`          | —                                   | —                                                     | fetch only                    |
+
+`http` takes no connection at all: it is the built-in plain-HTTP fetch provider (HTTP → text, honouring `raw`), the fetch slot's default, and what a shared string falls back to when the shared provider cannot fetch. It is never offered for the search slot.
+
+SearXNG and Ollama also take a base URL (`SEARXNG_URL`, `OLLAMA_HOST`) because they talk to an instance you control. Both are covered in [self-hosted.md](self-hosted.md).
+
+What each provider needs is declared once, next to it, as a `connection`; the resolver, the `/webbox config` prompts, the picker markers, `/webbox status` and the pre-call check all read that declaration. A provider that declares no API key never receives one, and a provider that declares no base URL is never asked for one.
+
+## Provider selection
+
+`provider` in the config file has two shapes with different jobs (see [ADR 0002](adr/0002-provider-selection-and-dispatch.md)):
+
+```jsonc
+{ "provider": "exa" }                       // shared choice: Exa searches AND fetches
+{ "provider": { "search": "brave",
+                "fetch": "tavily" } }       // per slot: exactly these two
+
+{ "provider": { "search": "brave" } }       // fetch slot keeps its default (`http`)
+{ "provider": { "search": "brave",
+                "fetch": null } }           // fetch slot disabled
+```
+
+Three concepts stay separate:
+
+- **The slot** decides whether a tool exists. `search` registers `web_search`, `fetch` registers `web_fetch`.
+- **The provider** decides who executes. A name must have that slot's capability: search-capable for `search`, fetch-capable for `fetch`.
+- **`CustomFetchContext.fetchPage()`** lets a provider module hand this call's URL to the plain-HTTP pipeline without changing the selection. A module calling _its own_ API uses `globalThis.fetch` — the extension injects no HTTP client.
+
+### The string form: a shared choice
+
+`"exa"` means Exa for both tools. If the shared provider cannot fetch (Brave, Serper, Perplexity, SearXNG), the fetch slot resolves to the built-in `http` provider — decided at selection time, before any request, and `/webbox status` reports it as `source: fallback`. Nothing else falls back:
+
+- an unknown name is a slot error;
+- a shared provider that cannot search (the built-in `http`) is a search-slot error while the fetch slot still uses it;
+- a missing key, a provider failure, a cancellation or an invalid response are the provider's answer, never a reason to fetch the URL again.
+
+### The object form: one choice per slot
+
+| Field                                          | Meaning                                                   |
+| ---------------------------------------------- | --------------------------------------------------------- |
+| omitted                                        | that slot's default: `search` → `brave`, `fetch` → `http` |
+| `null`                                         | the tool is not registered at all                         |
+| a name with the capability                     | that provider serves the slot                             |
+| a name that is unknown or lacks the capability | a slot error: reported, that tool not registered          |
+
+Only an explicit `null` disables a tool; `{}`, a blank string and a missing `provider` key all mean "both tools on their defaults". Both slots can be disabled: `{ "search": null, "fetch": null }` registers neither tool, and `/webbox` remains the way back (it is always registered).
+
+A slot error is reported by `/webbox status` as `invalid (<reason>)` and does not affect the other slot:
+
+- `Unknown provider: "bravo"`
+- `Provider "brave" cannot fetch`
+
+Explicitly naming a provider that lacks the slot's capability is never silently substituted: only the string form's shared choice does that, because the string cannot express two different answers.
+
+A legal string that the catalog cannot serve and a wrongly typed field are different failures. The first is a slot resolution — `invalid (<reason>)` in `/webbox status`, that tool not registered, the other slot untouched. The second fails the config schema, so salvage drops the whole `provider` key and both tools come back on their defaults (`{ "search": 123 }` is a typo, not a request to disable `web_search`).
+
+For `web_search`, the per-call `provider` parameter is the last tier:
+
+1. **The `provider` parameter on a single `web_search` call.** Validated against the known names; an unknown name throws. When present, tier 2 is not consulted at all.
+2. **The `search` slot**, which is what `/webbox config` writes.
+3. **`brave`**, the built-in default for that slot.
+
+`web_fetch` has no per-call parameter: it always uses the `fetch` slot.
+
+`/webbox status` prints one line per slot with its source — `config`, `default`, `fallback` (naming what it fell back from), `disabled` or `invalid` — so you can see what is configured. The model-facing `web_search` schema uses the same resolution and labels its provider as the default; it exposes only search-capable providers, and it always includes the provider this session bound to `web_search` even when it is not ready — a missing key has to surface as an error from the tool that needs it, not as a silently narrower enum. SearXNG and Ollama satisfy their declarations by default (a declared default base URL, an optional key), so they are offered out of the box.
+
+An unknown per-call name throws:
+
+```
+Unknown web_search provider: "bravo". Valid providers: brave, tavily, serper, exa, youcom, jina, firecrawl, perplexity, searxng, ollama.
+```
+
+## API key
+
+Resolved per provider, under whichever provider name won above. Two tiers, first match wins:
+
+1. **The environment variables the provider declares**, in the order it declares them: `BRAVE_SEARCH_API_KEY`, `TAVILY_API_KEY`, `SERPER_API_KEY`, `EXA_API_KEY`, `YOUCOM_API_KEY` then `YDC_API_KEY`, `JINA_API_KEY`, `FIRECRAWL_API_KEY`, `PERPLEXITY_API_KEY`, `SEARXNG_API_KEY`, `OLLAMA_API_KEY`.
+2. **`apiKeys.<provider>`** in the config file.
+
+Every environment value is trimmed, so an empty or whitespace-only variable is treated as unset and resolution falls through to the next tier.
+
+There is **no cross-provider fallback**, and no key is invented for a provider that does not declare one. If the resolved provider declares a required key and nothing supplies it, the call throws before the provider runs:
+
+```
+Provider "exa" needs an API key (set EXA_API_KEY). Run /webbox config to configure it.
+```
+
+That is deliberate — an agent can detect the misconfiguration instead of silently getting results from a backend it did not ask for.
+
+## Base URL
+
+Only resolved for providers that declare one (SearXNG and Ollama today). Every other provider gets no base URL at all.
+
+1. The environment variables the provider declares (`SEARXNG_URL`, `OLLAMA_HOST`).
+2. `baseUrls.<provider>` in the config file.
+3. The provider's declared default (`http://localhost:8080` for SearXNG, `http://localhost:11434` for Ollama). A default counts as resolved: a provider with one is usable without any setup.
+
+The first non-empty value wins even when it is unusable, and that holds whether or not the field is required — `required` decides whether the field may be absent, not whether a broken value is acceptable. A value that is not an http(s) URL keeps its source and is reported as invalid — `/webbox` refuses to save one, the picker says `(no valid base URL)`, `/webbox status` prints `base URL invalid (source: …)`, and the tool refuses to run the provider. It does not fall through to the next tier: an endpoint typo must not silently activate a different server.
+
+## Picker markers
+
+Each slot prompt lists the provider that slot currently uses first, then a `(disabled)` row that turns the slot off, then every other provider. A provider whose declaration is satisfied is suffixed `(configured)`; one that is not says what it still needs, `(no API key)` or `(no base URL)`. A declared default base URL counts, so SearXNG and Ollama show as configured until you configure something else.
+
+## Related
+
+- [custom-providers.md](custom-providers.md) — adding a backend as a module.
+- [tools.md](tools.md) — the `provider` parameter and its effect on resolution.
+- [configuration.md](configuration.md) — where the config file lives and what every key does.
+- [self-hosted.md](self-hosted.md) — SearXNG and Ollama setup.

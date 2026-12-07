@@ -1,0 +1,779 @@
+/**
+ * Provider selection — the precedence rules, tested directly.
+ *
+ * End-to-end coverage of the same rules lives in `index.test.ts` (through the
+ * registered tools). These call the module that owns the rules, so a
+ * precedence change fails here in one line instead of dozens of tool calls.
+ */
+
+import { HttpResponse } from "msw";
+import { setupServer } from "msw/node";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+
+import { loadProviderModules } from "#src/catalog/custom.ts";
+import { BUILTIN_PROVIDERS, searchableProviderNames } from "#src/catalog/registry.ts";
+import type { ProviderCatalog, ProviderMeta } from "#src/catalog/types.ts";
+import { readConfig } from "#src/config/config.ts";
+import {
+  missingRequirementMessage,
+  providerReadiness,
+  resolveApiKey,
+  resolveBaseUrl,
+} from "#src/config/connections.ts";
+import {
+  assertKnownProvider,
+  getVisibleProviderNames,
+  instantiateProvider,
+} from "#src/config/instantiate.ts";
+import type { WebToolsConfig } from "#src/config/schema.ts";
+import type { ActiveProvider, ProviderTool } from "#src/config/slots.ts";
+import {
+  activeProviderOf,
+  isSlotEnabled,
+  resolveSlot,
+  resolveToolScope,
+} from "#src/config/slots.ts";
+import { providerStatus } from "#src/config/status.ts";
+import { SEARXNG_PROVIDER_META } from "#src/providers/searxng.ts";
+import { TAVILY_PROVIDER_META } from "#src/providers/tavily.ts";
+import { stubProviderOn } from "#test/support/msw.ts";
+
+import { writeConfig } from "./support/config.ts";
+
+let catalog: ProviderCatalog;
+
+// Only the base-URL test issues a request; the adapter answers `fetch`, which
+// msw intercepts here.
+const server = setupServer();
+
+beforeAll(() => server.listen({ onUnhandledFrame: "error" }));
+afterEach(() => server.resetHandlers());
+afterAll(() => server.close());
+
+beforeEach(() => {
+  catalog = loadProviderModules({ builtin: BUILTIN_PROVIDERS });
+});
+
+// A provider with no connection declaration: nothing to resolve, nothing to
+// prompt for, and it is ready as soon as it exists.
+const FETCH_ONLY: ProviderMeta = {
+  name: "fetchonly",
+  label: "Fetch Only",
+  capabilities: { search: false, fetch: true },
+  create: () => ({
+    name: "fetchonly",
+    label: "Fetch Only",
+    fetch: async () => ({ text: "" }),
+  }),
+};
+
+const slot = (config: WebToolsConfig, tool: "search" | "fetch") =>
+  resolveSlot(catalog, config, tool);
+
+const enabled = (config: WebToolsConfig) => {
+  const scope = resolveToolScope(catalog, config);
+  return [isSlotEnabled(scope.search), isSlotEnabled(scope.fetch)];
+};
+
+describe("resolveSlot — defaults and the two forms", () => {
+  it("defaults each slot when the config says nothing", () => {
+    for (const config of [{}, { provider: {} }, { provider: "   " }] as WebToolsConfig[]) {
+      expect(slot(config, "search")).toEqual({
+        tool: "search",
+        kind: "provider",
+        provider: { name: "brave", source: "default" },
+      });
+      expect(slot(config, "fetch")).toEqual({
+        tool: "fetch",
+        kind: "provider",
+        provider: { name: "http", source: "default" },
+      });
+    }
+  });
+
+  it("serves both slots from a string", () => {
+    const config: WebToolsConfig = { provider: "exa" };
+    expect(slot(config, "search")).toMatchObject({
+      kind: "provider",
+      provider: { name: "exa", source: "config" },
+    });
+    expect(slot(config, "fetch")).toMatchObject({
+      kind: "provider",
+      provider: { name: "exa", source: "config" },
+    });
+  });
+
+  it("falls back to http for a shared provider that cannot fetch", () => {
+    expect(slot({ provider: "brave" }, "fetch")).toEqual({
+      tool: "fetch",
+      kind: "provider",
+      provider: { name: "http", source: "fallback", fallbackFrom: "brave" },
+    });
+    // The search side still uses the shared name.
+    expect(slot({ provider: "brave" }, "search")).toMatchObject({
+      provider: { name: "brave", source: "config" },
+    });
+  });
+
+  it("does not fall back for a shared provider that cannot search", () => {
+    expect(slot({ provider: "http" }, "search")).toEqual({
+      tool: "search",
+      kind: "invalid",
+      problem: 'Provider "http" cannot search',
+    });
+    expect(slot({ provider: "http" }, "fetch")).toMatchObject({
+      kind: "provider",
+      provider: { name: "http", source: "config" },
+    });
+  });
+
+  it("leaves an omitted object field on its default", () => {
+    expect(slot({ provider: { fetch: "exa" } }, "search")).toMatchObject({
+      provider: { name: "brave", source: "default" },
+    });
+    expect(slot({ provider: { search: "exa" } }, "fetch")).toMatchObject({
+      provider: { name: "http", source: "default" },
+    });
+    expect(slot({ provider: { search: "exa", fetch: "tavily" } }, "fetch")).toMatchObject({
+      provider: { name: "tavily", source: "config" },
+    });
+  });
+
+  it("disables only an explicit null", () => {
+    expect(slot({ provider: { search: null } }, "search")).toEqual({
+      tool: "search",
+      kind: "disabled",
+    });
+    expect(slot({ provider: { search: null } }, "fetch")).toMatchObject({
+      provider: { name: "http", source: "default" },
+    });
+    expect(slot({ provider: { search: null, fetch: null } }, "fetch")).toEqual({
+      tool: "fetch",
+      kind: "disabled",
+    });
+  });
+
+  it("treats a blank field as omitted", () => {
+    expect(slot({ provider: { search: "  ", fetch: "exa" } }, "search")).toMatchObject({
+      provider: { name: "brave", source: "default" },
+    });
+  });
+
+  it("reports a capability mismatch in the object form instead of substituting", () => {
+    expect(slot({ provider: { fetch: "brave" } }, "fetch")).toEqual({
+      tool: "fetch",
+      kind: "invalid",
+      problem: 'Provider "brave" cannot fetch',
+    });
+    expect(slot({ provider: { search: "http" } }, "search")).toMatchObject({ kind: "invalid" });
+  });
+
+  it("reports an unknown name on its own slot without touching the other", () => {
+    const config: WebToolsConfig = { provider: { search: "bogus" } };
+    expect(slot(config, "search")).toEqual({
+      tool: "search",
+      kind: "invalid",
+      problem: 'Unknown provider: "bogus"',
+    });
+    expect(slot(config, "fetch")).toMatchObject({
+      kind: "provider",
+      provider: { name: "http", source: "default" },
+    });
+  });
+});
+
+describe("resolveToolScope", () => {
+  it("enables a tool only for a slot that resolved a provider", () => {
+    expect(enabled({})).toEqual([true, true]);
+    expect(enabled({ provider: "exa" })).toEqual([true, true]);
+    // The shared fallback registers web_fetch.
+    expect(enabled({ provider: "brave" })).toEqual([true, true]);
+    expect(enabled({ provider: { search: "exa" } })).toEqual([true, true]);
+    expect(enabled({ provider: { search: null } })).toEqual([false, true]);
+    expect(enabled({ provider: { search: null, fetch: null } })).toEqual([false, false]);
+    // A slot error unregisters that tool only.
+    expect(enabled({ provider: { fetch: "brave" } })).toEqual([true, false]);
+    expect(enabled({ provider: { search: "bogus" } })).toEqual([false, true]);
+  });
+});
+
+describe("resolveApiKey", () => {
+  it("prefers the provider env var", () => {
+    process.env.TAVILY_API_KEY = "env-key";
+    expect(resolveApiKey(catalog, "tavily", { apiKeys: { tavily: "cfg-key" } })).toEqual({
+      value: "env-key",
+      source: "env",
+      envVar: "TAVILY_API_KEY",
+    });
+  });
+
+  it("honours the second declared env var (youcom: YDC_API_KEY)", () => {
+    process.env.YDC_API_KEY = "ydc";
+    expect(resolveApiKey(catalog, "youcom", {})).toEqual({
+      value: "ydc",
+      source: "env",
+      envVar: "YDC_API_KEY",
+    });
+  });
+
+  it("prefers the first declared env var over the second", () => {
+    process.env.YDC_API_KEY = "ydc";
+    process.env.YOUCOM_API_KEY = "primary";
+    expect(resolveApiKey(catalog, "youcom", {})).toEqual({
+      value: "primary",
+      source: "env",
+      envVar: "YOUCOM_API_KEY",
+    });
+  });
+
+  it("falls back to config.apiKeys", () => {
+    expect(resolveApiKey(catalog, "tavily", { apiKeys: { tavily: "  cfg-key  " } })).toEqual({
+      value: "cfg-key",
+      source: "config",
+    });
+  });
+
+  it("treats a blank env var as unset", () => {
+    process.env.TAVILY_API_KEY = "   ";
+    expect(resolveApiKey(catalog, "tavily", { apiKeys: { tavily: "cfg" } })).toEqual({
+      value: "cfg",
+      source: "config",
+    });
+  });
+
+  it("returns unset for an unknown provider", () => {
+    expect(resolveApiKey(catalog, "bogus", { apiKeys: { bogus: "k" } })).toEqual({
+      source: "unset",
+    });
+  });
+
+  it("never resolves a key for a provider that declares none", () => {
+    catalog = loadProviderModules({ builtin: [...BUILTIN_PROVIDERS, FETCH_ONLY] });
+    expect(resolveApiKey(catalog, "fetchonly", { apiKeys: { fetchonly: "k" } })).toEqual({
+      source: "unset",
+    });
+  });
+});
+
+describe("per-provider maps", () => {
+  it("reads own keys only, never inherited ones", () => {
+    // `{ constructor: ... }` and `Object.prototype` members must not resolve.
+    const apiKeys = Object.create({ brave: "inherited" }) as Record<string, string>;
+    const baseUrls = Object.create({ searxng: "http://inherited.test" }) as Record<string, string>;
+    const config: WebToolsConfig = { apiKeys, baseUrls };
+
+    expect(resolveApiKey(catalog, "brave", config).value).toBeUndefined();
+    // SearXNG declares a default URL, so an inherited override must not win it.
+    expect(resolveBaseUrl(catalog, "searxng", config).source).toBe("default");
+  });
+
+  it("survives the file round trip for a name that collides with Object.prototype", () => {
+    // What `/webbox` writes: an own, enumerable property. Plain assignment would
+    // set the prototype instead, and JSON.stringify omits it — the value would be
+    // silently lost. Read side must then find it as an own key, not inherited.
+    const protoCatalog = loadProviderModules({
+      builtin: [
+        {
+          ...FETCH_ONLY,
+          name: "__proto__",
+          label: "Proto",
+          capabilities: { search: true, fetch: false },
+          connection: { apiKey: { required: true, env: [] } },
+        },
+      ],
+    });
+    const apiKeys: Record<string, string> = {};
+    Object.defineProperty(apiKeys, "__proto__", {
+      value: "k",
+      enumerable: true,
+      writable: true,
+      configurable: true,
+    });
+    writeConfig({ apiKeys });
+
+    expect(resolveApiKey(protoCatalog, "__proto__", readConfig())).toEqual({
+      value: "k",
+      source: "config",
+    });
+  });
+});
+
+describe("resolveBaseUrl", () => {
+  it("prefers the env var, then config, then the declared default", () => {
+    process.env.SEARXNG_URL = "http://env-searx";
+    expect(resolveBaseUrl(catalog, "searxng", { baseUrls: { searxng: "x" } })).toEqual({
+      value: "http://env-searx",
+      source: "env",
+      envVar: "SEARXNG_URL",
+    });
+    delete process.env.SEARXNG_URL;
+    expect(resolveBaseUrl(catalog, "searxng", { baseUrls: { searxng: "http://cfg" } })).toEqual({
+      value: "http://cfg",
+      source: "config",
+    });
+    expect(resolveBaseUrl(catalog, "searxng", {})).toEqual({
+      value: SEARXNG_PROVIDER_META.connection?.baseUrl?.default,
+      source: "default",
+    });
+  });
+
+  it("is unset for providers that declare no base URL", () => {
+    expect(resolveBaseUrl(catalog, "tavily", { baseUrls: { tavily: "http://x" } })).toEqual({
+      source: "unset",
+    });
+  });
+
+  it("resolves config and default for a provider that declares no env var", () => {
+    // A user module may declare only a default URL; the config knob and the
+    // default still have to work, or the documented `baseUrls.<name>` is dead.
+    const meta: ProviderMeta = {
+      ...FETCH_ONLY,
+      connection: { baseUrl: { required: true, default: "http://module.test" } },
+    };
+    catalog = loadProviderModules({ builtin: [meta] });
+    expect(
+      resolveBaseUrl(catalog, "fetchonly", { baseUrls: { fetchonly: "http://cfg.test" } }),
+    ).toEqual({ value: "http://cfg.test", source: "config" });
+    expect(resolveBaseUrl(catalog, "fetchonly", {})).toEqual({
+      value: "http://module.test",
+      source: "default",
+    });
+  });
+});
+
+describe("providerReadiness", () => {
+  it("counts a declared default URL as satisfied", () => {
+    expect(providerReadiness(catalog, SEARXNG_PROVIDER_META, {})).toEqual({
+      ready: true,
+      missing: [],
+    });
+  });
+
+  it("requires a key for hosted providers, and names the variable", () => {
+    expect(providerReadiness(catalog, TAVILY_PROVIDER_META, {})).toEqual({
+      ready: false,
+      missing: [{ field: "apiKey", env: ["TAVILY_API_KEY"] }],
+    });
+    expect(
+      providerReadiness(catalog, TAVILY_PROVIDER_META, { apiKeys: { tavily: "k" } }).ready,
+    ).toBe(true);
+  });
+
+  it("requires a base URL when the provider declares no default", () => {
+    const meta: ProviderMeta = {
+      ...FETCH_ONLY,
+      connection: { baseUrl: { required: true, env: ["MODULE_URL"] } },
+    };
+    catalog = loadProviderModules({ builtin: [meta] });
+    expect(providerReadiness(catalog, meta, {})).toEqual({
+      ready: false,
+      missing: [{ field: "baseUrl", env: ["MODULE_URL"] }],
+    });
+  });
+
+  it("does not fall through to the next tier when a higher one is invalid", () => {
+    process.env.SEARXNG_URL = "file:///etc/passwd";
+    const resolved = resolveBaseUrl(catalog, "searxng", { baseUrls: { searxng: "http://cfg" } });
+    // The tier is kept, the value is not: nothing downstream may inject it.
+    expect(resolved).toEqual({
+      source: "env",
+      envVar: "SEARXNG_URL",
+      problem: "invalidUrl",
+    });
+    expect(resolved.value).toBeUndefined();
+    delete process.env.SEARXNG_URL;
+  });
+
+  it("flags a configured URL that is not http(s) instead of reporting it ready", () => {
+    const config = { baseUrls: { searxng: "not a url" } };
+    expect(providerReadiness(catalog, SEARXNG_PROVIDER_META, config)).toEqual({
+      ready: false,
+      missing: [{ field: "baseUrl", env: ["SEARXNG_URL"], problem: "invalidUrl" }],
+    });
+    expect(
+      missingRequirementMessage(
+        "searxng",
+        providerReadiness(catalog, SEARXNG_PROVIDER_META, config).missing,
+      ),
+    ).toBe(
+      'Provider "searxng" needs a valid http(s) base URL. Run /webbox config to configure it.',
+    );
+  });
+
+  it("keeps the declared default usable", () => {
+    expect(resolveBaseUrl(catalog, "searxng", {})).toEqual({
+      value: SEARXNG_PROVIDER_META.connection?.baseUrl?.default,
+      source: "default",
+    });
+  });
+
+  it("reports nothing missing for a provider without a connection declaration", () => {
+    catalog = loadProviderModules({ builtin: [...BUILTIN_PROVIDERS, FETCH_ONLY] });
+    expect(providerReadiness(catalog, FETCH_ONLY, {}).ready).toBe(true);
+  });
+});
+
+describe("missingRequirementMessage", () => {
+  it("names the declared variables, never a value", () => {
+    expect(
+      missingRequirementMessage("tavily", [{ field: "apiKey", env: ["TAVILY_API_KEY"] }]),
+    ).toBe(
+      'Provider "tavily" needs an API key (set TAVILY_API_KEY). Run /webbox config to configure it.',
+    );
+    expect(missingRequirementMessage("m", [{ field: "baseUrl", env: [] }])).toBe(
+      'Provider "m" needs a base URL. Run /webbox config to configure it.',
+    );
+  });
+});
+
+describe("getVisibleProviderNames", () => {
+  // What a load hands in: the provider the slot resolved to, if it resolved one.
+  const BRAVE_DEFAULT: ActiveProvider = { name: "brave", source: "default" };
+  const boundTo = (config: WebToolsConfig, tool: ProviderTool = "search") =>
+    activeProviderOf(resolveSlot(catalog, config, tool)) ?? BRAVE_DEFAULT;
+
+  it("puts the search slot's provider first, then the other usable ones", () => {
+    const config: WebToolsConfig = {
+      provider: { search: "exa", fetch: "tavily" },
+      apiKeys: { tavily: "a", exa: "b", serper: "c" },
+    };
+    expect(getVisibleProviderNames(catalog, config, boundTo(config)).names).toEqual([
+      "exa",
+      "tavily",
+      "serper",
+      "searxng",
+      "ollama",
+    ]);
+  });
+
+  it("advertises the caller's binding first", () => {
+    const config: WebToolsConfig = { provider: { fetch: "exa" } };
+    expect(getVisibleProviderNames(catalog, config, boundTo(config))).toEqual({
+      active: { name: "brave", source: "default" },
+      names: ["brave", "searxng", "ollama"],
+    });
+  });
+
+  it("never lists a configured provider that cannot search", () => {
+    catalog = loadProviderModules({ builtin: [...BUILTIN_PROVIDERS, FETCH_ONLY] });
+    const config: WebToolsConfig = { apiKeys: { fetchonly: "k" } };
+    const names = getVisibleProviderNames(catalog, config, BRAVE_DEFAULT).names;
+    expect(names).not.toContain("fetchonly");
+  });
+
+  it("offers only the local providers when the catalog has no other search-capable one", () => {
+    catalog = loadProviderModules({
+      builtin: [...BUILTIN_PROVIDERS.filter((meta) => meta.name !== "brave"), FETCH_ONLY],
+    });
+    expect(getVisibleProviderNames(catalog, {}, BRAVE_DEFAULT).names).toEqual([
+      "searxng",
+      "ollama",
+    ]);
+  });
+
+  it("offers nothing when the catalog has no search-capable provider", () => {
+    catalog = loadProviderModules({ builtin: [FETCH_ONLY] });
+    expect(getVisibleProviderNames(catalog, {}, BRAVE_DEFAULT).names).toEqual([]);
+  });
+
+  it("does not put a fetch-only provider in the slot back into the enum", () => {
+    // A fetch-only name in the search slot is a slot error, so the enum falls
+    // back to the search-capable providers that are ready.
+    catalog = loadProviderModules({ builtin: [...BUILTIN_PROVIDERS, FETCH_ONLY] });
+    const config: WebToolsConfig = { provider: { search: "fetchonly" } };
+    const { active, names } = getVisibleProviderNames(catalog, config, BRAVE_DEFAULT);
+    expect(active).toEqual({ name: "brave", source: "default" });
+    expect(names).toEqual(["brave", "searxng", "ollama"]);
+  });
+
+  it("never lists a bogus search provider", () => {
+    // The search slot errors on an unknown name, so the enum advertises the
+    // ready search providers and never the bogus one.
+    const config: WebToolsConfig = { provider: "bogus", apiKeys: { tavily: "a" } };
+    const { active, names } = getVisibleProviderNames(catalog, config, BRAVE_DEFAULT);
+    expect(active).toEqual({ name: "brave", source: "default" });
+    expect(names).toEqual(["brave", "tavily", "searxng", "ollama"]);
+  });
+
+  it("never returns an empty list while a search provider is usable", () => {
+    expect(getVisibleProviderNames(catalog, {}, BRAVE_DEFAULT).names).toEqual([
+      "brave",
+      "searxng",
+      "ollama",
+    ]);
+  });
+});
+
+// Exact equality, not `toThrow(string)`: that matcher is substring-based, so a
+// name appended to the list (`…, http`) would still pass.
+function messageOf(fn: () => void): string | undefined {
+  try {
+    fn();
+    return undefined;
+  } catch (error) {
+    return (error as Error).message;
+  }
+}
+
+describe("assertKnownProvider", () => {
+  it("names every search-capable provider in the error, never the fetch-only one", () => {
+    // Written out rather than derived from the same helper the message uses, so
+    // a name leaking into the list fails instead of blessing itself.
+    expect(messageOf(() => assertKnownProvider(catalog, "bogus"))).toBe(
+      'Unknown web_search provider: "bogus". Valid providers: brave, tavily, serper, exa, youcom, jina, firecrawl, perplexity, searxng, ollama',
+    );
+    expect(catalog.metas.map((meta) => meta.name)).toContain("http");
+  });
+
+  it("rejects a known provider that cannot search, with the same shaped message", () => {
+    expect(messageOf(() => assertKnownProvider(catalog, "http"))).toBe(
+      'Unknown web_search provider: "http". Valid providers: brave, tavily, serper, exa, youcom, jina, firecrawl, perplexity, searxng, ollama',
+    );
+  });
+
+  it("accepts every search-capable name", () => {
+    for (const name of searchableProviderNames(catalog)) {
+      expect(() => assertKnownProvider(catalog, name)).not.toThrow();
+    }
+  });
+});
+
+describe("instantiateProvider", () => {
+  const KEYS = { brave: "b", tavily: "t", exa: "e" };
+
+  it("uses the per-call override over the bound provider", () => {
+    const { providerName, provider } = instantiateProvider(
+      catalog,
+      { apiKeys: KEYS },
+      {
+        tool: "search",
+        bound: "exa",
+        override: "tavily",
+      },
+    );
+    expect(providerName).toBe("tavily");
+    expect(provider.name).toBe("tavily");
+  });
+
+  it("builds the adapter for the provider it is bound to", () => {
+    const config: WebToolsConfig = { provider: { search: "tavily", fetch: "exa" }, apiKeys: KEYS };
+    expect(
+      instantiateProvider(catalog, config, {
+        tool: "search",
+        bound: activeProviderOf(resolveSlot(catalog, config, "search"))?.name,
+      }).providerName,
+    ).toBe("tavily");
+    expect(
+      instantiateProvider(catalog, config, {
+        tool: "fetch",
+        bound: activeProviderOf(resolveSlot(catalog, config, "fetch"))?.name,
+      }).providerName,
+    ).toBe("exa");
+  });
+
+  it("ignores the file when the binding says otherwise", () => {
+    // The bound provider is what the session registered; the file may already
+    // say something else, and that change only lands on the next load.
+    const config: WebToolsConfig = { provider: { search: "tavily" }, apiKeys: KEYS };
+    expect(
+      instantiateProvider(catalog, config, { tool: "search", bound: "brave" }).providerName,
+    ).toBe("brave");
+  });
+
+  it("rejects an unknown override", () => {
+    expect(() =>
+      instantiateProvider(
+        catalog,
+        { apiKeys: KEYS },
+        {
+          tool: "search",
+          bound: "brave",
+          override: "bogus",
+        },
+      ),
+    ).toThrow(/Unknown web_search provider/);
+  });
+
+  it("rejects a bogus bound name when the tool resolves", () => {
+    expect(() => instantiateProvider(catalog, {}, { tool: "search", bound: "bogus" })).toThrow(
+      /Unknown search provider: "bogus"/,
+    );
+  });
+
+  it("fails before the adapter runs when a declared requirement is missing", () => {
+    expect(() => instantiateProvider(catalog, {}, { tool: "search", bound: "tavily" })).toThrow(
+      'Provider "tavily" needs an API key (set TAVILY_API_KEY). Run /webbox config to configure it.',
+    );
+  });
+
+  it("refuses a slot whose provider lacks its capability", () => {
+    catalog = loadProviderModules({ builtin: [...BUILTIN_PROVIDERS, FETCH_ONLY] });
+    expect(() => instantiateProvider(catalog, {}, { tool: "search", bound: "fetchonly" })).toThrow(
+      'Provider "fetchonly" cannot search',
+    );
+    expect(() =>
+      instantiateProvider(catalog, { apiKeys: KEYS }, { tool: "fetch", bound: "brave" }),
+    ).toThrow('Provider "brave" cannot fetch');
+  });
+
+  it("builds the plain-HTTP provider for the fetch slot", () => {
+    const { providerName, provider } = instantiateProvider(
+      catalog,
+      {},
+      { tool: "fetch", bound: "http" },
+    );
+    expect(providerName).toBe("http");
+    expect(typeof provider.fetch).toBe("function");
+  });
+
+  it("refuses to build without a binding", () => {
+    expect(() => instantiateProvider(catalog, { provider: "brave" }, { tool: "search" })).toThrow(
+      /No search provider is bound to this tool/,
+    );
+    expect(() => instantiateProvider(catalog, { provider: "brave" }, { tool: "fetch" })).toThrow(
+      /No fetch provider is bound to this tool/,
+    );
+  });
+
+  it("refuses an unusable base URL even when the field is optional", () => {
+    const meta: ProviderMeta = {
+      name: "optionalurl",
+      label: "Optional URL",
+      capabilities: { search: true, fetch: false },
+      connection: { baseUrl: { required: false, env: ["OPTIONAL_URL"] } },
+      create: () => ({
+        name: "optionalurl",
+        label: "Optional URL",
+        search: async () => ({ results: [] }),
+      }),
+    };
+    catalog = loadProviderModules({ builtin: [meta] });
+    expect(() =>
+      instantiateProvider(
+        catalog,
+        { baseUrls: { optionalurl: "not a url" } },
+        {
+          tool: "search",
+          bound: "optionalurl",
+        },
+      ),
+    ).toThrow('Provider "optionalurl" needs a valid http(s) base URL.');
+  });
+
+  it("never builds the adapter when the base URL is unusable", () => {
+    // The value is reported with its source; the factory is not called at all,
+    // so there is nothing for the invalid value to reach.
+    const created: Array<{ apiKey?: string; baseUrl?: string }> = [];
+    const meta: ProviderMeta = {
+      name: "sanitized",
+      label: "Sanitized",
+      capabilities: { search: false, fetch: true },
+      connection: { baseUrl: { required: false, env: ["SANITIZED_URL"] } },
+      create: (credentials) => {
+        created.push(credentials);
+        return { name: "sanitized", label: "Sanitized", fetch: async () => ({ text: "" }) };
+      },
+    };
+    catalog = loadProviderModules({ builtin: [meta] });
+
+    // A fetch slot on a fetch-capable provider refuses the invalid URL...
+    expect(() =>
+      instantiateProvider(
+        catalog,
+        { baseUrls: { sanitized: "not a url" } },
+        {
+          tool: "fetch",
+          bound: "sanitized",
+        },
+      ),
+    ).toThrow('Provider "sanitized" needs a valid http(s) base URL.');
+    expect(created).toEqual([]);
+  });
+
+  it("passes the resolved self-hosted base URL to the adapter", async () => {
+    process.env.SEARXNG_URL = "http://searx.test:8080";
+    const sent = stubProviderOn(
+      server,
+      () => true,
+      () => HttpResponse.json({ results: [] }),
+    );
+    const { provider } = instantiateProvider(catalog, {}, { tool: "search", bound: "searxng" });
+    if (!("search" in provider)) throw new Error("expected a search-capable adapter");
+    await provider.search("q", { maxResults: 5 });
+
+    // The request is the observable face: the resolved URL is where the
+    // adapter actually went, independent of any private field it keeps.
+    expect(new URL(sent[0].url).host).toBe("searx.test:8080");
+  });
+});
+
+describe("providerStatus", () => {
+  it("reports the resolved key and its source per provider", () => {
+    process.env.TAVILY_API_KEY = "env-t";
+    const { providers } = providerStatus(catalog, { apiKeys: { exa: "cfg-e" } });
+
+    expect(providers.find((row) => row.name === "tavily")?.apiKey).toEqual({
+      value: "env-t",
+      source: "env",
+      envVar: "TAVILY_API_KEY",
+    });
+    expect(providers.find((row) => row.name === "exa")?.apiKey).toEqual({
+      value: "cfg-e",
+      source: "config",
+    });
+    expect(providers.find((row) => row.name === "brave")?.apiKey).toEqual({ source: "unset" });
+  });
+
+  it("reports the resolved scope for both tools, including the default and the disabled state", () => {
+    const { scope } = providerStatus(catalog, { provider: { fetch: "exa" } });
+    expect(scope).toEqual({
+      search: {
+        tool: "search",
+        kind: "provider",
+        provider: { name: "brave", source: "default" },
+      },
+      fetch: { tool: "fetch", kind: "provider", provider: { name: "exa", source: "config" } },
+    });
+    const disabled = providerStatus(catalog, { provider: { search: null, fetch: null } });
+    expect([disabled.scope.search.kind, disabled.scope.fetch.kind]).toEqual([
+      "disabled",
+      "disabled",
+    ]);
+  });
+
+  it("reports one row per provider that declares a connection, with its base URL source", () => {
+    process.env.OLLAMA_HOST = "http://ollama.test";
+    const { providers } = providerStatus(catalog, {});
+    expect(providers.map((row) => row.name)).toEqual([
+      "brave",
+      "tavily",
+      "serper",
+      "exa",
+      "youcom",
+      "jina",
+      "firecrawl",
+      "perplexity",
+      "searxng",
+      "ollama",
+    ]);
+    expect(providers.find((row) => row.name === "searxng")?.baseUrl).toEqual({
+      value: SEARXNG_PROVIDER_META.connection?.baseUrl?.default,
+      source: "default",
+    });
+    expect(providers.find((row) => row.name === "ollama")?.baseUrl).toEqual({
+      value: "http://ollama.test",
+      source: "env",
+      envVar: "OLLAMA_HOST",
+    });
+  });
+
+  it("omits providers that declare nothing and reports what is missing", () => {
+    catalog = loadProviderModules({ builtin: [...BUILTIN_PROVIDERS, FETCH_ONLY] });
+    const { providers } = providerStatus(catalog, {});
+    expect(providers.map((row) => row.name)).not.toContain("fetchonly");
+    expect(providers.find((row) => row.name === "brave")).toMatchObject({
+      ready: false,
+      missing: [{ field: "apiKey", env: ["BRAVE_SEARCH_API_KEY"] }],
+    });
+  });
+});

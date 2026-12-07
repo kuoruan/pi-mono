@@ -1,0 +1,16 @@
+{
+  "extends": "@tsconfig/node22/tsconfig.json",
+  "compilerOptions": {
+    "types": ["node", "vitest/globals"],
+    "module": "esnext",
+    "moduleResolution": "bundler",
+    "allowImportingTsExtensions": true,
+    "paths": {
+      "#src/*": ["./src/*"],
+      "#test/*": ["./tests/*"],
+      "#root/*": ["./*"]
+    },
+    "noEmit": true
+  },
+  "include": ["index.ts", "src", "tests", "vitest.config.ts"]
+}
