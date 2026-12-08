@@ -7,7 +7,16 @@
  * real temporary directory.
  */
 
-import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -38,17 +47,29 @@ describe("saveJsonFile — real filesystem", () => {
     expect(statSync(path).mode & 0o777).toBe(0o600);
   });
 
-  it.skipIf(!isPosix)("tightens the mode of a pre-existing, group-readable config", () => {
+  it.skipIf(!isPosix)("replaces a pre-existing, group-readable config privately", () => {
     const root = makeRoot();
     const path = join(root, "config.json");
-    // Same bytes-in-place scenario as an older build that wrote 0o644.
-    expect(saveJsonFile(path, { provider: "brave" })).toBe(true);
-    const before = statSync(path).mode & 0o777;
-    expect(before).toBe(0o600);
+    // What an older build left behind: group-readable bytes.
+    writeFileSync(path, JSON.stringify({ provider: "searxng" }), { mode: 0o644 });
+    chmodSync(path, 0o644);
+    expect(statSync(path).mode & 0o777).toBe(0o644);
 
-    // Re-saving must not depend on the previous file's mode at all.
     expect(saveJsonFile(path, { provider: "tavily" })).toBe(true);
+
     expect(statSync(path).mode & 0o777).toBe(0o600);
     expect(JSON.parse(readFileSync(path, "utf-8"))).toEqual({ provider: "tavily" });
+  });
+
+  it("leaves the target untouched and clears its temp file when the commit fails", () => {
+    const root = makeRoot();
+    const path = join(root, "config.json");
+    // A directory where the file belongs: the temp file writes, the rename cannot.
+    mkdirSync(path);
+
+    expect(saveJsonFile(path, { provider: "brave" })).toBe(false);
+
+    expect(statSync(path).isDirectory()).toBe(true);
+    expect(existsSync(`${path}.tmp`)).toBe(false);
   });
 });

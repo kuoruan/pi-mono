@@ -19,6 +19,8 @@ import {
 } from "node:fs";
 import { extname, resolve as resolvePath, sep as pathSep } from "node:path";
 
+import { formatSize } from "@earendil-works/pi-coding-agent";
+
 import type { GitHubUrlInfo } from "./url.ts";
 
 export const MAX_TREE_ENTRIES = 200;
@@ -175,12 +177,6 @@ function isBinaryFile(filePath: string): boolean {
   return false;
 }
 
-function formatFileSize(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-}
-
 /**
  * Resolves a URL-supplied path inside the clone, refusing anything that escapes
  * it. A read guard only: the interceptor never writes through a URL path.
@@ -274,7 +270,7 @@ function buildDirListing(rootPath: string, subPath: string): string {
     }
     try {
       const stat = statSync(safePath);
-      lines.push(stat.isDirectory() ? `  ${item}/` : `  ${item}  (${formatFileSize(stat.size)})`);
+      lines.push(stat.isDirectory() ? `  ${item}/` : `  ${item}  (${formatSize(stat.size)})`);
     } catch /* c8 ignore next */ {
       lines.push(`  ${item}  (unreadable)`);
     }
@@ -377,7 +373,7 @@ export function generateCloneContent(localPath: string, info: GitHubUrlInfo): st
     const ext = extname(filePath).replace(".", "");
     lines.push(`## ${filePath}`);
     lines.push(
-      `Binary file (${ext}, ${formatFileSize(stat.size)}). Use \`read\` or \`bash\` tools at the path above to inspect.`,
+      `Binary file (${ext}, ${formatSize(stat.size)}). Use \`read\` or \`bash\` tools at the path above to inspect.`,
     );
     return lines.join("\n");
   }

@@ -494,7 +494,10 @@ describe("generateCloneContent — via clone cache injection", () => {
 
     const r = await i.intercept("https://github.com/owner/repo/tree/v/subdir", { format: "text" });
     expect(r).not.toBeNull();
-    expect(r!.text).toMatch(/\d+ B|\d+\.\d+ KB|\d+\.\d+ MB/);
+    // The host's own formatter: bytes, then KB, then MB, no space before the unit.
+    expect(r!.text).toContain("tiny.ts  (1B)");
+    expect(r!.text).toContain("medium.ts  (2.0KB)");
+    expect(r!.text).toContain("large.ts  (1.0MB)");
   });
 
   it("root: buildTree marks outside-repo symlink as skipped", async () => {

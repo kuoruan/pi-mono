@@ -64,6 +64,11 @@ describe("saveJsonFile", () => {
     expect(existsSync("/agent/webbox/blocker/config.json")).toBe(false);
   });
 
+  it("renames a temporary file into place, leaving none behind", () => {
+    expect(saveJsonFile(PATH, { provider: "brave" })).toBe(true);
+    expect(existsSync(`${PATH}.tmp`)).toBe(false);
+  });
+
   it("round-trips through loadJsonFile", () => {
     const config = { provider: "searxng", apiKeys: { brave: "k" }, otherField: "keep" };
     expect(saveJsonFile(PATH, config)).toBe(true);

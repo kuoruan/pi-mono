@@ -7,7 +7,7 @@
  * file is written by `/webbox` and read back by one schema.
  */
 
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 
 /** Config files hold API keys: owner read/write only. */
@@ -21,12 +21,13 @@ const CONFIG_FILE_MODE = 0o600;
  *   does not hold an object.
  */
 export function loadJsonFile<T>(path: string): T {
-  if (!existsSync(path)) return {} as T;
   try {
     const parsed: unknown = JSON.parse(readFileSync(path, "utf-8"));
     if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) return {} as T;
     return parsed as T;
   } catch (error) {
+    // A first run has no file yet: that is the default, not a diagnostic.
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return {} as T;
     // Silent save + silent load look identical to the user ("state reverts on
     // restart"), so the malformed-JSON path keeps one diagnostic line.
     const message = error instanceof Error ? error.message : String(error);
@@ -36,24 +37,34 @@ export function loadJsonFile<T>(path: string): T {
 }
 
 /**
- * Writes a JSON object, creating parent directories. `mode` applies at create
- * time; `chmodSync` covers a file that already existed with wider permissions,
- * so a rename-based atomic write is not needed to keep the file private.
+ * Writes a JSON object, creating parent directories.
+ *
+ * The bytes go to a sibling file that is renamed into place: a crash mid-write
+ * leaves the previous config intact instead of a truncated one that would load
+ * as `{}` and quietly drop every key. `mode` applies when the temp file is
+ * created; `chmodSync` covers one left behind by an earlier failed write.
  *
  * @param path - The file to write.
  * @param data - The value to serialise.
  * @returns Whether the write succeeded.
  */
 export function saveJsonFile(path: string, data: unknown): boolean {
+  const temp = `${path}.tmp`;
   try {
     mkdirSync(dirname(path), { recursive: true });
-    writeFileSync(path, `${JSON.stringify(data, null, 2)}\n`, {
+    writeFileSync(temp, `${JSON.stringify(data, null, 2)}\n`, {
       encoding: "utf-8",
       mode: CONFIG_FILE_MODE,
     });
-    chmodSync(path, CONFIG_FILE_MODE);
+    chmodSync(temp, CONFIG_FILE_MODE);
+    renameSync(temp, path);
     return true;
   } catch {
+    try {
+      rmSync(temp, { force: true });
+    } catch {
+      // Nothing to clean up, or nothing allowed to: the save already failed.
+    }
     return false;
   }
 }
