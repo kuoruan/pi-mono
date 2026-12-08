@@ -10,7 +10,7 @@ import type {
   SearchResult,
 } from "#src/catalog/types.ts";
 import { stripTrailingSlashes } from "#src/support/base-url.ts";
-import { emptyContentError, parseJsonBody } from "#src/support/http.ts";
+import { createVendorRequest, emptyContentError, parseJsonBody } from "#src/support/http.ts";
 
 export const OLLAMA_DEFAULT_URL = "http://localhost:11434";
 const OLLAMA_API_KEY_ENV_VAR = "OLLAMA_API_KEY";
@@ -53,7 +53,11 @@ export const OLLAMA_PROVIDER_META: ProviderMeta = {
     baseUrl: { required: true, env: [OLLAMA_HOST_ENV_VAR], default: OLLAMA_DEFAULT_URL },
   },
   create: (creds: ProviderCredentials) =>
-    new OllamaProvider({ apiKey: creds.apiKey, baseUrl: creds.baseUrl ?? "" }),
+    new OllamaProvider({
+      apiKey: creds.apiKey,
+      baseUrl: creds.baseUrl ?? "",
+      headers: creds.headers?.api,
+    }),
 };
 
 // What a failed `fetch` carries: Node hangs the syscall error here, and its
@@ -118,6 +122,7 @@ function connectionRefusedError(host: string): Error {
 interface OllamaProviderOptions {
   apiKey?: string;
   baseUrl: string;
+  headers?: Readonly<Record<string, string>>;
 }
 
 export class OllamaProvider implements FullProvider {
@@ -125,6 +130,7 @@ export class OllamaProvider implements FullProvider {
   readonly label = "Ollama";
   private readonly apiKey?: string;
   private readonly baseUrl: string;
+  private readonly request;
   private readonly local: boolean;
 
   constructor(options: OllamaProviderOptions) {
@@ -132,13 +138,14 @@ export class OllamaProvider implements FullProvider {
     const trimmed = stripTrailingSlashes(options.baseUrl?.trim() ?? "");
     this.baseUrl = trimmed;
     this.local = isLocalHost(trimmed);
+    this.request = createVendorRequest(options.headers);
   }
 
   async search(query: string, context: SearchContext): Promise<SearchResponse> {
     const { maxResults, signal } = context;
     return this.withConnectionHint(async () => {
       const path = this.local ? LOCAL_SEARCH_PATH : CLOUD_SEARCH_PATH;
-      const res = await fetch(`${this.baseUrl}${path}`, {
+      const res = await this.request(`${this.baseUrl}${path}`, {
         method: "POST",
         headers: this.buildHeaders(),
         body: JSON.stringify({ query, max_results: maxResults }),
@@ -154,7 +161,7 @@ export class OllamaProvider implements FullProvider {
     const { signal } = context;
     return this.withConnectionHint(async () => {
       const path = this.local ? LOCAL_FETCH_PATH : CLOUD_FETCH_PATH;
-      const res = await fetch(`${this.baseUrl}${path}`, {
+      const res = await this.request(`${this.baseUrl}${path}`, {
         method: "POST",
         headers: this.buildHeaders(),
         body: JSON.stringify({ url }),

@@ -31,3 +31,117 @@ export async function readApiJson<T>(res: Response, label: string, kind: ApiKind
   if (!res.ok) throw await apiError(label, kind, res);
   return parseJsonBody<T>(res, label, kind);
 }
+
+// A vendor call that carries configured headers follows its redirects here
+// rather than in `fetch`: the runtime only strips a fixed list of credential
+// headers, and a configured one may be named anything.
+const VENDOR_REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
+const MAX_VENDOR_REDIRECTS = 5;
+/**
+ * What may still be sent once a redirect leaves the endpoint's origin: the ones
+ * that describe the request, never the ones that authorize it. A blocklist is
+ * no good here — an adapter's key can travel under any name it likes.
+ */
+const FORWARDED_ON_CROSS_ORIGIN = [
+  "accept",
+  "accept-encoding",
+  "accept-language",
+  "cache-control",
+  "content-type",
+  "user-agent",
+] as const;
+
+/**
+ * Rebuilds a header set for a host the headers were not configured for.
+ *
+ * @param original - The headers the adapter built.
+ * @returns Only the ones that describe the request rather than authorize it.
+ */
+function forwardedHeaders(original: RequestInit["headers"]): Headers {
+  const source = new Headers(original);
+  const kept = new Headers();
+  for (const name of FORWARDED_ON_CROSS_ORIGIN) {
+    const value = source.get(name);
+    if (value !== null) kept.set(name, value);
+  }
+  return kept;
+}
+
+/** One provider's outbound call: `fetch`, plus the headers configured for it. */
+type VendorRequest = (url: string, init: RequestInit) => Promise<Response>;
+
+/**
+ * Binds a provider's configured `api` headers to a request function.
+ *
+ * Without configured headers the result is `fetch` as-is. With them, redirects
+ * are followed here and the configured headers stop applying at the first hop
+ * that leaves the original origin — a request cannot carry a credential to a
+ * host it was not configured for, whichever header name wraps it.
+ *
+ * @param custom - The provider's configured `api` headers.
+ * @returns The call the adapter makes instead of `fetch`.
+ */
+export function createVendorRequest(
+  custom: Readonly<Record<string, string>> | undefined,
+): VendorRequest {
+  const entries = Object.entries(custom ?? {});
+  if (entries.length === 0) return fetch;
+  return (url, init) => requestVendor(url, init, entries);
+}
+
+/**
+ * Calls a provider's own API, adding the headers configured for it.
+ *
+ * @param url - The endpoint to call.
+ * @param init - The request the adapter built.
+ * @param custom - The provider's configured `api` headers, as name/value pairs.
+ * @returns The final response, its body still unread.
+ * @throws Error for a redirect to another protocol, or a chain longer than the limit.
+ */
+async function requestVendor(
+  url: string,
+  init: RequestInit,
+  custom: ReadonlyArray<readonly [string, string]>,
+): Promise<Response> {
+  const origin = new URL(url).origin;
+  // One header set, replaced as the chain moves: a hop that leaves the origin
+  // takes the credentials with it, and coming back does not bring them along.
+  let headers = new Headers(init.headers);
+  for (const [name, value] of custom) headers.set(name, value);
+
+  let current = url;
+  let method = init.method;
+  let body = init.body;
+
+  for (let hop = 0; hop <= MAX_VENDOR_REDIRECTS; hop++) {
+    const response = await fetch(current, {
+      ...init,
+      method,
+      body,
+      headers,
+      redirect: "manual",
+    });
+    if (!VENDOR_REDIRECT_STATUSES.has(response.status)) return response;
+
+    const location = response.headers.get("location");
+    if (!location) return response;
+    const next = new URL(location, current);
+    await response.body?.cancel();
+    if (next.protocol !== "http:" && next.protocol !== "https:") {
+      throw new Error(`Refusing to follow a redirect to ${next.protocol} from ${url}`);
+    }
+    // The configured headers are gone with the rest: this is a host they were
+    // not configured for.
+    if (next.origin !== origin) headers = forwardedHeaders(init.headers);
+    // A redirected POST is replayed as a GET where the protocol says so.
+    if (
+      response.status === 303 ||
+      ((response.status === 301 || response.status === 302) && method === "POST")
+    ) {
+      method = "GET";
+      body = undefined;
+    }
+    current = next.toString();
+  }
+  throw new Error(`Too many redirects (more than ${MAX_VENDOR_REDIRECTS}) fetching ${url}`);
+}

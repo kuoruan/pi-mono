@@ -8,7 +8,7 @@ import type {
   SearchResponse,
   SearchResult,
 } from "#src/catalog/types.ts";
-import { emptyContentError, readApiJson } from "#src/support/http.ts";
+import { createVendorRequest, emptyContentError, readApiJson } from "#src/support/http.ts";
 
 const YOUCOM_SEARCH_URL = "https://ydc-index.io/v1/search";
 const YOUCOM_CONTENTS_URL = "https://ydc-index.io/v1/contents";
@@ -19,7 +19,8 @@ export const YOUCOM_PROVIDER_META = {
   label: "You.com",
   capabilities: { search: true, fetch: true },
   connection: { apiKey: { required: true, env: [YOUCOM_API_KEY_ENV_VAR, YDC_API_KEY_ENV_VAR] } },
-  create: (creds: ProviderCredentials) => new YouComProvider(creds.apiKey ?? ""),
+  create: (creds: ProviderCredentials) =>
+    new YouComProvider(creds.apiKey ?? "", creds.headers?.api),
 } as const;
 
 interface YouComWebResult {
@@ -53,11 +54,18 @@ export class YouComProvider implements FullProvider {
   readonly name = YOUCOM_PROVIDER_META.name;
   readonly label = YOUCOM_PROVIDER_META.label;
 
-  constructor(private readonly apiKey: string) {}
+  private readonly request;
+
+  constructor(
+    private readonly apiKey: string,
+    headers?: Readonly<Record<string, string>>,
+  ) {
+    this.request = createVendorRequest(headers);
+  }
 
   async search(query: string, context: SearchContext): Promise<SearchResponse> {
     const { maxResults, signal } = context;
-    const res = await fetch(YOUCOM_SEARCH_URL, {
+    const res = await this.request(YOUCOM_SEARCH_URL, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -76,7 +84,7 @@ export class YouComProvider implements FullProvider {
 
   async fetch(url: string, _format: FetchFormat, context: FetchContext): Promise<FetchResponse> {
     const { signal } = context;
-    const res = await fetch(YOUCOM_CONTENTS_URL, {
+    const res = await this.request(YOUCOM_CONTENTS_URL, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",

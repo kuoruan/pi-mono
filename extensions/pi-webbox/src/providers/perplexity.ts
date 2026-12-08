@@ -5,7 +5,7 @@ import type {
   SearchResponse,
   SearchResult,
 } from "#src/catalog/types.ts";
-import { readApiJson } from "#src/support/http.ts";
+import { createVendorRequest, readApiJson } from "#src/support/http.ts";
 
 const PERPLEXITY_API_URL = "https://api.perplexity.ai/search";
 const PERPLEXITY_API_KEY_ENV_VAR = "PERPLEXITY_API_KEY";
@@ -14,7 +14,8 @@ export const PERPLEXITY_PROVIDER_META = {
   label: "Perplexity",
   capabilities: { search: true, fetch: false },
   connection: { apiKey: { required: true, env: [PERPLEXITY_API_KEY_ENV_VAR] } },
-  create: (creds: ProviderCredentials) => new PerplexityProvider(creds.apiKey ?? ""),
+  create: (creds: ProviderCredentials) =>
+    new PerplexityProvider(creds.apiKey ?? "", creds.headers?.api),
 } as const;
 
 interface PerplexityRawResult {
@@ -43,11 +44,18 @@ export class PerplexityProvider implements SearchProvider {
   readonly name = PERPLEXITY_PROVIDER_META.name;
   readonly label = PERPLEXITY_PROVIDER_META.label;
 
-  constructor(private readonly apiKey: string) {}
+  private readonly request;
+
+  constructor(
+    private readonly apiKey: string,
+    headers?: Readonly<Record<string, string>>,
+  ) {
+    this.request = createVendorRequest(headers);
+  }
 
   async search(query: string, context: SearchContext): Promise<SearchResponse> {
     const { maxResults, signal } = context;
-    const res = await fetch(PERPLEXITY_API_URL, {
+    const res = await this.request(PERPLEXITY_API_URL, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",

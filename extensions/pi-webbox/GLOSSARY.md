@@ -38,6 +38,8 @@ Web search and fetch for Pi: two tools (`web_search`, `web_fetch`), one `/webbox
 
 **Fetch provider**: The provider the `fetch` slot resolves to. _Avoid_: extraction provider, active provider
 
+**Custom request headers**: A user's `headers.<provider>` entry, split by the request it goes to — `api` for that provider's own endpoint, `target` for the page being fetched (by origin, or `"*"`). The split keeps an API credential off a page the model chose. _Avoid_: extra headers, default headers
+
 **Tool registration**: Whether `web_search` and `web_fetch` exist in the session at all, decided when the extension loads from which slots are configured. A save that keeps that set moves a tool's binding immediately; a save that changes it leaves the registered tools bound as they were until the next load. _Avoid_: active tools (Pi's session-wide set, which this extension does not touch), enable/disable
 
 ### Configuration and failure

@@ -7,7 +7,7 @@ import type {
   SearchResult,
 } from "#src/catalog/types.ts";
 import { stripTrailingSlashes } from "#src/support/base-url.ts";
-import { parseJsonBody } from "#src/support/http.ts";
+import { createVendorRequest, parseJsonBody } from "#src/support/http.ts";
 
 export const SEARXNG_DEFAULT_URL = "http://localhost:8080";
 const SEARXNG_API_KEY_ENV_VAR = "SEARXNG_API_KEY";
@@ -27,7 +27,11 @@ export const SEARXNG_PROVIDER_META: ProviderMeta = {
     baseUrl: { required: true, env: [SEARXNG_URL_ENV_VAR], default: SEARXNG_DEFAULT_URL },
   },
   create: (creds: ProviderCredentials) =>
-    new SearxngProvider({ apiKey: creds.apiKey, baseUrl: creds.baseUrl ?? "" }),
+    new SearxngProvider({
+      apiKey: creds.apiKey,
+      baseUrl: creds.baseUrl ?? "",
+      headers: creds.headers?.api,
+    }),
 };
 
 interface SearxngRawResult {
@@ -69,6 +73,7 @@ function hintForSearchStatus(status: number): string {
 interface SearxngProviderOptions {
   apiKey?: string;
   baseUrl: string;
+  headers?: Readonly<Record<string, string>>;
 }
 
 export class SearxngProvider implements SearchProvider {
@@ -76,16 +81,18 @@ export class SearxngProvider implements SearchProvider {
   readonly label = "SearXNG";
   private readonly apiKey?: string;
   private readonly baseUrl: string;
+  private readonly request;
 
   constructor(options: SearxngProviderOptions) {
     this.apiKey = options.apiKey?.trim() || undefined;
     const trimmed = stripTrailingSlashes(options.baseUrl?.trim() ?? "");
     this.baseUrl = trimmed;
+    this.request = createVendorRequest(options.headers);
   }
 
   async search(query: string, context: SearchContext): Promise<SearchResponse> {
     const { maxResults, signal } = context;
-    const res = await fetch(this.buildSearchUrl(query), {
+    const res = await this.request(this.buildSearchUrl(query), {
       method: "GET",
       headers: this.buildAuthHeaders(),
       signal,

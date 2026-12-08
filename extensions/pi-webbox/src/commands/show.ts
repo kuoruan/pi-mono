@@ -14,6 +14,7 @@ import {
   type ProviderRequirement,
   type ResolvedValue,
 } from "#src/config/connections.ts";
+import { resolveProviderHeaders } from "#src/config/headers.ts";
 import { maskApiKey } from "#src/config/mask.ts";
 import type { WebToolsConfig } from "#src/config/schema.ts";
 import {
@@ -40,6 +41,27 @@ function describeValue(resolved: ResolvedValue, mask: boolean): string {
   if (resolved.value === undefined) return "unset";
   const shown = mask ? maskApiKey(resolved.value) : "set";
   return `${shown} (source: ${resolved.source})`;
+}
+
+/**
+ * Describes a provider's configured request headers by count, never by value:
+ * a header is often a credential, and `/webbox status` is the unsafe place to
+ * learn one.
+ *
+ * @param config - The config as loaded from disk.
+ * @param providerName - The provider whose entry to summarise.
+ * @returns The summary, or `undefined` when nothing is configured for it.
+ */
+function describeHeaders(config: WebToolsConfig, providerName: string): string | undefined {
+  const { headers, invalid } = resolveProviderHeaders(config, providerName);
+  const api = Object.keys(headers.api).length;
+  const targets = Object.keys(headers.target).length;
+  if (api === 0 && targets === 0 && invalid === 0) return undefined;
+  const parts: string[] = [];
+  if (api > 0) parts.push(`${api} api`);
+  if (targets > 0) parts.push(`${targets} target ${targets === 1 ? "origin" : "origins"}`);
+  if (invalid > 0) parts.push(`${invalid} dropped`);
+  return `headers ${parts.join(", ")}`;
 }
 
 /**
@@ -110,7 +132,16 @@ export function formatStatusReport(current: WebToolsConfig, session: WebboxSessi
     if (row.apiKey) parts.push(`api key ${describeValue(row.apiKey, true)}`);
     if (row.baseUrl) parts.push(`base URL ${describeValue(row.baseUrl, false)}`);
     if (!row.ready) parts.push(`missing ${row.missing.map(describeRequirement).join(", ")}`);
+    const headers = describeHeaders(current, row.name);
+    if (headers) parts.push(headers);
     lines.push(`    ${row.name}: ${parts.join(", ")}`);
+  }
+  // Headers can also be configured for a provider that declares no connection
+  // (`http`, whose whole configuration is these headers), so it has no row yet.
+  const listed = new Set(providers.map((row) => row.name));
+  for (const name of Object.keys(current.headers ?? {})) {
+    const headers = listed.has(name) ? undefined : describeHeaders(current, name);
+    if (headers) lines.push(`    ${name}: ${headers}`);
   }
 
   // A skipped module is not fatal and not visible any other way: without this

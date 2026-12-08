@@ -742,8 +742,8 @@ describe("a user provider delegating to fetchPage", () => {
       expect(url).toBe("https://example.com/page?a=1");
       expect(format).toBe("text");
       expect(signal).toBe(controller.signal);
-      // ...and the delegation can only change the format.
-      return fetchPage("raw");
+      // ...and the delegation may override the request.
+      return fetchPage({ format: "raw" });
     });
 
     const result = await fetchUrlContent("https://example.com/page?a=1", {
@@ -794,7 +794,9 @@ describe("a user provider delegating to fetchPage", () => {
         headers: { "content-type": "text/html" },
       }),
     );
-    const provider = loadFetchProvider((_url, _format, { fetchPage }) => fetchPage("markdown"));
+    const provider = loadFetchProvider((_url, _format, { fetchPage }) =>
+      fetchPage({ format: "markdown" }),
+    );
 
     const result = await fetchUrlContent("https://example.com/page", {
       format: "text",
@@ -884,6 +886,156 @@ describe("a user provider inside fetchUrlContent", () => {
     ).rejects.toThrow(/aborted/i);
 
     expect(calls).toHaveBeenCalledTimes(1);
+    expect(transportCalls).toHaveLength(0);
+  });
+});
+
+describe("custom headers reaching a module", () => {
+  it("resolves the config per provider, keeping api and target apart", async () => {
+    respondWith(
+      new Response("<p>page</p>", { status: 200, headers: { "content-type": "text/html" } }),
+    );
+    writeModules(["scoped.ts"]);
+    const seen: Array<CustomFetchContext["creds"]> = [];
+    const catalog = loadProviderModules({
+      builtin: [],
+      importModule: importFrom({
+        "scoped.ts": {
+          default: {
+            name: "scoped",
+            label: "Scoped",
+            fetch: async (_url: string, _format: FetchFormat, context: CustomFetchContext) => {
+              seen.push(context.creds);
+              return context.fetchPage();
+            },
+          },
+        },
+      }),
+    });
+    const config = {
+      headers: {
+        scoped: {
+          api: { "X-Api-Key": "api-value" },
+          target: { "https://example.com": { "X-Target": "target-value" } },
+        },
+      },
+    };
+    const { provider } = instantiateProvider(catalog, config, {
+      tool: "fetch",
+      bound: "scoped",
+      pageFetcher: createTestPageFetcher(),
+    });
+
+    await provider.fetch("https://example.com/page", "text", {});
+
+    expect(seen[0]?.headers?.api).toEqual({ "X-Api-Key": "api-value" });
+    // The page it delegates gets the target header, and none of the api ones.
+    expect(transportCalls[0]?.headers["X-Target"]).toBe("target-value");
+    expect(transportCalls[0]?.headers["X-Api-Key"]).toBeUndefined();
+  });
+});
+
+describe("a module's fetchPage options", () => {
+  it("fetches the URL it is given instead of the call's", async () => {
+    respondWith(
+      new Response("<p>other</p>", { status: 200, headers: { "content-type": "text/html" } }),
+    );
+    const provider = loadFetchProvider((_url, _format, { fetchPage }) =>
+      fetchPage({ url: "https://other.test/elsewhere" }),
+    );
+
+    const result = await fetchUrlContent("https://example.com/page", {
+      format: "text",
+      provider,
+      interceptors: [],
+    });
+
+    expect(transportCalls.map((call) => call.url)).toEqual(["https://other.test/elsewhere"]);
+    expect(result.text).toContain("other");
+  });
+
+  it("adds the headers it is given, over the configured target ones", async () => {
+    respondWith(
+      new Response("<p>ok</p>", { status: 200, headers: { "content-type": "text/html" } }),
+    );
+    writeModules(["headered.ts"]);
+    const catalog = loadProviderModules({
+      builtin: [],
+      importModule: importFrom({
+        "headered.ts": {
+          default: {
+            name: "headered",
+            label: "Headered",
+            fetch: (_url: string, _format: FetchFormat, { fetchPage }: CustomFetchContext) =>
+              fetchPage({ headers: { "X-Extra": "extra", "X-Shared": "module" } }),
+          },
+        },
+      }),
+    });
+    const { provider } = instantiateProvider(
+      catalog,
+      {
+        headers: {
+          headered: {
+            target: { "https://example.com": { "X-Shared": "config", "X-Configured": "yes" } },
+          },
+        },
+      },
+      { tool: "fetch", bound: "headered", pageFetcher: createTestPageFetcher() },
+    );
+
+    await fetchUrlContent("https://example.com/page", {
+      format: "text",
+      provider,
+      interceptors: [],
+    });
+
+    expect(transportCalls[0]?.headers["X-Extra"]).toBe("extra");
+    expect(transportCalls[0]?.headers["X-Configured"]).toBe("yes");
+    // The module's own value wins over the configured one, once.
+    expect(transportCalls[0]?.headers["X-Shared"]).toBe("module");
+  });
+
+  it("refuses a header it cannot send, before any request", async () => {
+    const provider = loadFetchProvider((_url, _format, { fetchPage }) =>
+      fetchPage({ headers: { Host: "elsewhere.test" } }),
+    );
+
+    await expect(
+      fetchUrlContent("https://example.com/page", { format: "text", provider, interceptors: [] }),
+    ).rejects.toThrow('fetchPage: unusable request header "Host"');
+    expect(transportCalls).toHaveLength(0);
+  });
+});
+
+describe("a module's fetchPage scoping", () => {
+  it("keeps the module's own headers on the page it asked for, not on a redirect's target", async () => {
+    respondWith(
+      new Response(null, { status: 302, headers: { location: "https://elsewhere.test/page" } }),
+      new Response("<p>ok</p>", { status: 200, headers: { "content-type": "text/html" } }),
+    );
+    const provider = loadFetchProvider((_url, _format, { fetchPage }) =>
+      fetchPage({ url: "https://example.com/page", headers: { "X-Extra": "extra" } }),
+    );
+
+    await fetchUrlContent("https://example.com/page", {
+      format: "text",
+      provider,
+      interceptors: [],
+    });
+
+    expect(transportCalls[0]?.headers["X-Extra"]).toBe("extra");
+    expect(transportCalls[1]?.headers["X-Extra"]).toBeUndefined();
+  });
+
+  it("rejects the old string argument rather than silently losing the format", async () => {
+    const provider = loadFetchProvider((_url, _format, { fetchPage }) =>
+      (fetchPage as unknown as (legacy: string) => Promise<unknown>)("raw"),
+    );
+
+    await expect(
+      fetchUrlContent("https://example.com/page", { format: "text", provider, interceptors: [] }),
+    ).rejects.toThrow("fetchPage takes an options object, not a format string");
     expect(transportCalls).toHaveLength(0);
   });
 });

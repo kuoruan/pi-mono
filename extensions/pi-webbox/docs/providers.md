@@ -22,6 +22,8 @@ Each tool has its own provider. Configuring one slot never discards the other pr
 
 `http` takes no connection at all: it is the built-in plain-HTTP fetch provider (HTTP → text, Markdown or the raw body, as `format` asks), the fetch slot's default, and what a shared string falls back to when the shared provider cannot fetch. It is never offered for the search slot.
 
+A provider can also send headers you configure — an `api` set for its own endpoint, a `target` set for the pages it fetches — see [configuration.md](configuration.md#custom-request-headers).
+
 SearXNG and Ollama also take a base URL (`SEARXNG_URL`, `OLLAMA_HOST`) because they talk to an instance you control. Both are covered in [self-hosted.md](self-hosted.md).
 
 What each provider needs is declared once, next to it, as a `connection`; the resolver, the `/webbox config` prompts, the picker markers, `/webbox status` and the pre-call check all read that declaration. A provider that declares no API key never receives one, and a provider that declares no base URL is never asked for one.
@@ -44,7 +46,7 @@ Three concepts stay separate:
 
 - **The slot** decides whether a tool exists. `search` registers `web_search`, `fetch` registers `web_fetch`.
 - **The provider** decides who executes. A name must have that slot's capability: search-capable for `search`, fetch-capable for `fetch`.
-- **`CustomFetchContext.fetchPage()`** lets a provider module hand this call's URL to the plain-HTTP pipeline without changing the selection. A module calling _its own_ API uses `globalThis.fetch` — the extension injects no HTTP client.
+- **`CustomFetchContext.fetchPage()`** lets a provider module run a page through the plain-HTTP pipeline without changing the selection. A module calling _its own_ API uses `globalThis.fetch` — the extension injects no HTTP client.
 
 ### The string form: a shared choice
 

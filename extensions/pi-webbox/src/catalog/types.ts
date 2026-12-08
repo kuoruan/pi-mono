@@ -15,12 +15,27 @@ export interface FetchResponse {
   contentLength?: number;
 }
 
-// What the registry hands to `create`: the resolved key and, for self-hosted
-// providers, base URL. Both optional — an unconfigured provider is still
-// constructible, and the caller reports a missing requirement before it runs.
+// What the registry hands to `create`: the resolved key, the base URL for
+// self-hosted providers, and the configured request headers. All optional — an
+// unconfigured provider is still constructible, and the caller reports a
+// missing requirement before it runs.
 export interface ProviderCredentials {
   apiKey?: string;
   baseUrl?: string;
+  headers?: ProviderHeaders;
+}
+
+/**
+ * The request headers configured for one provider, split by where they go.
+ *
+ * The split is the safety rule: what authenticates against a vendor's API must
+ * never travel to the page a model asked this extension to read.
+ */
+export interface ProviderHeaders {
+  /** Sent with this provider's own API requests. */
+  api: Readonly<Record<string, string>>;
+  /** Keyed by origin, or by `"*"` for every origin: sent when fetching the target. */
+  target: Readonly<Record<string, Readonly<Record<string, string>>>>;
 }
 
 // What a provider needs from the user, declared once. The resolver, the picker,
@@ -131,27 +146,44 @@ export interface CustomSearchContext extends SearchContext {
   creds: ProviderCredentials;
 }
 
+/** What a module may override when it delegates a page fetch. */
+export interface FetchPageOptions {
+  /** The URL to fetch. Defaults to the call's own. */
+  url?: string;
+  /** How to represent the body. Defaults to the call's own `format`. */
+  format?: FetchFormat;
+  /**
+   * Extra headers for this one request, over the `target` headers configured
+   * for the provider. A name that cannot be sent throws rather than being
+   * dropped: this is code, not a hand-edited file.
+   */
+  headers?: Readonly<Record<string, string>>;
+}
+
 /**
  * What a user module's `fetch` receives, on top of `FetchContext`: this call's
- * credentials and the way to delegate the page itself.
+ * credentials and the way to delegate to the page pipeline.
  */
 export interface CustomFetchContext extends FetchContext {
   /** This call's credentials, in their documented form. */
   creds: ProviderCredentials;
   /**
-   * Hands *this call's* URL to the built-in `http` provider's implementation:
-   * the same guarded HTTP pipeline and conversion, so a module can add logic around it
-   * instead of reimplementing HTTP, redirect handling and extraction.
+   * Fetches a page through the built-in `http` provider's implementation: the
+   * same guarded HTTP pipeline and conversion, so a module can add logic around
+   * it instead of reimplementing HTTP, redirect handling and extraction.
    *
-   * The target is fixed to the call's `url` and cancellation to its `signal`;
-   * the argument only overrides `format`. It carries no credentials and cannot
-   * be aimed at another URL. Calling it issues a request, so a module that does
-   * not need the page must not call it.
+   * Cancellation is the call's `signal`; the URL, the format and extra headers
+   * may be given per call and default to this call's own. The headers it sends
+   * are the provider's configured `target` ones for each hop's origin, plus
+   * whatever this module passes — never the provider's `api` ones, so
+   * delegating cannot carry a module's credential to a page. Calling it issues
+   * a request, so a module that does not need the page must not call it.
    *
-   * @param format - Override the call's `format` for this request.
+   * @param options - The URL, format and headers to use for this request.
    * @returns The extracted content.
+   * @throws Error for a header this request cannot carry.
    */
-  fetchPage(format?: FetchFormat): Promise<FetchResponse>;
+  fetchPage(options?: FetchPageOptions): Promise<FetchResponse>;
 }
 
 export interface SearchCapableProvider extends ProviderModuleMeta {
@@ -196,17 +228,29 @@ export function defineProvider<T extends CustomProvider>(provider: T): T {
   return provider;
 }
 
+/** What a page fetch may add to the request it makes. */
+export interface PageRequestOptions {
+  /** Cancellation from the tool call. */
+  signal?: AbortSignal;
+  /**
+   * The configured headers for one origin. Called per hop with that hop's
+   * origin, so a redirect can only receive what was configured for where it
+   * lands.
+   */
+  headersFor?: (origin: string) => Readonly<Record<string, string>>;
+}
+
 /** A page fetcher: the guarded HTTP pipeline and conversion, bound to its network ports. */
 export interface PageFetcher {
   /**
-   * Fetches one URL over HTTP and extracts its text.
+   * Fetches one URL over HTTP and turns the body into the requested format.
    *
    * @param url - The URL to fetch.
    * @param format - How the caller wants the body represented.
-   * @param signal - Cancellation from the tool call.
+   * @param options - Cancellation, and the headers each hop may add.
    * @returns The fetched text as a `FetchResponse`.
    */
-  fetch(url: string, format: FetchFormat, signal?: AbortSignal): Promise<FetchResponse>;
+  fetch(url: string, format: FetchFormat, options?: PageRequestOptions): Promise<FetchResponse>;
 }
 
 /** A provider module that was skipped, and why. */

@@ -111,7 +111,9 @@ The text content is prefixed with a header block before the body:
 
 There is no third branch. The provider owns the answer: a failure, a cancellation or an invalid response there is reported rather than retried against the target URL. Re-fetching on the user's behalf would issue a second request they never asked for, and would turn a provider's error message into a silent scrape.
 
-A provider module can hand this call's URL to that same pipeline with `fetchPage()`, which stays bound to the URL, `format` and `signal` of the call — see [custom-providers.md](custom-providers.md). Its own API calls go through `globalThis.fetch`, outside this path.
+A provider module can hand a page to that same pipeline with `fetchPage()`: the URL and `format` default to the call's and may be overridden per request, cancellation is always the call's `signal`, and the request carries the provider's configured `target` headers — see [custom-providers.md](custom-providers.md). Its own API calls go through `globalThis.fetch`, outside this path.
+
+Headers configured for a provider under `headers.<provider>.target` are added to a page fetch — see [configuration.md](configuration.md#custom-request-headers).
 
 `format` is a request, not a guarantee: the local pipeline always honours it, a vendor only where its API has the option. What was actually returned is in `details.contentType`.
 

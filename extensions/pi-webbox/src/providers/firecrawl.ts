@@ -8,7 +8,7 @@ import type {
   SearchResponse,
   SearchResult,
 } from "#src/catalog/types.ts";
-import { emptyContentError, readApiJson } from "#src/support/http.ts";
+import { createVendorRequest, emptyContentError, readApiJson } from "#src/support/http.ts";
 
 const FIRECRAWL_API_URL = "https://api.firecrawl.dev/v1";
 const FIRECRAWL_API_KEY_ENV_VAR = "FIRECRAWL_API_KEY";
@@ -17,7 +17,8 @@ export const FIRECRAWL_PROVIDER_META = {
   label: "Firecrawl",
   capabilities: { search: true, fetch: true },
   connection: { apiKey: { required: true, env: [FIRECRAWL_API_KEY_ENV_VAR] } },
-  create: (creds: ProviderCredentials) => new FirecrawlProvider(creds.apiKey ?? ""),
+  create: (creds: ProviderCredentials) =>
+    new FirecrawlProvider(creds.apiKey ?? "", creds.headers?.api),
 } as const;
 
 interface FirecrawlSearchResult {
@@ -71,11 +72,18 @@ export class FirecrawlProvider implements FullProvider {
   readonly name = FIRECRAWL_PROVIDER_META.name;
   readonly label = FIRECRAWL_PROVIDER_META.label;
 
-  constructor(private readonly apiKey: string) {}
+  private readonly request;
+
+  constructor(
+    private readonly apiKey: string,
+    headers?: Readonly<Record<string, string>>,
+  ) {
+    this.request = createVendorRequest(headers);
+  }
 
   async search(query: string, context: SearchContext): Promise<SearchResponse> {
     const { maxResults, signal } = context;
-    const res = await fetch(`${FIRECRAWL_API_URL}/search`, {
+    const res = await this.request(`${FIRECRAWL_API_URL}/search`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -95,7 +103,7 @@ export class FirecrawlProvider implements FullProvider {
   async fetch(url: string, format: FetchFormat, context: FetchContext): Promise<FetchResponse> {
     const { signal } = context;
     const wantsHtml = scrapeWantsHtml(format);
-    const res = await fetch(`${FIRECRAWL_API_URL}/scrape`, {
+    const res = await this.request(`${FIRECRAWL_API_URL}/scrape`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",

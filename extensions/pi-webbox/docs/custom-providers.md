@@ -92,6 +92,8 @@ async fetch(url, format, { signal, creds }) {
 
 The extension injects no HTTP client of its own: a wrapper would add no policy the module could not apply itself, and would owe a public contract in exchange. Your requests are yours — they are not the path `web_fetch` uses for the model's URLs.
 
+A user can configure request headers for your provider in `config.json`. They arrive as `creds.headers.api` (for your own API calls) and are applied for you to the pages `fetchPage()` fetches; the two sets are kept apart, so a credential of yours never travels to the page. Both are optional: `creds.headers` is absent when nothing is configured. See [configuration.md](configuration.md#custom-request-headers).
+
 Two things to keep straight:
 
 - The snippet above assumes a declared `connection.baseUrl` (and `apiKey`) that `/webbox` has configured; `creds` only ever carries values you declared.
@@ -99,20 +101,31 @@ Two things to keep straight:
 
 #### Delegating the page to the built-in pipeline
 
-`fetchPage(format?)` hands _this call's_ URL to the built-in `http` provider — the same guarded HTTP pipeline and text/Markdown conversion — so a module can add logic around it instead of reimplementing extraction:
+`fetchPage(options?)` runs a request on the built-in `http` provider — the same guarded HTTP pipeline and text/Markdown conversion — so a module can add logic around it instead of reimplementing extraction:
 
 ```ts
 async fetch(url, format, { fetchPage }) {
-  return fetchPage();               // the built-in implementation, same format
+  return fetchPage();                                    // the built-in implementation, same URL and format
 }
 
 async fetch(url, format, { fetchPage }) {
   if (isApiUrl(url)) return callMyApi(url);
-  return fetchPage();               // everything else: HTTP + conversion
+  return fetchPage();                                    // everything else: HTTP + conversion
+}
+
+async fetch(url, format, { fetchPage }) {
+  // A different page, as Markdown, with one header of your own for this request.
+  return fetchPage({ url: printableUrl(url), format: "markdown", headers: { Referer: url } });
 }
 ```
 
-The target is fixed to the call's `url` and cancellation to its `signal`; the argument only overrides `format`. It carries no credentials and cannot be aimed at another URL, so it cannot read a different page or escape a cancellation. Do not replace it with a bare `fetch(url)` when you want the page itself: that bypasses the guard built for the model's URLs and skips conversion.
+| Option    | Default                        | What it does                                                                                                                                                 |
+| --------- | ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `url`     | this call's `url`              | The page to fetch, through the same guard                                                                                                                    |
+| `format`  | this call's `format`           | `"text"`, `"markdown"` or `"raw"` — see [tools.md](tools.md#web_fetch)                                                                                       |
+| `headers` | none beyond the configured set | Extra headers for this request, merged over the provider's configured `target` ones, your value winning per name; scoped to the origin of the `url` you pass |
+
+Cancellation is always this call's `signal`, so a delegation cannot outlive the tool call. The host adds only the `target` headers configured for the origin each hop lands on — never the `api` set, so delegating does not carry your configured credential to a page. What you pass applies to the page you asked for, and like the configured set it does not follow a redirect to another origin. A header name or value that cannot be sent throws `fetchPage: unusable request header "<name>"` instead of being dropped, and so does the old `fetchPage("markdown")` form: this is code, so it is a bug to fix, not a file to tolerate. Do not replace it with a bare `fetch(url)` when you want the page itself: that bypasses the guard built for these URLs and skips conversion.
 
 ### What `search` must return
 

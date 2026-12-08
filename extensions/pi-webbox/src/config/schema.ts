@@ -33,6 +33,18 @@ const GitHubInterceptorOptionsSchema = Type.Object(
   { additionalProperties: true },
 );
 
+// Custom request headers, per provider. `api` goes to the provider's own
+// service; `target` is keyed by origin (or `"*"`) and goes to the page being
+// fetched. Values are validated where they are read (see `headers.ts`), so a
+// bad entry is dropped instead of invalidating the file.
+const ProviderHeadersSchema = Type.Object(
+  {
+    api: Type.Optional(Type.Record(Type.String(), Type.String())),
+    target: Type.Optional(Type.Record(Type.String(), Type.Record(Type.String(), Type.String()))),
+  },
+  { additionalProperties: true },
+);
+
 const InterceptorsConfigSchema = Type.Object(
   {
     // Boolean shorthand or per-field overrides. `enabled: false` inside the
@@ -65,6 +77,7 @@ export const WebToolsConfigSchema = Type.Object(
     provider: Type.Optional(ProviderSelectionSchema),
     apiKeys: Type.Optional(Type.Record(Type.String(), Type.String())),
     baseUrls: Type.Optional(Type.Record(Type.String(), Type.String())),
+    headers: Type.Optional(Type.Record(Type.String(), ProviderHeadersSchema)),
     guidance: Type.Optional(WebToolsGuidanceSchema),
     interceptors: Type.Optional(InterceptorsConfigSchema),
   },

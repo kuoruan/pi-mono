@@ -23,19 +23,51 @@ Failed to save web search config to ~/.pi/agent/webbox/config.json — disk writ
 
 ## Keys
 
-| Key                                | Type                            | Default                                        | What it does                                                                                                                                                                                           |
-| ---------------------------------- | ------------------------------- | ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `provider`                         | `string \| { search?, fetch? }` | `search`: `"brave"`, `fetch`: `"http"`         | Backend per tool: a string is a shared choice; an object names each slot, where an omitted field takes its default and `null` disables that tool — see [providers.md](providers.md#provider-selection) |
-| `apiKeys`                          | `Record<string, string>`        | `{}`                                           | Per-provider key map, keyed by provider name                                                                                                                                                           |
-| `baseUrls`                         | `Record<string, string>`        | `{}`                                           | Base URL per provider; only consulted for providers that declare one (`searxng`, `ollama`, or a module that does)                                                                                      |
-| `guidance.search.promptSnippet`    | string                          | `"Search the web for up-to-date information"`  | One-line description the model sees for `web_search`                                                                                                                                                   |
-| `guidance.search.promptGuidelines` | string[]                        | 5 built-in lines                               | Usage rules the model sees for `web_search`                                                                                                                                                            |
-| `guidance.fetch.promptSnippet`     | string                          | `"Fetch and read content from a specific URL"` | One-line description the model sees for `web_fetch`                                                                                                                                                    |
-| `guidance.fetch.promptGuidelines`  | string[]                        | 4 built-in lines                               | Usage rules the model sees for `web_fetch`                                                                                                                                                             |
-| `guidance.<slot>.description`      | string                          | one built-in line per tool                     | The tool's `description` — the paragraph the model reads before the parameters                                                                                                                         |
-| `interceptors.github`              | `boolean \| object`             | absent → disabled                              | GitHub URL interceptor opt-in — see [github-interceptor.md](github-interceptor.md)                                                                                                                     |
+| Key                                | Type                                | Default                                        | What it does                                                                                                                                                                                           |
+| ---------------------------------- | ----------------------------------- | ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `provider`                         | `string \| { search?, fetch? }`     | `search`: `"brave"`, `fetch`: `"http"`         | Backend per tool: a string is a shared choice; an object names each slot, where an omitted field takes its default and `null` disables that tool — see [providers.md](providers.md#provider-selection) |
+| `apiKeys`                          | `Record<string, string>`            | `{}`                                           | Per-provider key map, keyed by provider name                                                                                                                                                           |
+| `baseUrls`                         | `Record<string, string>`            | `{}`                                           | Base URL per provider; only consulted for providers that declare one (`searxng`, `ollama`, or a module that does)                                                                                      |
+| `headers`                          | `Record<string, { api?, target? }>` | `{}`                                           | Per-provider request headers — see [Custom request headers](#custom-request-headers)                                                                                                                   |
+| `guidance.search.promptSnippet`    | string                              | `"Search the web for up-to-date information"`  | One-line description the model sees for `web_search`                                                                                                                                                   |
+| `guidance.search.promptGuidelines` | string[]                            | 5 built-in lines                               | Usage rules the model sees for `web_search`                                                                                                                                                            |
+| `guidance.fetch.promptSnippet`     | string                              | `"Fetch and read content from a specific URL"` | One-line description the model sees for `web_fetch`                                                                                                                                                    |
+| `guidance.fetch.promptGuidelines`  | string[]                            | 4 built-in lines                               | Usage rules the model sees for `web_fetch`                                                                                                                                                             |
+| `guidance.<slot>.description`      | string                              | one built-in line per tool                     | The tool's `description` — the paragraph the model reads before the parameters                                                                                                                         |
+| `interceptors.github`              | `boolean \| object`                 | absent → disabled                              | GitHub URL interceptor opt-in — see [github-interceptor.md](github-interceptor.md)                                                                                                                     |
 
 Every key is optional, and unknown keys round-trip untouched — the file is never rewritten to drop fields it does not recognise.
+
+## Custom request headers
+
+Each provider can send extra headers, configured per provider and split by the request they belong to:
+
+```json
+{
+  "headers": {
+    "tavily": {
+      "api": { "X-Integration": "acme" },
+      "target": {
+        "*": { "X-Proxy-Token": "…" },
+        "https://intranet.example.com": { "Cookie": "session=…" }
+      }
+    }
+  }
+}
+```
+
+- `api` — sent with that provider's own API requests (an adapter's endpoint, or a user module's own calls, which receive them as `creds.headers.api`).
+- `target` — sent when the _page_ is fetched, by the built-in `http` provider or by that provider's `fetchPage()`. Keyed by origin (`scheme://host[:port]`, no path) or by `"*"`, which applies to every origin and is overridden per header by a matching origin entry. Either spelling of one origin — a trailing slash, an explicit `:443`, upper case — reaches the same entry.
+
+A provider that never fetches a page has no use for one of the two: `http` has no endpoint of its own, so `headers.http.api` is read and validated but unused, and a vendor that never delegates has no use for `target`. Both are accepted rather than refused, since the same provider entry is also what a user module reads.
+
+The split is the rule that keeps a credential where it belongs: an `api` header never reaches a page, and a `target` header never reaches a vendor's API. `"*"` is an explicit opt-in to send those headers to any URL the model asks for.
+
+Headers are merged over what the client builds for itself, matching names case-insensitively — a configured `authorization` replaces the adapter's `Authorization` rather than adding a second value. A configured header that replaces an authentication header does **not** satisfy a declared `connection.apiKey`: the provider still reports the key as missing until it is set.
+
+A configured entry is validated when it is read and dropped when it cannot be sent: a name must be an RFC 9110 field name, a value may not contain CR or LF, and both must be Latin-1 so the value can be serialized — a non-Latin-1 value would otherwise fail at the socket. A name may not be one the transport owns (`host`, `content-length`, `connection`, `transfer-encoding`), and one name may not appear twice in different case. Dropped entries never invalidate the rest; `/webbox status` reports how many are in effect and how many were dropped, and never a value.
+
+Vendor requests that carry `api` headers follow their redirects here, and the headers stop applying at the first hop that leaves the endpoint's origin. Page fetches re-resolve `target` headers per hop, so a redirect only receives what is configured for the origin it lands on.
 
 ## Failure behaviour
 
@@ -113,6 +145,7 @@ Prints the resolved configuration without changing anything:
 - `in effect now:` and `on next load:` lines when the file and this session disagree — a save that changes which tools exist, or an edit made outside `/webbox`, only lands on the next load. Each line reads `search = <provider>, fetch = <provider>`, with `(not registered)` for a tool this session does not have
 - which provider modules were skipped, and why
 - one line per provider that declares a connection: its API key and base URL as resolved, each with the tier that supplied it (`env`, `config`, `default` or `unset`), plus the fields it is still missing. A key is shown as its first four characters, `...`, last four; 12 characters or fewer are masked whole as `***`. A base URL is reported as a state — `set`, `unset` or `invalid` — never as the value, which can carry credentials in its userinfo or query string
+- for a provider with configured [custom request headers](#custom-request-headers): `headers <n> api, <n> target origin(s)`, plus `<n> dropped` for entries that failed validation — counts only, never a name or a value. A provider that declares no connection still gets this line when it has headers, so `headers.http.target` is visible
 - a `URL interceptors:` block reporting the GitHub interceptor's state
 
 ## Environment variables

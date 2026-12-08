@@ -8,7 +8,7 @@ import type {
   SearchResponse,
   SearchResult,
 } from "#src/catalog/types.ts";
-import { emptyContentError, readApiJson } from "#src/support/http.ts";
+import { createVendorRequest, emptyContentError, readApiJson } from "#src/support/http.ts";
 
 const TAVILY_API_URL = "https://api.tavily.com/search";
 const TAVILY_EXTRACT_API_URL = "https://api.tavily.com/extract";
@@ -18,7 +18,8 @@ export const TAVILY_PROVIDER_META = {
   label: "Tavily",
   capabilities: { search: true, fetch: true },
   connection: { apiKey: { required: true, env: [TAVILY_API_KEY_ENV_VAR] } },
-  create: (creds: ProviderCredentials) => new TavilyProvider(creds.apiKey ?? ""),
+  create: (creds: ProviderCredentials) =>
+    new TavilyProvider(creds.apiKey ?? "", creds.headers?.api),
 } as const;
 
 interface TavilyRawResult {
@@ -61,11 +62,18 @@ export class TavilyProvider implements FullProvider {
   readonly name = TAVILY_PROVIDER_META.name;
   readonly label = TAVILY_PROVIDER_META.label;
 
-  constructor(private readonly apiKey: string) {}
+  private readonly request;
+
+  constructor(
+    private readonly apiKey: string,
+    headers?: Readonly<Record<string, string>>,
+  ) {
+    this.request = createVendorRequest(headers);
+  }
 
   async search(query: string, context: SearchContext): Promise<SearchResponse> {
     const { maxResults, signal } = context;
-    const res = await fetch(TAVILY_API_URL, {
+    const res = await this.request(TAVILY_API_URL, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -87,7 +95,7 @@ export class TavilyProvider implements FullProvider {
     const wantsMarkdown = format === "markdown";
     // Bearer header per current Tavily docs. Existing search() above still
     // sends `api_key` in body (legacy form Tavily continues to accept).
-    const res = await fetch(TAVILY_EXTRACT_API_URL, {
+    const res = await this.request(TAVILY_EXTRACT_API_URL, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",

@@ -20,14 +20,22 @@ import { createJiti } from "jiti";
 import { getExtensionDir } from "#src/config/config.ts";
 import { systemPageFetcher } from "#src/fetch/page.ts";
 import { isHttpUrl } from "#src/support/base-url.ts";
+import {
+  headersForOrigin,
+  isValidHeader,
+  mergeHeaders,
+  originOfUrl,
+} from "#src/support/headers.ts";
 
 import type {
   CustomFetchContext,
   CustomSearchContext,
   FetchContext,
   FetchFormat,
+  FetchPageOptions,
   FetchResponse,
   PageFetcher,
+  ProviderHeaders,
   ProviderAdapter,
   ProviderCatalog,
   ProviderConnection,
@@ -257,14 +265,18 @@ function providerMetaFor(custom: LoadedProvider): ProviderMeta {
 }
 
 /**
- * Builds the `fetchPage` a module receives: the host's page fetcher bound to this
- * call's URL, `format` and `signal`. It carries no credentials and cannot be
- * retargeted — only the `format` may be overridden.
+ * Builds the `fetchPage` a module receives: the host's page fetcher with this
+ * call's URL, `format` and cancellation as its defaults.
+ *
+ * A request's headers are the module's configured `target` ones, matched per
+ * hop, plus whatever the module passes for that call — never its `api` ones, so
+ * delegating cannot carry a module's own credential to a page.
  *
  * @param pageFetcher - The page fetcher this load lends.
  * @param url - The URL of the call in progress.
  * @param format - The call's `format`.
  * @param signal - The call's cancellation signal.
+ * @param headers - The headers configured for this provider's targets.
  * @returns A function a module calls instead of implementing HTTP itself.
  */
 function fetchPageFor(
@@ -272,9 +284,34 @@ function fetchPageFor(
   url: string,
   format: FetchFormat,
   signal?: AbortSignal,
+  headers?: ProviderHeaders,
 ) {
   const fetcher = pageFetcher ?? systemPageFetcher;
-  return (override?: FetchFormat) => fetcher.fetch(url, override ?? format, signal);
+  const configured = headersForOrigin(headers);
+  return (options?: FetchPageOptions) => {
+    // A module is loaded as code, not type-checked: the old string argument
+    // would otherwise be read as `options` and silently lose its format.
+    if (typeof options === "string") {
+      throw new TypeError("fetchPage takes an options object, not a format string");
+    }
+    const extra = options?.headers ?? {};
+    for (const [name, value] of Object.entries(extra)) {
+      // Code, so an unusable header is a bug to report rather than drop: the
+      // name is named and the value is never echoed.
+      if (!isValidHeader(name, value)) {
+        throw new Error(`fetchPage: unusable request header "${name}"`);
+      }
+    }
+    const target = options?.url ?? url;
+    // The module's own headers belong to the page it asked for, not to wherever
+    // a redirect takes the request — the same per-origin rule the config obeys.
+    const asked = originOfUrl(target);
+    return fetcher.fetch(target, options?.format ?? format, {
+      signal,
+      headersFor: (origin) =>
+        mergeHeaders(configured(origin), origin === asked ? extra : undefined),
+    });
+  };
 }
 
 /**
@@ -315,7 +352,7 @@ function adaptProvider(
           await runFetch(url, format, {
             ...context,
             creds: resolved,
-            fetchPage: fetchPageFor(pageFetcher, url, format, context.signal),
+            fetchPage: fetchPageFor(pageFetcher, url, format, context.signal, resolved.headers),
           }),
         )
     : undefined;

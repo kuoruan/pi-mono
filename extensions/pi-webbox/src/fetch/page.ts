@@ -13,7 +13,13 @@
  * every abandoned hop. Extraction happens after the body is in hand.
  */
 
-import type { FetchFormat, FetchResponse, PageFetcher } from "#src/catalog/types.ts";
+import type {
+  FetchFormat,
+  FetchResponse,
+  PageFetcher,
+  PageRequestOptions,
+} from "#src/catalog/types.ts";
+import { mergeHeaders } from "#src/support/headers.ts";
 
 import { htmlToMarkdownBody } from "./markdown.ts";
 import { requestTransport, type FetchTransportInit, type TransportResponse } from "./transport.ts";
@@ -301,14 +307,15 @@ export function createPageFetcher(ports: PageNetworkPorts): PageFetcher {
    * is released before the next request, so no agent outlives its hop.
    *
    * @param url - The URL to fetch.
-   * @param signal - Cancellation from the tool call.
+   * @param options - Cancellation, and the headers each hop may add.
    * @returns The final response, still owned by the caller.
    * @throws Error when the request fails or the redirect chain is too long.
    */
   async function fetchFollowingRedirects(
     url: string,
-    signal: AbortSignal | undefined,
+    options: PageRequestOptions | undefined,
   ): Promise<TransportResponse> {
+    const { signal } = options ?? {};
     let current = url;
     // Each hop is validated *before* its request goes out, and the transport
     // connects only to the addresses that validation approved — a redirect can
@@ -321,9 +328,11 @@ export function createPageFetcher(ports: PageNetworkPorts): PageFetcher {
       // Resolution can take a while; a cancel that arrived during it must stop
       // the request before it goes out, not after.
       signal?.throwIfAborted();
+      // Configured headers are resolved per hop: a redirect can only receive
+      // what was configured for the host it lands on.
       const hop = await ports.request(target.url, {
         signal,
-        headers: REQUEST_HEADERS,
+        headers: mergeHeaders(REQUEST_HEADERS, options?.headersFor?.(target.url.origin)),
         addresses: target.addresses,
       });
       const { response } = hop;
@@ -343,15 +352,15 @@ export function createPageFetcher(ports: PageNetworkPorts): PageFetcher {
    * message the model sees.
    *
    * @param url - The URL to fetch.
-   * @param signal - Cancellation from the tool call.
+   * @param options - Cancellation, and the headers each hop may add.
    * @returns The response, still owned by the caller.
    * @throws Error for an invalid target or a failed request.
    */
   async function fetchUrlOrThrow(
     url: string,
-    signal: AbortSignal | undefined,
+    options: PageRequestOptions | undefined,
   ): Promise<TransportResponse> {
-    const hop = await fetchFollowingRedirects(url, signal);
+    const hop = await fetchFollowingRedirects(url, options);
     if (!hop.response.ok) {
       await releaseHop(hop);
       throw new Error(`HTTP ${hop.response.status} ${hop.response.statusText} for ${url}`);
@@ -360,8 +369,12 @@ export function createPageFetcher(ports: PageNetworkPorts): PageFetcher {
   }
 
   return {
-    async fetch(url: string, format: FetchFormat, signal?: AbortSignal): Promise<FetchResponse> {
-      const served = await fetchUrlOrThrow(url, signal);
+    async fetch(
+      url: string,
+      format: FetchFormat,
+      options?: PageRequestOptions,
+    ): Promise<FetchResponse> {
+      const served = await fetchUrlOrThrow(url, options);
       const { response } = served;
       try {
         const contentType = response.headers.get("content-type") ?? "";

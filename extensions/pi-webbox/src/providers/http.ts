@@ -15,8 +15,10 @@ import type {
   FetchResponse,
   PageFetcher,
   ProviderCredentials,
+  ProviderHeaders,
 } from "#src/catalog/types.ts";
 import { systemPageFetcher } from "#src/fetch/page.ts";
+import { headersForOrigin } from "#src/support/headers.ts";
 
 const HTTP_FETCH_PROVIDER_NAME = "http";
 
@@ -25,8 +27,8 @@ export const HTTP_FETCH_PROVIDER_META = {
   label: "Built-in HTTP",
   // Nothing to declare: no key, no base URL, nothing that can be missing.
   capabilities: { search: false, fetch: true },
-  create: (_creds: ProviderCredentials, pageFetcher?: PageFetcher) =>
-    new HttpFetchProvider(pageFetcher),
+  create: (creds: ProviderCredentials, pageFetcher?: PageFetcher) =>
+    new HttpFetchProvider(creds.headers, pageFetcher),
 } as const;
 
 /** The provider adapter: it has no endpoint of its own, only the host's fetcher. */
@@ -35,8 +37,14 @@ export class HttpFetchProvider implements FetchProvider {
   readonly label = HTTP_FETCH_PROVIDER_META.label;
   readonly #fetcher;
 
-  /** @param pageFetcher - The page fetcher this load lends; the system one when absent. */
-  constructor(pageFetcher?: PageFetcher) {
+  /**
+   * @param headers - The headers configured for this provider's targets.
+   * @param pageFetcher - The page fetcher this load lends; the system one when absent.
+   */
+  constructor(
+    private readonly headers?: ProviderHeaders,
+    pageFetcher?: PageFetcher,
+  ) {
     this.#fetcher = pageFetcher ?? systemPageFetcher;
   }
 
@@ -51,6 +59,9 @@ export class HttpFetchProvider implements FetchProvider {
    */
   async fetch(url: string, format: FetchFormat, context: FetchContext): Promise<FetchResponse> {
     const { signal } = context;
-    return this.#fetcher.fetch(url, format, signal);
+    return this.#fetcher.fetch(url, format, {
+      signal,
+      headersFor: headersForOrigin(this.headers),
+    });
   }
 }

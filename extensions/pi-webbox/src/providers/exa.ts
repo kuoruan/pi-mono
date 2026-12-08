@@ -8,7 +8,7 @@ import type {
   SearchResponse,
   SearchResult,
 } from "#src/catalog/types.ts";
-import { emptyContentError, readApiJson } from "#src/support/http.ts";
+import { createVendorRequest, emptyContentError, readApiJson } from "#src/support/http.ts";
 
 const EXA_API_URL = "https://api.exa.ai/search";
 const EXA_CONTENTS_API_URL = "https://api.exa.ai/contents";
@@ -18,7 +18,7 @@ export const EXA_PROVIDER_META = {
   label: "Exa",
   capabilities: { search: true, fetch: true },
   connection: { apiKey: { required: true, env: [EXA_API_KEY_ENV_VAR] } },
-  create: (creds: ProviderCredentials) => new ExaProvider(creds.apiKey ?? ""),
+  create: (creds: ProviderCredentials) => new ExaProvider(creds.apiKey ?? "", creds.headers?.api),
 } as const;
 const EXA_MAX_SNIPPET_CHARACTERS = 300;
 
@@ -53,11 +53,18 @@ export class ExaProvider implements FullProvider {
   readonly name = EXA_PROVIDER_META.name;
   readonly label = EXA_PROVIDER_META.label;
 
-  constructor(private readonly apiKey: string) {}
+  private readonly request;
+
+  constructor(
+    private readonly apiKey: string,
+    headers?: Readonly<Record<string, string>>,
+  ) {
+    this.request = createVendorRequest(headers);
+  }
 
   async search(query: string, context: SearchContext): Promise<SearchResponse> {
     const { maxResults, signal } = context;
-    const res = await fetch(EXA_API_URL, {
+    const res = await this.request(EXA_API_URL, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -79,7 +86,7 @@ export class ExaProvider implements FullProvider {
 
   async fetch(url: string, _format: FetchFormat, context: FetchContext): Promise<FetchResponse> {
     const { signal } = context;
-    const res = await fetch(EXA_CONTENTS_API_URL, {
+    const res = await this.request(EXA_CONTENTS_API_URL, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",

@@ -5,7 +5,7 @@ import type {
   SearchResponse,
   SearchResult,
 } from "#src/catalog/types.ts";
-import { readApiJson } from "#src/support/http.ts";
+import { createVendorRequest, readApiJson } from "#src/support/http.ts";
 
 const BRAVE_SEARCH_API_URL = "https://api.search.brave.com/res/v1/web/search";
 const BRAVE_API_KEY_ENV_VAR = "BRAVE_SEARCH_API_KEY";
@@ -14,7 +14,7 @@ export const BRAVE_PROVIDER_META = {
   label: "Brave",
   capabilities: { search: true, fetch: false },
   connection: { apiKey: { required: true, env: [BRAVE_API_KEY_ENV_VAR] } },
-  create: (creds: ProviderCredentials) => new BraveProvider(creds.apiKey ?? ""),
+  create: (creds: ProviderCredentials) => new BraveProvider(creds.apiKey ?? "", creds.headers?.api),
 } as const;
 
 interface BraveWebResult {
@@ -39,7 +39,14 @@ export class BraveProvider implements SearchProvider {
   readonly name = BRAVE_PROVIDER_META.name;
   readonly label = BRAVE_PROVIDER_META.label;
 
-  constructor(private readonly apiKey: string) {}
+  private readonly request;
+
+  constructor(
+    private readonly apiKey: string,
+    headers?: Readonly<Record<string, string>>,
+  ) {
+    this.request = createVendorRequest(headers);
+  }
 
   async search(query: string, context: SearchContext): Promise<SearchResponse> {
     const { maxResults, signal } = context;
@@ -47,7 +54,7 @@ export class BraveProvider implements SearchProvider {
     url.searchParams.set("q", query);
     url.searchParams.set("count", String(maxResults));
 
-    const res = await fetch(url.toString(), {
+    const res = await this.request(url.toString(), {
       method: "GET",
       headers: {
         Accept: "application/json",

@@ -95,7 +95,7 @@ afterEach(() => {
  * @returns A fresh adapter.
  */
 function httpProvider(): FetchProvider {
-  return new HttpFetchProvider(pageFetcher);
+  return new HttpFetchProvider(undefined, pageFetcher);
 }
 
 function fullProvider(fetchImpl: FetchProvider["fetch"]): FetchProvider {
@@ -638,5 +638,28 @@ describe("the page fetcher — formats", () => {
       const { text } = await pageFetcher.fetch("https://example.com/api", format);
       expect(text).toBe('{"a":1}');
     }
+  });
+});
+
+describe("the page fetcher — configured headers", () => {
+  it("resolves headers per hop, so a redirect never inherits the original origin's", async () => {
+    respondWith(
+      new Response(null, { status: 302, headers: { location: "https://other.test/next" } }),
+      new Response("<p>ok</p>", { status: 200, headers: { "content-type": "text/html" } }),
+    );
+    const asked: string[] = [];
+
+    await pageFetcher.fetch("https://example.com/page", "text", {
+      headersFor: (origin): Readonly<Record<string, string>> => {
+        asked.push(origin);
+        return origin === "https://example.com" ? { "X-Only-Ex": "1" } : {};
+      },
+    });
+
+    expect(asked).toEqual(["https://example.com", "https://other.test"]);
+    expect(transportCalls[0]?.headers["X-Only-Ex"]).toBe("1");
+    expect(transportCalls[1]?.headers["X-Only-Ex"]).toBeUndefined();
+    // The request's own headers are still there.
+    expect(transportCalls[1]?.headers.Accept).toContain("text/html");
   });
 });

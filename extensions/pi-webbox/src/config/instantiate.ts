@@ -23,6 +23,7 @@ import {
   readinessFromResolved,
   resolveConnection,
 } from "./connections.ts";
+import { hasConfiguredHeaders, resolveProviderHeaders } from "./headers.ts";
 import type { WebToolsConfig } from "./schema.ts";
 import { type ActiveProvider, type ProviderTool } from "./slots.ts";
 
@@ -180,12 +181,17 @@ export function instantiateProvider(
     }
   }
 
+  // Headers resolve whether or not a requirement is declared: a provider that
+  // needs no key can still be reached through an authenticating proxy.
+  const resolvedHeaders = resolveProviderHeaders(config, providerName).headers;
+  const headers = hasConfiguredHeaders(resolvedHeaders) ? resolvedHeaders : undefined;
   const provider = buildProvider(
     catalog,
     providerName,
     {
       apiKey: connection.apiKey.value,
       baseUrl: connection.baseUrl.problem ? undefined : connection.baseUrl.value,
+      headers,
     },
     pageFetcher,
   );
