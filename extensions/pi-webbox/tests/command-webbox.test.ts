@@ -337,6 +337,7 @@ describe("/webbox command", () => {
       "You.com (no API key)",
       "Jina (no API key)",
       "Firecrawl (no API key)",
+      "FastCRW (no API key)",
       "Perplexity (no API key)",
       "SearXNG (configured)",
       "Ollama (configured)",

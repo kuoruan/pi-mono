@@ -11,6 +11,7 @@
 
 import { BRAVE_PROVIDER_META } from "#src/providers/brave.ts";
 import { EXA_PROVIDER_META } from "#src/providers/exa.ts";
+import { FASTCRW_PROVIDER_META } from "#src/providers/fastcrw.ts";
 import { FIRECRAWL_PROVIDER_META } from "#src/providers/firecrawl.ts";
 import { HTTP_FETCH_PROVIDER_META } from "#src/providers/http.ts";
 import { JINA_PROVIDER_META } from "#src/providers/jina.ts";
@@ -39,6 +40,7 @@ export const BUILTIN_PROVIDERS: readonly ProviderMeta[] = [
   YOUCOM_PROVIDER_META,
   JINA_PROVIDER_META,
   FIRECRAWL_PROVIDER_META,
+  FASTCRW_PROVIDER_META,
   PERPLEXITY_PROVIDER_META,
   SEARXNG_PROVIDER_META,
   OLLAMA_PROVIDER_META,

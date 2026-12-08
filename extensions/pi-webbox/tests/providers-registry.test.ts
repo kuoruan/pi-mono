@@ -14,6 +14,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 
 import { loadProviderModules } from "#src/catalog/custom.ts";
 import { BUILTIN_PROVIDERS, buildProvider } from "#src/catalog/registry.ts";
+import { FASTCRW_PROVIDER_META } from "#src/providers/fastcrw.ts";
 import { OLLAMA_PROVIDER_META } from "#src/providers/ollama.ts";
 import { SEARXNG_PROVIDER_META } from "#src/providers/searxng.ts";
 import { stubProviderOn } from "#test/support/msw.ts";
@@ -35,6 +36,7 @@ const EXPECTED_ORDER = [
   "youcom",
   "jina",
   "firecrawl",
+  "fastcrw",
   "perplexity",
   "searxng",
   "ollama",
@@ -66,6 +68,7 @@ describe("BUILTIN_PROVIDERS — the built-in catalog", () => {
       youcom: "YOUCOM_API_KEY",
       jina: "JINA_API_KEY",
       firecrawl: "FIRECRAWL_API_KEY",
+      fastcrw: "FASTCRW_API_KEY",
       perplexity: "PERPLEXITY_API_KEY",
       searxng: "SEARXNG_API_KEY",
       ollama: "OLLAMA_API_KEY",
@@ -80,6 +83,8 @@ describe("BUILTIN_PROVIDERS — the built-in catalog", () => {
         p.connection?.baseUrl?.default,
       ]),
     ).toEqual([
+      // Registration order, and fastcrw sits before the two purely local ones.
+      ["fastcrw", ["FASTCRW_URL"], FASTCRW_PROVIDER_META.connection?.baseUrl?.default],
       ["searxng", ["SEARXNG_URL"], SEARXNG_PROVIDER_META.connection?.baseUrl?.default],
       ["ollama", ["OLLAMA_HOST"], OLLAMA_PROVIDER_META.connection?.baseUrl?.default],
     ]);
@@ -88,6 +93,11 @@ describe("BUILTIN_PROVIDERS — the built-in catalog", () => {
   it("keeps youcom's YDC_API_KEY fallback in the declared env order", () => {
     const youcom = BUILTIN_PROVIDERS.find((p) => p.name === "youcom");
     expect(youcom?.connection?.apiKey?.env).toEqual(["YOUCOM_API_KEY", "YDC_API_KEY"]);
+  });
+
+  it("accepts CRW's own key variable for fastcrw, after ours", () => {
+    const fastcrw = BUILTIN_PROVIDERS.find((p) => p.name === "fastcrw");
+    expect(fastcrw?.connection?.apiKey?.env).toEqual(["FASTCRW_API_KEY", "CRW_API_KEY"]);
   });
 
   it("declares exactly what each provider requires", () => {
@@ -101,6 +111,7 @@ describe("BUILTIN_PROVIDERS — the built-in catalog", () => {
       youcom: true,
       jina: true,
       firecrawl: true,
+      fastcrw: true,
       perplexity: true,
       searxng: false,
       ollama: false,
@@ -129,6 +140,12 @@ describe("buildProvider — the public construction seam", () => {
     jina: { target: "https://s.jina.ai/q", reply: { data: [] } },
     firecrawl: {
       target: "https://api.firecrawl.dev/v1/search",
+      reply: { success: true, data: [] },
+    },
+    fastcrw: {
+      // The credentials handed to every row carry a base URL; this provider
+      // builds its endpoint from it.
+      target: "http://selfhosted.test:9999/v1/search",
       reply: { success: true, data: [] },
     },
     perplexity: { target: "https://api.perplexity.ai/search", reply: { results: [] } },
@@ -173,7 +190,16 @@ describe("capability — declared metadata and the adapter agree", () => {
   // Written out rather than derived: the providers with a native fetch endpoint
   // today, plus the built-in plain-HTTP one. A new provider must be added here
   // deliberately.
-  const FETCH_CAPABLE = ["tavily", "exa", "youcom", "jina", "firecrawl", "ollama", "http"];
+  const FETCH_CAPABLE = [
+    "tavily",
+    "exa",
+    "youcom",
+    "jina",
+    "firecrawl",
+    "fastcrw",
+    "ollama",
+    "http",
+  ];
 
   it("exposes fetch() exactly where the metadata declares it", () => {
     for (const meta of BUILTIN_PROVIDERS) {

@@ -76,7 +76,7 @@ web_fetch({
 | `markdown`       | converted to GitHub-flavoured Markdown, relative links made absolute, navigation/footer/form elements dropped, tracking parameters stripped | body as received |
 | `raw`            | body as received                                                                                                                            | body as received |
 
-The conversion is `@mdream/js` and runs on the page fetcher, so it applies wherever the page is fetched here — the `http` provider and a module's `fetchPage()`. A vendor extraction endpoint returns what it produces: Firecrawl answers `raw` with the page's own HTML and every other format with its Markdown; Tavily asks its API for `markdown` or `text` accordingly; Jina, You.com, Exa and Ollama return their own representation whatever the call asked for. `details.contentType` reports which one came back.
+The conversion is `@mdream/js` and runs on the page fetcher, so it applies wherever the page is fetched here — the `http` provider and a module's `fetchPage()`. A vendor extraction endpoint returns what it produces: Firecrawl answers `raw` with the page's own HTML and every other format with its Markdown; FastCRW has a format for each — Markdown, plain text or the page's own HTML; Tavily asks its API for `markdown` or `text` accordingly; Jina, You.com, Exa and Ollama return their own representation whatever the call asked for. `details.contentType` reports which one came back.
 
 ### Result
 

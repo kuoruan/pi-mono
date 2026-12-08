@@ -1806,3 +1806,121 @@ describe("api headers across redirects", () => {
     expect(mirror[0]?.headers.get("x-integration")).toBeNull();
   });
 });
+
+/**
+ * The `formats` array a recorded scrape call sent.
+ *
+ * @param sent - The recorded request.
+ * @returns Its parsed `formats` value.
+ */
+function formatsSent(sent: Sent | undefined): unknown {
+  return JSON.parse(sent?.body ?? "{}").formats;
+}
+
+describe("fastcrw — the request each format makes", () => {
+  it.each([
+    { format: "text" as const, asks: "plainText", field: "plainText", type: "text/plain" },
+    { format: "markdown" as const, asks: "markdown", field: "markdown", type: "text/markdown" },
+    { format: "raw" as const, asks: "rawHtml", field: "rawHtml", type: "text/html" },
+  ])("asks for $asks and reports its own content type", async ({ format, asks, field, type }) => {
+    process.env.FASTCRW_API_KEY = "k";
+    writeConfig({ provider: "fastcrw" });
+    const sent = stubProvider(
+      (u) => u.includes("api.fastcrw.com/v1/scrape"),
+      () =>
+        new Response(
+          JSON.stringify({
+            success: true,
+            data: { [field]: "vendor body", metadata: { title: "T" } },
+          }),
+          { status: 200 },
+        ),
+    );
+    const { captured } = registerAndCapture();
+    const r = await captured.tools
+      .get("web_fetch")
+      ?.execute?.(
+        "tc",
+        { url: "https://x.com", format },
+        undefined as never,
+        undefined as never,
+        createMockCtx(),
+      );
+
+    expect(formatsSent(sent[0])).toEqual([asks]);
+    expect(sent[0]?.headers.get("authorization")).toBe("Bearer k");
+    expect(r?.content[0]).toMatchObject({ text: expect.stringContaining("vendor body") });
+    expect(r?.details).toMatchObject({ contentType: type, title: "T" });
+  });
+
+  it("reads the hosted flat rows and the self-hosted nested ones", async () => {
+    process.env.FASTCRW_API_KEY = "k";
+    writeConfig({ provider: "fastcrw" });
+
+    for (const data of [
+      [{ title: "T", url: "https://x", snippet: "flat" }],
+      { results: [{ title: "T", url: "https://x", snippet: "nested" }] },
+    ]) {
+      stubProvider(
+        (u) => u.includes("api.fastcrw.com/v1/search"),
+        () => new Response(JSON.stringify({ success: true, data }), { status: 200 }),
+      );
+      const { captured } = registerAndCapture();
+      const r = await captured.tools
+        .get("web_search")
+        ?.execute?.("tc", { query: "q" }, undefined as never, undefined as never, createMockCtx());
+      expect(r?.content[0]).toMatchObject({ text: expect.stringContaining("https://x") });
+    }
+  });
+
+  it("asks for a key before calling the hosted default", async () => {
+    delete process.env.FASTCRW_API_KEY;
+    delete process.env.CRW_API_KEY;
+    writeConfig({ provider: "fastcrw" });
+    const { captured } = registerAndCapture();
+
+    await expect(
+      captured.tools
+        .get("web_search")
+        ?.execute?.("tc", { query: "q" }, undefined as never, undefined as never, createMockCtx()),
+    ).rejects.toThrow(/Provider "fastcrw" needs an API key/);
+  });
+
+  it("names itself when the API rejects the call", async () => {
+    process.env.FASTCRW_API_KEY = "k";
+    writeConfig({ provider: "fastcrw" });
+    stubProvider(
+      (u) => u.includes("api.fastcrw.com/v1/search"),
+      () => new Response("rate limit", { status: 429 }),
+    );
+    const { captured } = registerAndCapture();
+
+    await expect(
+      captured.tools
+        .get("web_search")
+        ?.execute?.("tc", { query: "q" }, undefined as never, undefined as never, createMockCtx()),
+    ).rejects.toThrow("FastCRW Search API error (429)");
+  });
+
+  it("reports a scrape the vendor flagged as failed", async () => {
+    process.env.FASTCRW_API_KEY = "k";
+    writeConfig({ provider: "fastcrw" });
+    stubProvider(
+      (u) => u.includes("api.fastcrw.com/v1/scrape"),
+      () => new Response(JSON.stringify({ success: false, error: "anti_bot" }), { status: 200 }),
+    );
+    const { captured } = registerAndCapture();
+
+    await expect(
+      captured.tools
+        .get("web_fetch")
+        ?.execute?.(
+          "tc",
+          { url: "https://x.com" },
+          undefined as never,
+          undefined as never,
+          createMockCtx(),
+        ),
+    ).rejects.toThrow("FastCRW Fetch API error: anti_bot");
+  });
+});

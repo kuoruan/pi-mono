@@ -2,29 +2,30 @@
 
 The providers `pi-webbox` ships with, what each one needs, and the exact order in which the provider for each slot, its API key, and its base URL are resolved.
 
-## The eleven built-in providers
+## The twelve built-in providers
 
 Each tool has its own provider. Configuring one slot never discards the other providers' keys — they are stored per provider under `apiKeys.<name>`.
 
-| Provider      | `provider` name | Key env var                         | Sign up                                               | Capability                               |
-| ------------- | --------------- | ----------------------------------- | ----------------------------------------------------- | ---------------------------------------- |
-| Brave         | `brave`         | `BRAVE_SEARCH_API_KEY`              | [brave.com/search/api](https://brave.com/search/api/) | search only                              |
-| Tavily        | `tavily`        | `TAVILY_API_KEY`                    | [tavily.com](https://tavily.com)                      | search and fetch (text or Markdown)      |
-| Serper        | `serper`        | `SERPER_API_KEY`                    | [serper.dev](https://serper.dev)                      | search only                              |
-| Exa           | `exa`           | `EXA_API_KEY`                       | [exa.ai](https://exa.ai)                              | search and fetch (plain text)            |
-| You.com       | `youcom`        | `YOUCOM_API_KEY` (or `YDC_API_KEY`) | [you.com](https://you.com)                            | search and fetch (Markdown)              |
-| Jina          | `jina`          | `JINA_API_KEY`                      | [jina.ai/reader](https://jina.ai/reader)              | search and fetch (Markdown)              |
-| Firecrawl     | `firecrawl`     | `FIRECRAWL_API_KEY`                 | [firecrawl.dev](https://firecrawl.dev)                | search and fetch (Markdown or page HTML) |
-| Perplexity    | `perplexity`    | `PERPLEXITY_API_KEY`                | [docs.perplexity.ai](https://docs.perplexity.ai/)     | search only                              |
-| SearXNG       | `searxng`       | `SEARXNG_API_KEY` (optional)        | self-hosted — see [self-hosted.md](self-hosted.md)    | search only                              |
-| Ollama        | `ollama`        | `OLLAMA_API_KEY` (optional locally) | local or [ollama.com](https://ollama.com)             | search and fetch (plain text)            |
-| Built-in HTTP | `http`          | —                                   | —                                                     | fetch only                               |
+| Provider      | `provider` name | Key env var                          | Sign up                                               | Capability                                     |
+| ------------- | --------------- | ------------------------------------ | ----------------------------------------------------- | ---------------------------------------------- |
+| Brave         | `brave`         | `BRAVE_SEARCH_API_KEY`               | [brave.com/search/api](https://brave.com/search/api/) | search only                                    |
+| Tavily        | `tavily`        | `TAVILY_API_KEY`                     | [tavily.com](https://tavily.com)                      | search and fetch (text or Markdown)            |
+| Serper        | `serper`        | `SERPER_API_KEY`                     | [serper.dev](https://serper.dev)                      | search only                                    |
+| Exa           | `exa`           | `EXA_API_KEY`                        | [exa.ai](https://exa.ai)                              | search and fetch (plain text)                  |
+| You.com       | `youcom`        | `YOUCOM_API_KEY` (or `YDC_API_KEY`)  | [you.com](https://you.com)                            | search and fetch (Markdown)                    |
+| Jina          | `jina`          | `JINA_API_KEY`                       | [jina.ai/reader](https://jina.ai/reader)              | search and fetch (Markdown)                    |
+| Firecrawl     | `firecrawl`     | `FIRECRAWL_API_KEY`                  | [firecrawl.dev](https://firecrawl.dev)                | search and fetch (Markdown or page HTML)       |
+| FastCRW       | `fastcrw`       | `FASTCRW_API_KEY` (or `CRW_API_KEY`) | [fastcrw.com](https://fastcrw.com)                    | search and fetch (text, Markdown or page HTML) |
+| Perplexity    | `perplexity`    | `PERPLEXITY_API_KEY`                 | [docs.perplexity.ai](https://docs.perplexity.ai/)     | search only                                    |
+| SearXNG       | `searxng`       | `SEARXNG_API_KEY` (optional)         | self-hosted — see [self-hosted.md](self-hosted.md)    | search only                                    |
+| Ollama        | `ollama`        | `OLLAMA_API_KEY` (optional locally)  | local or [ollama.com](https://ollama.com)             | search and fetch (plain text)                  |
+| Built-in HTTP | `http`          | —                                    | —                                                     | fetch only                                     |
 
 `http` takes no connection at all: it is the built-in plain-HTTP fetch provider (HTTP → text, Markdown or the raw body, as `format` asks), the fetch slot's default, and what a shared string falls back to when the shared provider cannot fetch. It is never offered for the search slot.
 
 A provider can also send headers you configure — an `api` set for its own endpoint, a `target` set for the pages it fetches — see [configuration.md](configuration.md#custom-request-headers).
 
-SearXNG and Ollama also take a base URL (`SEARXNG_URL`, `OLLAMA_HOST`) because they talk to an instance you control. Both are covered in [self-hosted.md](self-hosted.md).
+SearXNG, Ollama and FastCRW also take a base URL (`SEARXNG_URL`, `OLLAMA_HOST`, `FASTCRW_URL`) because they talk to an instance you control: FastCRW's default is the hosted API, and pointing `FASTCRW_URL` at a self-hosted CRW is what replaces it — that instance ignores the Bearer token, so the key field still needs a value. All three are covered in [self-hosted.md](self-hosted.md).
 
 What each provider needs is declared once, next to it, as a `connection`; the resolver, the `/webbox config` prompts, the picker markers, `/webbox status` and the pre-call check all read that declaration. A provider that declares no API key never receives one, and a provider that declares no base URL is never asked for one.
 

@@ -1,6 +1,6 @@
 # Self-hosted backends
 
-Two of the built-in providers talk to an instance you run yourself, so nothing has to leave your network: **SearXNG** and **Ollama**. Both declare a base URL and an optional API key, and `/webbox` asks for exactly those two — URL first, then the key — because the declaration says so, not because the provider supplies its own flow.
+Three of the built-in providers can talk to an instance you run yourself, so nothing has to leave your network: **SearXNG**, **Ollama** and **FastCRW**. Each declares a base URL, and `/webbox` asks for exactly the fields the declaration names — URL first, then the key — not because the provider supplies its own flow.
 
 ## SearXNG
 
@@ -83,6 +83,16 @@ The provider picks the endpoint pair from the resolved host, so you never set it
 
 Ollama is a full provider: `web_fetch` uses its native extraction endpoint rather than the built-in HTML pipeline.
 
+## FastCRW
+
+[CRW](https://docs.fastcrw.com/) is a Rust scraping and search API — the open-source engine behind fastCRW Cloud. It serves the same `/v1/search` and `/v1/scrape` routes whether it runs on `api.fastcrw.com` or on your own machine, so only the base URL changes.
+
+```sh
+export FASTCRW_URL=http://localhost:3000
+```
+
+Base-URL resolution: `FASTCRW_URL` → `baseUrls.fastcrw` in the config file → `https://api.fastcrw.com`. Unlike the other two, FastCRW's default is the hosted API, which needs a key for every call, so the declaration requires one; a self-hosted instance ignores the Bearer token it receives, so give the key field any non-empty value. The key is read from `FASTCRW_API_KEY`, then from CRW's own `CRW_API_KEY`. Setting either by hand is optional: `/webbox config` asks for the URL and the key.
+
 ## Note on the host guard
 
-A `SEARXNG_URL` or `OLLAMA_HOST` pointing at `http://localhost` is intentionally reachable: `web_fetch`'s guard covers the URLs it fetches on the model's behalf, not provider endpoints. See [tools.md](tools.md#host-guard).
+A `SEARXNG_URL`, `OLLAMA_HOST` or `FASTCRW_URL` pointing at `http://localhost` is intentionally reachable: `web_fetch`'s guard covers the URLs it fetches on the model's behalf, not provider endpoints. See [tools.md](tools.md#host-guard).

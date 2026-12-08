@@ -520,14 +520,14 @@ describe("assertKnownProvider", () => {
     // Written out rather than derived from the same helper the message uses, so
     // a name leaking into the list fails instead of blessing itself.
     expect(messageOf(() => assertKnownProvider(catalog, "bogus"))).toBe(
-      'Unknown web_search provider: "bogus". Valid providers: brave, tavily, serper, exa, youcom, jina, firecrawl, perplexity, searxng, ollama',
+      'Unknown web_search provider: "bogus". Valid providers: brave, tavily, serper, exa, youcom, jina, firecrawl, fastcrw, perplexity, searxng, ollama',
     );
     expect(catalog.metas.map((meta) => meta.name)).toContain("http");
   });
 
   it("rejects a known provider that cannot search, with the same shaped message", () => {
     expect(messageOf(() => assertKnownProvider(catalog, "http"))).toBe(
-      'Unknown web_search provider: "http". Valid providers: brave, tavily, serper, exa, youcom, jina, firecrawl, perplexity, searxng, ollama',
+      'Unknown web_search provider: "http". Valid providers: brave, tavily, serper, exa, youcom, jina, firecrawl, fastcrw, perplexity, searxng, ollama',
     );
   });
 
@@ -752,6 +752,7 @@ describe("providerStatus", () => {
       "youcom",
       "jina",
       "firecrawl",
+      "fastcrw",
       "perplexity",
       "searxng",
       "ollama",
