@@ -1,8 +1,8 @@
-import type { FetchResponse } from "#src/catalog/types.ts";
+import type { FetchFormat, FetchResponse } from "#src/catalog/types.ts";
 
 /** What every interceptor is handed for one request. */
 export interface InterceptorOpts {
-  raw: boolean;
+  format: FetchFormat;
   signal?: AbortSignal;
 }
 
@@ -16,7 +16,7 @@ export interface UrlInterceptor {
    * Handles the request if this interceptor owns the URL.
    *
    * @param url - The URL the model asked for.
-   * @param opts - The request flags: raw text and cancellation.
+   * @param opts - The request flags: format and cancellation.
    * @returns The response, or `null` to let the chain fall through.
    */
   intercept(url: string, opts: InterceptorOpts): Promise<FetchResponse | null>;

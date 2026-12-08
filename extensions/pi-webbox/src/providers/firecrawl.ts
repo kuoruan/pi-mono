@@ -1,5 +1,6 @@
 import type {
   FetchContext,
+  FetchFormat,
   FetchResponse,
   FullProvider,
   ProviderCredentials,
@@ -35,7 +36,7 @@ interface FirecrawlScrapeResponse {
   success?: boolean;
   data?: {
     markdown?: string;
-    html?: string;
+    rawHtml?: string;
     metadata?: {
       title?: string;
       description?: string;
@@ -44,6 +45,18 @@ interface FirecrawlScrapeResponse {
     };
   };
   error?: string;
+}
+
+/**
+ * The scrape format this call asks for. Firecrawl has no unprocessed-body mode,
+ * so `raw` gets the page's own HTML — the least processed thing it returns — and
+ * every other format gets its Markdown.
+ *
+ * @param format - How the caller wants the body represented.
+ * @returns The scrape format, and the response field that carries it.
+ */
+function scrapeWantsHtml(format: FetchFormat): boolean {
+  return format === "raw";
 }
 
 function normalizeFirecrawlResults(results: FirecrawlSearchResult[]): SearchResult[] {
@@ -79,8 +92,9 @@ export class FirecrawlProvider implements FullProvider {
     return { results: normalizeFirecrawlResults(raw.data ?? []) };
   }
 
-  async fetch(url: string, _raw: boolean, context: FetchContext): Promise<FetchResponse> {
+  async fetch(url: string, format: FetchFormat, context: FetchContext): Promise<FetchResponse> {
     const { signal } = context;
+    const wantsHtml = scrapeWantsHtml(format);
     const res = await fetch(`${FIRECRAWL_API_URL}/scrape`, {
       method: "POST",
       headers: {
@@ -89,7 +103,7 @@ export class FirecrawlProvider implements FullProvider {
       },
       body: JSON.stringify({
         url,
-        formats: ["markdown"],
+        formats: [wantsHtml ? "rawHtml" : "markdown"],
       }),
       signal,
     });
@@ -100,14 +114,15 @@ export class FirecrawlProvider implements FullProvider {
       throw new Error(`${this.label} Fetch API error: ${raw.error ?? "scrape failed"}`);
     }
 
-    if (!raw.data?.markdown) {
+    const content = wantsHtml ? raw.data?.rawHtml : raw.data?.markdown;
+    if (!content) {
       throw emptyContentError(this.label, url);
     }
 
     return {
-      text: raw.data.markdown,
-      title: raw.data.metadata?.title || undefined,
-      contentType: "text/markdown",
+      text: content,
+      title: raw.data?.metadata?.title || undefined,
+      contentType: wantsHtml ? "text/html" : "text/markdown",
     };
   }
 }

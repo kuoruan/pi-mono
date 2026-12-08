@@ -33,21 +33,21 @@ The default export is the provider; a CommonJS `module.exports = { … }` counts
 
 ## The contract
 
-| Field                      | Required | Meaning                                                            |
-| -------------------------- | -------- | ------------------------------------------------------------------ |
-| `name`                     | yes      | The name config and the `web_search` `provider` parameter refer to |
-| `label`                    | yes      | What `/webbox` and `/webbox status` print                          |
-| `connection`               | no       | What this provider needs, and where it may come from — see below   |
-| `search(query, context)`   | one of   | Returns `{ results: [{ title, url, snippet }] }`                   |
-| `fetch(url, raw, context)` | the two  | Returns `{ text, title?, contentType?, contentLength? }`           |
+| Field                         | Required | Meaning                                                            |
+| ----------------------------- | -------- | ------------------------------------------------------------------ |
+| `name`                        | yes      | The name config and the `web_search` `provider` parameter refer to |
+| `label`                       | yes      | What `/webbox` and `/webbox status` print                          |
+| `connection`                  | no       | What this provider needs, and where it may come from — see below   |
+| `search(query, context)`      | one of   | Returns `{ results: [{ title, url, snippet }] }`                   |
+| `fetch(url, format, context)` | the two  | Returns `{ text, title?, contentType?, contentLength? }`           |
 
 Which slots your module can fill follows from which methods it implements: a `search` provider is offered for the search slot, a `fetch` provider for the fetch slot, and implementing both makes it a candidate for either.
 
-`search` and `fetch` take the call's subject first — the query, or the URL and the `raw` flag — and one context object last:
+`search` and `fetch` take the call's subject first — the query, or the URL and the `format` the model asked for — and one context object last:
 
 ```ts
 search(query, { maxResults, signal, creds }): Promise<SearchResponse>
-fetch(url, raw, { signal, creds, fetchPage }): Promise<FetchResponse>
+fetch(url, format, { signal, creds, fetchPage }): Promise<FetchResponse>
 ```
 
 `creds` is `{ apiKey?, baseUrl? }`, resolved for that call through the same rules the built-in providers use: the environment variables you declare, then `apiKeys.<name>` / `baseUrls.<name>` in the config file, then a declared default. Your module never reads the config file or the environment itself — that is how `/webbox status` and the tools stay in agreement.
@@ -77,7 +77,7 @@ connection?: {
 Use `globalThis.fetch`. Node's `fetch` is available to the module as-is, and the call's cancellation is `signal` — pass it along:
 
 ```ts
-async fetch(url, raw, { signal, creds }) {
+async fetch(url, format, { signal, creds }) {
   const res = await fetch(`${creds.baseUrl}/v1/extract`, {
     method: "POST",
     headers: { authorization: `Bearer ${creds.apiKey}`, "content-type": "application/json" },
@@ -99,20 +99,20 @@ Two things to keep straight:
 
 #### Delegating the page to the built-in pipeline
 
-`fetchPage(raw?)` hands _this call's_ URL to the built-in `http` provider — the same guarded HTTP + HTML-to-text pipeline — so a module can add logic around it instead of reimplementing extraction:
+`fetchPage(format?)` hands _this call's_ URL to the built-in `http` provider — the same guarded HTTP pipeline and text/Markdown conversion — so a module can add logic around it instead of reimplementing extraction:
 
 ```ts
-async fetch(url, raw, { fetchPage }) {
-  return fetchPage();               // the built-in implementation
+async fetch(url, format, { fetchPage }) {
+  return fetchPage();               // the built-in implementation, same format
 }
 
-async fetch(url, raw, { fetchPage }) {
+async fetch(url, format, { fetchPage }) {
   if (isApiUrl(url)) return callMyApi(url);
-  return fetchPage();               // everything else: HTTP + extraction
+  return fetchPage();               // everything else: HTTP + conversion
 }
 ```
 
-The target is fixed to the call's `url` and cancellation to its `signal`; the argument only overrides `raw`. It carries no credentials and cannot be aimed at another URL, so it cannot read a different page or escape a cancellation. Do not replace it with a bare `fetch(url)` when you want extracted text: that bypasses the guard built for the model's URLs and skips extraction.
+The target is fixed to the call's `url` and cancellation to its `signal`; the argument only overrides `format`. It carries no credentials and cannot be aimed at another URL, so it cannot read a different page or escape a cancellation. Do not replace it with a bare `fetch(url)` when you want the page itself: that bypasses the guard built for the model's URLs and skips conversion.
 
 ### What `search` must return
 

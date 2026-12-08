@@ -68,7 +68,7 @@ export interface SearchContext {
 }
 
 /**
- * What a fetch call passes, apart from the URL and the `raw` flag: shared by
+ * What a fetch call passes, apart from the URL and the `format`: shared by
  * the built-in adapters and the user modules. User modules receive a context
  * that extends this one with host-resolved dependencies.
  */
@@ -76,6 +76,13 @@ export interface FetchContext {
   /** Cancellation from the tool call. */
   signal?: AbortSignal;
 }
+
+/**
+ * How a fetch call wants the body represented. A vendor that cannot produce the
+ * requested one answers with what it has, and `FetchResponse.contentType` says
+ * which.
+ */
+export type FetchFormat = "text" | "markdown" | "raw";
 
 export interface SearchProvider {
   readonly name: string;
@@ -97,11 +104,11 @@ export interface FetchProvider {
    * Fetches a URL through the provider's own endpoint.
    *
    * @param url - The URL to fetch.
-   * @param raw - Whether the caller asked for raw text (the vendor decides).
+   * @param format - How the caller wants the body represented (the vendor decides).
    * @param context - The call parameters (cancellation).
    * @returns The extracted content.
    */
-  fetch(url: string, raw: boolean, context: FetchContext): Promise<FetchResponse>;
+  fetch(url: string, format: FetchFormat, context: FetchContext): Promise<FetchResponse>;
 }
 
 export type FullProvider = SearchProvider & FetchProvider;
@@ -133,18 +140,18 @@ export interface CustomFetchContext extends FetchContext {
   creds: ProviderCredentials;
   /**
    * Hands *this call's* URL to the built-in `http` provider's implementation:
-   * the same guarded HTTP → text pipeline, so a module can add logic around it
+   * the same guarded HTTP pipeline and conversion, so a module can add logic around it
    * instead of reimplementing HTTP, redirect handling and extraction.
    *
    * The target is fixed to the call's `url` and cancellation to its `signal`;
-   * the argument only overrides `raw`. It carries no credentials and cannot be
-   * aimed at another URL. Calling it issues a request, so a module that does
+   * the argument only overrides `format`. It carries no credentials and cannot
+   * be aimed at another URL. Calling it issues a request, so a module that does
    * not need the page must not call it.
    *
-   * @param raw - Override the call's `raw` flag for this request.
+   * @param format - Override the call's `format` for this request.
    * @returns The extracted content.
    */
-  fetchPage(raw?: boolean): Promise<FetchResponse>;
+  fetchPage(format?: FetchFormat): Promise<FetchResponse>;
 }
 
 export interface SearchCapableProvider extends ProviderModuleMeta {
@@ -156,7 +163,7 @@ export interface SearchCapableProvider extends ProviderModuleMeta {
    * @returns The normalised results.
    */
   search(query: string, context: CustomSearchContext): Promise<SearchResponse>;
-  fetch?(url: string, raw: boolean, context: CustomFetchContext): Promise<FetchResponse>;
+  fetch?(url: string, format: FetchFormat, context: CustomFetchContext): Promise<FetchResponse>;
 }
 
 export interface FetchCapableProvider extends ProviderModuleMeta {
@@ -164,11 +171,11 @@ export interface FetchCapableProvider extends ProviderModuleMeta {
    * Fetches a URL through this provider's own endpoint.
    *
    * @param url - The URL to fetch.
-   * @param raw - Whether the caller asked for raw text.
+   * @param format - How the caller wants the body represented.
    * @param context - The call parameters plus this call's credentials.
    * @returns The extracted content.
    */
-  fetch(url: string, raw: boolean, context: CustomFetchContext): Promise<FetchResponse>;
+  fetch(url: string, format: FetchFormat, context: CustomFetchContext): Promise<FetchResponse>;
   search?(query: string, context: CustomSearchContext): Promise<SearchResponse>;
 }
 
@@ -189,17 +196,17 @@ export function defineProvider<T extends CustomProvider>(provider: T): T {
   return provider;
 }
 
-/** A page fetcher: the guarded HTTP → text pipeline, bound to its network ports. */
+/** A page fetcher: the guarded HTTP pipeline and conversion, bound to its network ports. */
 export interface PageFetcher {
   /**
    * Fetches one URL over HTTP and extracts its text.
    *
    * @param url - The URL to fetch.
-   * @param raw - Return the body as-is instead of extracted text.
+   * @param format - How the caller wants the body represented.
    * @param signal - Cancellation from the tool call.
    * @returns The fetched text as a `FetchResponse`.
    */
-  fetch(url: string, raw: boolean, signal?: AbortSignal): Promise<FetchResponse>;
+  fetch(url: string, format: FetchFormat, signal?: AbortSignal): Promise<FetchResponse>;
 }
 
 /** A provider module that was skipped, and why. */

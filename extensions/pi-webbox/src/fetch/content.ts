@@ -29,7 +29,7 @@ import {
   truncateHead,
 } from "@earendil-works/pi-coding-agent";
 
-import type { FetchProvider, FetchResponse } from "#src/catalog/types.ts";
+import type { FetchFormat, FetchProvider, FetchResponse } from "#src/catalog/types.ts";
 
 import type { UrlInterceptor } from "./interceptors/types.ts";
 
@@ -51,7 +51,7 @@ export interface FetchContentResult {
 }
 
 export interface FetchContentOptions {
-  raw: boolean;
+  format: FetchFormat;
   signal?: AbortSignal;
   /** The fetch provider, or a thunk resolving it once an interceptor declines. */
   provider: FetchProvider | (() => FetchProvider);
@@ -87,7 +87,7 @@ function formatFetchHeader(url: string, title: string | undefined, contentType: 
  * the tool hands to the model plus the structured details its renderer reads.
  *
  * @param url - The URL the model asked for.
- * @param opts - The provider, interceptor chain, raw flag and cancellation.
+ * @param opts - The provider, interceptor chain, format and cancellation.
  * @returns The rendered content and its details.
  */
 export async function fetchUrlContent(
@@ -106,7 +106,7 @@ export async function fetchUrlContent(
   // that handle their own host pattern. Cheap-reject to null for unrelated
   // URLs; an empty chain (interceptor disabled) is a no-op.
   for (const interceptor of opts.interceptors) {
-    const matched = await interceptor.intercept(url, { raw: opts.raw, signal: opts.signal });
+    const matched = await interceptor.intercept(url, { format: opts.format, signal: opts.signal });
     if (matched) {
       fetchResponse = matched;
       break;
@@ -116,7 +116,7 @@ export async function fetchUrlContent(
   // or an empty result is its result, not a reason to fetch the URL again. The
   // plain-HTTP path is the `http` provider, so it is chosen, not guessed.
   if (!fetchResponse) {
-    fetchResponse = await resolveProvider().fetch(url, opts.raw, { signal: opts.signal });
+    fetchResponse = await resolveProvider().fetch(url, opts.format, { signal: opts.signal });
   }
 
   const { text: bodyText, title, contentType, contentLength } = fetchResponse;

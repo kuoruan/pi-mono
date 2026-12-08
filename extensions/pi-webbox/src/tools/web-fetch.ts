@@ -40,23 +40,23 @@ export function registerWebFetchTool(pi: ExtensionAPI, session: WebboxSession): 
     label: "Web Fetch",
     description:
       guidance.description ??
-      "Fetch the content of a specific URL. Returns text content for HTML pages (tags stripped), raw text for plain text or JSON. Supports http and https only. Content is truncated to avoid overwhelming the context window.",
+      "Fetch the content of a specific URL. Returns the page as readable text by default, as Markdown with format 'markdown', or as the body received with format 'raw'. Supports http and https only. Content is truncated to avoid overwhelming the context window.",
     promptSnippet: guidance.promptSnippet ?? DEFAULT_WEB_FETCH_SNIPPET,
     promptGuidelines: guidance.promptGuidelines ?? DEFAULT_WEB_FETCH_GUIDELINES,
     parameters: Type.Object({
       url: Type.String({
         description: "The URL to fetch. Must be http or https.",
       }),
-      raw: Type.Optional(
-        Type.Boolean({
-          description: "If true, return the raw HTML instead of extracted text. Default: false.",
-          default: false,
+      format: Type.Optional(
+        Type.Union([Type.Literal("text"), Type.Literal("markdown"), Type.Literal("raw")], {
+          description:
+            "How to represent the page: 'text' extracts readable text, 'markdown' converts HTML to Markdown, 'raw' returns the body as received. Default: 'text'.",
         }),
       ),
     }),
 
     async execute(_toolCallId, params, signal, onUpdate, _ctx) {
-      const { url, raw = false } = params;
+      const { url, format = "text" } = params;
       parseAndAssertHttpUrl(url);
 
       onUpdate?.({
@@ -69,7 +69,7 @@ export function registerWebFetchTool(pi: ExtensionAPI, session: WebboxSession): 
       // provider is resolved only once that chain needs it, so a missing
       // credential is reported by the provider that would use it.
       const { text, details } = await fetchUrlContent(url, {
-        raw,
+        format,
         signal,
         provider: () =>
           instantiateProvider(session.catalog, readConfig(), {
@@ -85,6 +85,7 @@ export function registerWebFetchTool(pi: ExtensionAPI, session: WebboxSession): 
     renderCall(args, theme, _context) {
       let text = theme.fg("toolTitle", theme.bold("WebFetch "));
       text += theme.fg("accent", args.url);
+      if (args.format && args.format !== "text") text += theme.fg("muted", ` (${args.format})`);
       return new Text(text, 0, 0);
     },
 

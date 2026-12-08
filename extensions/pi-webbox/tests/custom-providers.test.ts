@@ -8,6 +8,7 @@ import type {
   CustomFetchContext,
   CustomProvider,
   CustomSearchContext,
+  FetchFormat,
 } from "#src/catalog/types.ts";
 import { defineProvider } from "#src/catalog/types.ts";
 import { resolveBaseUrl } from "#src/config/connections.ts";
@@ -143,12 +144,12 @@ describe("loadProviderModules — the module contract", () => {
 
   it("accepts a fetch-only module and builds a fetch-only adapter", async () => {
     writeModules(["fetch.ts"]);
-    const calls: Array<{ url: string; raw: boolean; context: CustomFetchContext }> = [];
+    const calls: Array<{ url: string; format: FetchFormat; context: CustomFetchContext }> = [];
     const custom: CustomProvider = {
       name: "fetchy",
       label: "Fetchy",
-      fetch: async (url, raw, context) => {
-        calls.push({ url, raw, context });
+      fetch: async (url, format, context) => {
+        calls.push({ url, format, context });
         return { text: "body" };
       },
     };
@@ -160,13 +161,13 @@ describe("loadProviderModules — the module contract", () => {
     const adapter = result.metas[0]?.create({});
     expect(adapter && "search" in adapter).toBe(false);
     await expect(
-      adapter && "fetch" in adapter ? adapter.fetch("https://x.test", true, {}) : undefined,
+      adapter && "fetch" in adapter ? adapter.fetch("https://x.test", "raw", {}) : undefined,
     ).resolves.toEqual({
       text: "body",
     });
     expect(calls[0]).toEqual({
       url: "https://x.test",
-      raw: true,
+      format: "raw",
       context: { signal: undefined, fetchPage: expect.any(Function), creds: {} },
     });
   });
@@ -599,7 +600,7 @@ describe("the adapter checks the response the host will render", () => {
     }).metas[0]?.create({});
     if (!adapter || !("fetch" in adapter)) throw new Error("expected a fetch adapter");
 
-    await expect(adapter.fetch("https://x.test", false, {})).rejects.toThrow(
+    await expect(adapter.fetch("https://x.test", "text", {})).rejects.toThrow(
       'Provider "body" returned an invalid fetch response (text is not a string)',
     );
   });
@@ -614,7 +615,7 @@ describe("the adapter checks the response the host will render", () => {
  * @returns The adapter the pipeline calls.
  */
 function loadFetchProvider(
-  fetchImpl: (url: string, raw: boolean, context: CustomFetchContext) => Promise<unknown>,
+  fetchImpl: (url: string, format: FetchFormat, context: CustomFetchContext) => Promise<unknown>,
 ) {
   writeModules(["fetching.ts"]);
   const adapter = loadProviderModules({
@@ -668,20 +669,20 @@ describe("a user provider's injected input", () => {
     // Pinned deliberately: the extension injects no router of its own, so a
     // module calls `globalThis.fetch` for its own API. `fetchPage` is the one
     // addition, and it can only fetch this call's URL.
-    let seen: { url?: string; raw?: boolean; contextKeys?: string[] } = {};
-    const provider = loadFetchProvider((url, raw, context) => {
-      seen = { url, raw, contextKeys: Object.keys(context).toSorted() };
+    let seen: { url?: string; format?: FetchFormat; contextKeys?: string[] } = {};
+    const provider = loadFetchProvider((url, format, context) => {
+      seen = { url, format, contextKeys: Object.keys(context).toSorted() };
       return Promise.resolve({ text: "" });
     });
 
     await fetchUrlContent("https://example.com/page", {
-      raw: false,
+      format: "text",
       provider,
       interceptors: [],
     });
 
     expect(seen.url).toBe("https://example.com/page");
-    expect(seen.raw).toBe(false);
+    expect(seen.format).toBe("text");
     expect(seen.contextKeys).toEqual(["creds", "fetchPage", "signal"]);
   });
 
@@ -714,10 +715,10 @@ describe("a user provider delegating to fetchPage", () => {
         headers: { "content-type": "text/html" },
       }),
     );
-    const provider = loadFetchProvider((_url, _raw, { fetchPage }) => fetchPage());
+    const provider = loadFetchProvider((_url, _format, { fetchPage }) => fetchPage());
 
     const result = await fetchUrlContent("https://example.com/page", {
-      raw: false,
+      format: "text",
       provider,
       interceptors: [],
     });
@@ -735,34 +736,34 @@ describe("a user provider delegating to fetchPage", () => {
     );
     const controller = new AbortController();
     const seen = vi.fn<() => void>();
-    const provider = loadFetchProvider((url, raw, { fetchPage, signal }) => {
+    const provider = loadFetchProvider((url, format, { fetchPage, signal }) => {
       // The module's call carries its own facts...
       seen();
       expect(url).toBe("https://example.com/page?a=1");
-      expect(raw).toBe(false);
+      expect(format).toBe("text");
       expect(signal).toBe(controller.signal);
-      // ...and the delegation can only change the raw flag.
-      return fetchPage(true);
+      // ...and the delegation can only change the format.
+      return fetchPage("raw");
     });
 
     const result = await fetchUrlContent("https://example.com/page?a=1", {
-      raw: false,
+      format: "text",
       signal: controller.signal,
       provider,
       interceptors: [],
     });
 
     expect(seen).toHaveBeenCalledTimes(1);
-    // `raw: true` on the delegation keeps the page's markup rather than the
-    // extracted text: same URL, same signal, one request.
+    // `format: "raw"` on the delegation keeps the page's markup rather than
+    // the extracted text: same URL, same signal, one request.
     expect(result.text).toContain("<p>raw body</p>");
     expect(transportCalls).toHaveLength(1);
     expect(transportCalls[0]?.signal).toBe(controller.signal);
   });
 
-  it("keeps the call's raw flag and signal when the module passes no override", async () => {
-    // `raw: true` and the caller's signal survive an argument-less delegation:
-    // both are bound to the call, not defaulted.
+  it("keeps the call's format and signal when the module passes no override", async () => {
+    // `raw` and the caller's signal survive an argument-less delegation: both
+    // are bound to the call, not defaulted.
     respondWith(
       new Response("<html><body><p>raw body</p></body></html>", {
         status: 200,
@@ -770,10 +771,10 @@ describe("a user provider delegating to fetchPage", () => {
       }),
     );
     const controller = new AbortController();
-    const provider = loadFetchProvider((_url, _raw, { fetchPage }) => fetchPage());
+    const provider = loadFetchProvider((_url, _format, { fetchPage }) => fetchPage());
 
     const result = await fetchUrlContent("https://example.com/page", {
-      raw: true,
+      format: "raw",
       signal: controller.signal,
       provider,
       interceptors: [],
@@ -786,14 +787,34 @@ describe("a user provider delegating to fetchPage", () => {
     expect(transportCalls.map((call) => call.url)).toEqual(["https://example.com/page"]);
   });
 
+  it("hands the module's Markdown override to the page fetcher", async () => {
+    respondWith(
+      new Response('<html><body><h1>Title</h1><p><a href="/x">link</a></p></body></html>', {
+        status: 200,
+        headers: { "content-type": "text/html" },
+      }),
+    );
+    const provider = loadFetchProvider((_url, _format, { fetchPage }) => fetchPage("markdown"));
+
+    const result = await fetchUrlContent("https://example.com/page", {
+      format: "text",
+      provider,
+      interceptors: [],
+    });
+
+    expect(result.text).toContain("# Title");
+    expect(result.text).toContain("(https://example.com/x)");
+    expect(transportCalls).toHaveLength(1);
+  });
+
   it("propagates a failed delegation, with that one request", async () => {
     // The delegated request itself fails: the error is the call's answer, and
     // the host does not retry it.
     respondWith(new Response("nope", { status: 503 }));
-    const provider = loadFetchProvider((_url, _raw, { fetchPage }) => fetchPage());
+    const provider = loadFetchProvider((_url, _format, { fetchPage }) => fetchPage());
 
     await expect(
-      fetchUrlContent("https://example.com/page", { raw: false, provider, interceptors: [] }),
+      fetchUrlContent("https://example.com/page", { format: "text", provider, interceptors: [] }),
     ).rejects.toThrow(/503/);
 
     expect(transportCalls).toHaveLength(1);
@@ -806,7 +827,7 @@ describe("a user provider delegating to fetchPage", () => {
     const provider = loadFetchProvider(calls);
 
     await expect(
-      fetchUrlContent("https://example.com/page", { raw: false, provider, interceptors: [] }),
+      fetchUrlContent("https://example.com/page", { format: "text", provider, interceptors: [] }),
     ).rejects.toThrow("module says no");
 
     expect(calls).toHaveBeenCalledTimes(1);
@@ -821,7 +842,7 @@ describe("a user provider inside fetchUrlContent", () => {
 
     await expect(
       fetchUrlContent("https://example.com/page", {
-        raw: false,
+        format: "text",
         provider,
         interceptors: [],
       }),
@@ -840,9 +861,9 @@ describe("a user provider inside fetchUrlContent", () => {
     // The module sees the call's `signal`, and rejecting from it is the module's
     // answer — the pipeline must report that rather than fetch the URL itself.
     const calls = vi.fn<
-      (url: string, raw: boolean, context: CustomFetchContext) => Promise<unknown>
+      (url: string, format: FetchFormat, context: CustomFetchContext) => Promise<unknown>
     >(
-      (_url, _raw, { signal }) =>
+      (_url, _format, { signal }) =>
         new Promise((_resolve, reject) => {
           signal?.addEventListener("abort", () =>
             reject(new DOMException("The operation was aborted.", "AbortError")),
@@ -855,7 +876,7 @@ describe("a user provider inside fetchUrlContent", () => {
 
     await expect(
       fetchUrlContent("https://example.com/page", {
-        raw: false,
+        format: "text",
         signal: controller.signal,
         provider,
         interceptors: [],

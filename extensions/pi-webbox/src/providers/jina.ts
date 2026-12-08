@@ -1,5 +1,6 @@
 import type {
   FetchContext,
+  FetchFormat,
   FetchResponse,
   FullProvider,
   ProviderCredentials,
@@ -77,7 +78,7 @@ export class JinaProvider implements FullProvider {
     return { results };
   }
 
-  async fetch(url: string, _raw: boolean, context: FetchContext): Promise<FetchResponse> {
+  async fetch(url: string, _format: FetchFormat, context: FetchContext): Promise<FetchResponse> {
     const { signal } = context;
     // No Accept header = Reader returns markdown by default. Setting
     // Accept: text/plain would strip formatting and contradict the

@@ -121,7 +121,7 @@ describe("fetchUrlContent — dispatch order", () => {
   it("lets an interceptor answer first, without consulting the provider", async () => {
     const providerFetch = vi.fn<FetchProvider["fetch"]>();
     const { text } = await fetchUrlContent("https://example.com/repo", {
-      raw: false,
+      format: "text",
       provider: fullProvider(providerFetch),
       interceptors: [interceptor({ text: "# from interceptor" })],
     });
@@ -132,12 +132,12 @@ describe("fetchUrlContent — dispatch order", () => {
   it("falls through to the provider's native fetch when no interceptor claims the URL", async () => {
     const stub = vi.fn<FetchProvider["fetch"]>(async () => ({ text: "from provider" }));
     const { text } = await fetchUrlContent("https://example.com/page", {
-      raw: false,
+      format: "text",
       provider: fullProvider(stub),
       interceptors: [interceptor(null)],
     });
     expect(text).toContain("from provider");
-    expect(stub).toHaveBeenCalledWith("https://example.com/page", false, { signal: undefined });
+    expect(stub).toHaveBeenCalledWith("https://example.com/page", "text", { signal: undefined });
   });
 
   it("does not fall back to the generic fetch when the provider's own fetch fails", async () => {
@@ -147,7 +147,7 @@ describe("fetchUrlContent — dispatch order", () => {
     const failure = new Error("extraction failed");
     await expect(
       fetchUrlContent("https://example.com/page", {
-        raw: false,
+        format: "text",
         provider: fullProvider(async () => {
           throw failure;
         }),
@@ -164,7 +164,7 @@ describe("fetchUrlContent — dispatch order", () => {
       throw new Error('Provider "tavily" needs an API key');
     });
     const { text } = await fetchUrlContent("https://github.com/o/r/blob/main/a.ts", {
-      raw: false,
+      format: "text",
       provider: resolve,
       interceptors: [interceptor({ text: "# from interceptor" })],
     });
@@ -176,7 +176,7 @@ describe("fetchUrlContent — dispatch order", () => {
     respondWith(html("<p>generic body</p>", "Generic"));
     const resolve = vi.fn<() => FetchProvider>(() => httpProvider());
     await fetchUrlContent("https://example.com/page", {
-      raw: false,
+      format: "text",
       provider: resolve,
       interceptors: [interceptor(null)],
     });
@@ -187,7 +187,7 @@ describe("fetchUrlContent — dispatch order", () => {
     respondWith(html("<p>generic body</p>", "Generic"));
 
     const { text, details } = await fetchUrlContent("https://example.com/page", {
-      raw: false,
+      format: "text",
       provider: httpProvider(),
       interceptors: [],
     });
@@ -200,7 +200,7 @@ describe("fetchUrlContent — truncation and spill", () => {
   it("spills content that exceeds the line budget and reports the path", async () => {
     const body = Array.from({ length: DEFAULT_MAX_LINES + 50 }, (_, i) => `line ${i}`).join("\n");
     const { text, details } = await fetchUrlContent("https://example.com/big", {
-      raw: false,
+      format: "text",
       provider: fullProvider(async () => ({ text: body })),
       interceptors: [],
     });
@@ -220,7 +220,7 @@ describe("fetchUrlContent — truncation and spill", () => {
 
   it("leaves short content untouched and spills nothing", async () => {
     const { text, details } = await fetchUrlContent("https://example.com/small", {
-      raw: false,
+      format: "text",
       provider: fullProvider(async () => ({ text: "just one line", contentType: "text/plain" })),
       interceptors: [],
     });
@@ -233,7 +233,7 @@ describe("fetchUrlContent — truncation and spill", () => {
 
   it("carries title and content type into the header", async () => {
     const { text } = await fetchUrlContent("https://example.com/doc", {
-      raw: false,
+      format: "text",
       provider: fullProvider(async () => ({
         text: "body",
         title: "Doc",
@@ -263,7 +263,7 @@ describe("parseAndAssertHttpUrl — the tool boundary", () => {
 });
 
 async function fetchPage(url: string): Promise<void> {
-  await fetchUrlContent(url, { raw: false, provider: httpProvider(), interceptors: [] });
+  await fetchUrlContent(url, { format: "text", provider: httpProvider(), interceptors: [] });
 }
 
 describe("direct fetch — the connection is bound to the validated address", () => {
@@ -298,7 +298,7 @@ describe("direct fetch — the connection is bound to the validated address", ()
       html("<p>ok</p>"),
     );
     const { text } = await fetchUrlContent("https://example.com/start", {
-      raw: false,
+      format: "text",
       provider: httpProvider(),
       interceptors: [],
     });
@@ -380,7 +380,7 @@ const MEDIA_TYPE_CASES = [
 function fetchTyped(type: string): Promise<{ text: string }> {
   respondWith(new Response("body", { status: 200, headers: { "content-type": type } }));
   return fetchUrlContent("https://example.com/file", {
-    raw: false,
+    format: "text",
     provider: httpProvider(),
     interceptors: [],
   });
@@ -389,7 +389,7 @@ function fetchTyped(type: string): Promise<{ text: string }> {
 async function extractHtml(body: string): Promise<string> {
   respondWith(html(body));
   const { text } = await fetchUrlContent("https://example.com/page", {
-    raw: false,
+    format: "text",
     provider: httpProvider(),
     interceptors: [],
   });
@@ -411,7 +411,7 @@ describe("direct fetch — content-type gate", () => {
   it("accepts a response with no content-type at all", async () => {
     respondWith(new Response("plain body", { status: 200 }));
     const { text } = await fetchUrlContent("https://example.com/raw", {
-      raw: false,
+      format: "text",
       provider: httpProvider(),
       interceptors: [],
     });
@@ -483,7 +483,7 @@ describe("direct fetch — releases every request it opens", () => {
     const controller = new AbortController();
     respondWith(html("<p>ok</p>"));
     await fetchUrlContent("https://example.com/page", {
-      raw: false,
+      format: "text",
       signal: controller.signal,
       provider: httpProvider(),
       interceptors: [],
@@ -499,7 +499,7 @@ describe("direct fetch — releases every request it opens", () => {
     });
     await expect(
       fetchUrlContent("https://example.com/start", {
-        raw: false,
+        format: "text",
         signal: controller.signal,
         provider: httpProvider(),
         interceptors: [],
@@ -522,7 +522,7 @@ describe("direct fetch — the body is read under a cap", () => {
 
     // The generic fetch directly, not `web_fetch`: the tool re-truncates what
     // it renders, so only this layer shows what was actually downloaded.
-    const { text, contentLength } = await pageFetcher.fetch("https://example.com/huge", false);
+    const { text, contentLength } = await pageFetcher.fetch("https://example.com/huge", "text");
 
     // The stream prefetches one chunk ahead, so a fifth is pulled; the
     // remaining ninety-five are never produced. The text itself is a hard cap:
@@ -559,7 +559,7 @@ describe("direct fetch — the body is read under a cap", () => {
     const { stream, state } = endlessBody(new TextEncoder().encode("hello "), 3);
     respondWith(new Response(stream, { status: 200, headers: { "content-type": "text/plain" } }));
 
-    const { text } = await pageFetcher.fetch("https://example.com/small", false);
+    const { text } = await pageFetcher.fetch("https://example.com/small", "text");
 
     expect(text).toContain("hello hello hello");
     expect(text).not.toContain("Body truncated");
@@ -593,7 +593,7 @@ describe("direct fetch — cancellation and release stay honest on the error pat
     resolutions.push(() => pendingLookup.promise);
     const controller = new AbortController();
     const pending = fetchUrlContent("https://example.com/slow-dns", {
-      raw: false,
+      format: "text",
       signal: controller.signal,
       provider: httpProvider(),
       interceptors: [],
@@ -605,5 +605,38 @@ describe("direct fetch — cancellation and release stay honest on the error pat
     await expect(pending).rejects.toThrow("This operation was aborted");
     expect(transportCalls).toHaveLength(0);
     expect(disposedCalls).toHaveLength(0);
+  });
+});
+
+describe("the page fetcher — formats", () => {
+  it("converts an HTML body to Markdown, links resolved", async () => {
+    respondWith(html('<h1>Title</h1><p><a href="/start">Start</a></p>', "Page"));
+    const { text, title } = await pageFetcher.fetch("https://example.com/deep/page", "markdown");
+
+    expect(text).toContain("# Title");
+    expect(text).toContain("[Start](https://example.com/start)");
+    // The title is reported, not repeated in the body.
+    expect(title).toBe("Page");
+    expect(text).not.toContain("Page");
+  });
+
+  it("returns the HTML as received for raw", async () => {
+    respondWith(html("<h1>Title</h1>", "Page"));
+    const { text } = await pageFetcher.fetch("https://example.com/page", "raw");
+
+    expect(text).toBe("<html><title>Page</title><body><h1>Title</h1></body></html>");
+  });
+
+  it("leaves a non-HTML body as received in every format", async () => {
+    for (const format of ["text", "markdown", "raw"] as const) {
+      respondWith(
+        new Response('{"a":1}', {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        }),
+      );
+      const { text } = await pageFetcher.fetch("https://example.com/api", format);
+      expect(text).toBe('{"a":1}');
+    }
   });
 });

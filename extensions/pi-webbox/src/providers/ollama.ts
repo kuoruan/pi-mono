@@ -1,5 +1,6 @@
 import type {
   FetchContext,
+  FetchFormat,
   FetchResponse,
   FullProvider,
   ProviderCredentials,
@@ -149,7 +150,7 @@ export class OllamaProvider implements FullProvider {
     });
   }
 
-  async fetch(url: string, _raw: boolean, context: FetchContext): Promise<FetchResponse> {
+  async fetch(url: string, _format: FetchFormat, context: FetchContext): Promise<FetchResponse> {
     const { signal } = context;
     return this.withConnectionHint(async () => {
       const path = this.local ? LOCAL_FETCH_PATH : CLOUD_FETCH_PATH;

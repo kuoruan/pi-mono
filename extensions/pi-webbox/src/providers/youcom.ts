@@ -1,5 +1,6 @@
 import type {
   FetchContext,
+  FetchFormat,
   FetchResponse,
   FullProvider,
   ProviderCredentials,
@@ -73,7 +74,7 @@ export class YouComProvider implements FullProvider {
     return { results: normalizeYouComResults(raw.results?.web ?? []) };
   }
 
-  async fetch(url: string, _raw: boolean, context: FetchContext): Promise<FetchResponse> {
+  async fetch(url: string, _format: FetchFormat, context: FetchContext): Promise<FetchResponse> {
     const { signal } = context;
     const res = await fetch(YOUCOM_CONTENTS_URL, {
       method: "POST",

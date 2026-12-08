@@ -1,5 +1,6 @@
 import type {
   FetchContext,
+  FetchFormat,
   FetchResponse,
   FullProvider,
   ProviderCredentials,
@@ -76,7 +77,7 @@ export class ExaProvider implements FullProvider {
     return { results: normalizeExaResults(raw.results ?? []) };
   }
 
-  async fetch(url: string, _raw: boolean, context: FetchContext): Promise<FetchResponse> {
+  async fetch(url: string, _format: FetchFormat, context: FetchContext): Promise<FetchResponse> {
     const { signal } = context;
     const res = await fetch(EXA_CONTENTS_API_URL, {
       method: "POST",

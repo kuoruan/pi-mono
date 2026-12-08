@@ -57,16 +57,26 @@ Use it for provider comparison inside one session, or to retry against a second 
 
 ## `web_fetch`
 
-Registered as tool name `web_fetch`, label `Web Fetch`. Reads an http/https URL and returns its text, using the provider configured for the `fetch` slot — there is no per-call provider parameter.
+Registered as tool name `web_fetch`, label `Web Fetch`. Reads an http/https URL and returns its content in the requested `format`, using the provider configured for the `fetch` slot — there is no per-call provider parameter.
 
 ### Parameters
 
 ```ts
 web_fetch({
-  url: string,                      // required — http or https only
-  raw?: boolean,                    // true → raw response body; default false → text
+  url: string,                              // required — http or https only
+  format?: "text" | "markdown" | "raw",     // default "text"
 })
 ```
+
+`format` says how the body is represented:
+
+| `format`         | HTML page                                                                                                                                   | Anything else    |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------- | ---------------- |
+| `text` (default) | tags stripped, block structure kept as line breaks                                                                                          | body as received |
+| `markdown`       | converted to GitHub-flavoured Markdown, relative links made absolute, navigation/footer/form elements dropped, tracking parameters stripped | body as received |
+| `raw`            | body as received                                                                                                                            | body as received |
+
+The conversion is `@mdream/js` and runs on the page fetcher, so it applies wherever the page is fetched here — the `http` provider and a module's `fetchPage()`. A vendor extraction endpoint returns what it produces: Firecrawl answers `raw` with the page's own HTML and every other format with its Markdown; Tavily asks its API for `markdown` or `text` accordingly; Jina, You.com, Exa and Ollama return their own representation whatever the call asked for. `details.contentType` reports which one came back.
 
 ### Result
 
@@ -97,13 +107,13 @@ The text content is prefixed with a header block before the body:
 `web_fetch` resolves the body through two steps, first hit wins:
 
 1. **URL interceptors** — currently only the opt-in GitHub interceptor, which returns `null` for anything that isn't a github.com code URL. The chain is empty when the interceptor is disabled. See [github-interceptor.md](github-interceptor.md).
-2. **The selected fetch provider** — either a vendor extraction endpoint (Tavily, Exa, You.com, Jina, Firecrawl, Ollama) or the built-in `http` provider, which is the HTTP + HTML-to-text pipeline. The `http` provider needs no credentials, and it is the fetch slot's default.
+2. **The selected fetch provider** — either a vendor extraction endpoint (Tavily, Exa, You.com, Jina, Firecrawl, Ollama) or the built-in `http` provider, which is the HTTP pipeline plus the local text/Markdown conversion. The `http` provider needs no credentials, and it is the fetch slot's default.
 
 There is no third branch. The provider owns the answer: a failure, a cancellation or an invalid response there is reported rather than retried against the target URL. Re-fetching on the user's behalf would issue a second request they never asked for, and would turn a provider's error message into a silent scrape.
 
-A provider module can hand this call's URL to that same pipeline with `fetchPage()`, which stays bound to the URL, `raw` and `signal` of the call — see [custom-providers.md](custom-providers.md). Its own API calls go through `globalThis.fetch`, outside this path.
+A provider module can hand this call's URL to that same pipeline with `fetchPage()`, which stays bound to the URL, `format` and `signal` of the call — see [custom-providers.md](custom-providers.md). Its own API calls go through `globalThis.fetch`, outside this path.
 
-`raw: true` is honoured by the `http` provider (raw response instead of extracted text). Extraction providers always return their own parsed text.
+`format` is a request, not a guarantee: the local pipeline always honours it, a vendor only where its API has the option. What was actually returned is in `details.contentType`.
 
 ### Truncation and spillover
 

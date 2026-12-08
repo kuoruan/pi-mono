@@ -1,15 +1,16 @@
 /**
- * `http` — the built-in fetch provider: plain HTTP, then HTML-to-text.
+ * `http` — the built-in fetch provider: plain HTTP, then extraction.
  *
  * It exists so "use the default fetch" is something you can choose, not
  * something that happens to a slot. The pipeline itself is the page fetcher
- * (`fetch/page.ts`: host guard, redirects, content-type checks, extraction),
- * which the host lends in, and which a user module reaches as
- * `CustomFetchContext.fetchPage`.
+ * (`fetch/page.ts`: host guard, redirects, content-type checks, text or
+ * Markdown extraction), which the host lends in, and which a user module
+ * reaches as `CustomFetchContext.fetchPage`.
  */
 
 import type {
   FetchContext,
+  FetchFormat,
   FetchProvider,
   FetchResponse,
   PageFetcher,
@@ -40,15 +41,16 @@ export class HttpFetchProvider implements FetchProvider {
   }
 
   /**
-   * Fetches a URL over HTTP and extracts text from it.
+   * Fetches a URL over HTTP and converts the body for the requested format.
    *
    * @param url - The URL to fetch.
-   * @param raw - Return the body as-is instead of extracted text.
+   * @param format - `text` extracts readable text, `markdown` converts the HTML, `raw` returns the
+   *   body as received.
    * @param context - The call parameters (cancellation).
    * @returns The extracted content.
    */
-  async fetch(url: string, raw: boolean, context: FetchContext): Promise<FetchResponse> {
+  async fetch(url: string, format: FetchFormat, context: FetchContext): Promise<FetchResponse> {
     const { signal } = context;
-    return this.#fetcher.fetch(url, raw, signal);
+    return this.#fetcher.fetch(url, format, signal);
   }
 }

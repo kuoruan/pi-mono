@@ -1,5 +1,6 @@
 import type {
   FetchContext,
+  FetchFormat,
   FetchResponse,
   FullProvider,
   ProviderCredentials,
@@ -79,8 +80,11 @@ export class TavilyProvider implements FullProvider {
     return { results: normalizeTavilyResults(raw.results ?? []) };
   }
 
-  async fetch(url: string, _raw: boolean, context: FetchContext): Promise<FetchResponse> {
+  async fetch(url: string, format: FetchFormat, context: FetchContext): Promise<FetchResponse> {
     const { signal } = context;
+    // Tavily extracts either Markdown or plain text, never a page's own markup:
+    // `raw` gets the plain text, the closest thing to an untouched body.
+    const wantsMarkdown = format === "markdown";
     // Bearer header per current Tavily docs. Existing search() above still
     // sends `api_key` in body (legacy form Tavily continues to accept).
     const res = await fetch(TAVILY_EXTRACT_API_URL, {
@@ -91,6 +95,7 @@ export class TavilyProvider implements FullProvider {
       },
       body: JSON.stringify({
         urls: [url],
+        format: wantsMarkdown ? "markdown" : "text",
       }),
       signal,
     });
@@ -111,7 +116,7 @@ export class TavilyProvider implements FullProvider {
 
     return {
       text: result.raw_content,
-      contentType: "text/plain",
+      contentType: wantsMarkdown ? "text/markdown" : "text/plain",
     };
   }
 }

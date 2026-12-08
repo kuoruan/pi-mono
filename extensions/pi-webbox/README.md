@@ -1,6 +1,6 @@
 # pi-webbox
 
-Web search and fetch for [Pi Agent](https://github.com/badlogic/pi-mono): `web_search` queries a search API and returns titled results with URLs and snippets, `web_fetch` reads an http/https page as text.
+Web search and fetch for [Pi Agent](https://github.com/badlogic/pi-mono): `web_search` queries a search API and returns titled results with URLs and snippets, `web_fetch` reads an http/https page as text, Markdown or the raw body.
 
 This is a personal fork of [`@juicesharp/rpiv-web-tools`](https://www.npmjs.com/package/@juicesharp/rpiv-web-tools) (MIT). It is not affiliated with that project, and it is not `pi-web-tools` — a separate, unrelated package by another author. Do not install more than one of them at a time: all three register the same tool names (`web_search`, `web_fetch`) and their own `/webbox` or `/web-tools` command.
 

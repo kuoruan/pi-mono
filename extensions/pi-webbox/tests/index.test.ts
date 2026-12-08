@@ -442,7 +442,7 @@ describe("web_fetch.execute — happy path", () => {
     ).rejects.toThrow(/Unsupported content type/);
   });
 
-  it("returns raw=true untouched", async () => {
+  it("returns the body untouched in raw format", async () => {
     respondWith(
       new Response("<p>raw</p>", { status: 200, headers: { "content-type": "text/html" } }),
     );
@@ -451,12 +451,35 @@ describe("web_fetch.execute — happy path", () => {
       .get("web_fetch")
       ?.execute?.(
         "tc",
-        { url: "https://x.com", raw: true },
+        { url: "https://x.com", format: "raw" },
         undefined as never,
         undefined as never,
         createMockCtx(),
       );
     expect(r?.content[0]).toMatchObject({ text: expect.stringContaining("<p>raw</p>") });
+  });
+
+  it("converts the page to Markdown for format: markdown", async () => {
+    respondWith(
+      new Response('<html><body><h1>Hi</h1><p><a href="/x">link</a></p></body></html>', {
+        status: 200,
+        headers: { "content-type": "text/html" },
+      }),
+    );
+    const { captured } = registerAndCapture();
+    const r = await captured.tools
+      .get("web_fetch")
+      ?.execute?.(
+        "tc",
+        { url: "https://ex.com/page", format: "markdown" },
+        undefined as never,
+        undefined as never,
+        createMockCtx(),
+      );
+    expect(r?.content[0]).toMatchObject({ text: expect.stringContaining("# Hi") });
+    expect(r?.content[0]).toMatchObject({
+      text: expect.stringContaining("[link](https://ex.com/x)"),
+    });
   });
 
   it("sends UA + Accept headers over the pinned transport", async () => {
@@ -723,7 +746,7 @@ describe("web_fetch.execute — provider fetch", () => {
     expect(r?.content[0]).toMatchObject({ text: expect.stringContaining("Hello") });
   });
 
-  it("brave fetch returns raw HTML when raw=true", async () => {
+  it("brave fetch returns the HTML untouched in raw format", async () => {
     process.env.BRAVE_SEARCH_API_KEY = "k";
     writeConfig({ provider: "brave" });
     respondWith(
@@ -734,7 +757,7 @@ describe("web_fetch.execute — provider fetch", () => {
       .get("web_fetch")
       ?.execute?.(
         "tc",
-        { url: "https://x.com", raw: true },
+        { url: "https://x.com", format: "raw" },
         undefined as never,
         undefined as never,
         createMockCtx(),
@@ -742,10 +765,10 @@ describe("web_fetch.execute — provider fetch", () => {
     expect(r?.content[0]).toMatchObject({ text: expect.stringContaining("<p>raw</p>") });
   });
 
-  it("tavily fetch uses /extract endpoint", async () => {
+  it("tavily fetch uses /extract endpoint and asks for plain text", async () => {
     process.env.TAVILY_API_KEY = "k";
     writeConfig({ provider: "tavily" });
-    stubProvider(
+    const sent = stubProvider(
       (u) => u.includes("api.tavily.com/extract"),
       () =>
         new Response(
@@ -766,6 +789,32 @@ describe("web_fetch.execute — provider fetch", () => {
         createMockCtx(),
       );
     expect(r?.content[0]).toMatchObject({ text: expect.stringContaining("extracted text") });
+    expect(JSON.parse(sent[0]?.body ?? "{}")).toMatchObject({ format: "text" });
+  });
+
+  it("tavily fetch asks for Markdown when the call does", async () => {
+    process.env.TAVILY_API_KEY = "k";
+    writeConfig({ provider: "tavily" });
+    const sent = stubProvider(
+      (u) => u.includes("api.tavily.com/extract"),
+      () =>
+        new Response(
+          JSON.stringify({ results: [{ url: "https://x.com", raw_content: "# extracted" }] }),
+          { status: 200 },
+        ),
+    );
+    const { captured } = registerAndCapture();
+    const r = await captured.tools
+      .get("web_fetch")
+      ?.execute?.(
+        "tc",
+        { url: "https://x.com", format: "markdown" },
+        undefined as never,
+        undefined as never,
+        createMockCtx(),
+      );
+    expect(r?.content[0]).toMatchObject({ text: expect.stringContaining("# extracted") });
+    expect(JSON.parse(sent[0]?.body ?? "{}")).toMatchObject({ format: "markdown" });
   });
 
   it("follows a same-set save: the running web_fetch uses the new binding", async () => {
@@ -948,6 +997,30 @@ describe("web_fetch.execute — provider fetch", () => {
     expect(r?.content[0]).toMatchObject({ text: expect.stringContaining("Scraped Page") });
   });
 
+  it("firecrawl asks for the page's own HTML when the call wants raw", async () => {
+    process.env.FIRECRAWL_API_KEY = "k";
+    writeConfig({ provider: "firecrawl" });
+    const sent = stubProvider(
+      (u) => u.includes("api.firecrawl.dev/v1/scrape"),
+      () =>
+        new Response(JSON.stringify({ success: true, data: { rawHtml: "<p>vendor html</p>" } }), {
+          status: 200,
+        }),
+    );
+    const { captured } = registerAndCapture();
+    const r = await captured.tools
+      .get("web_fetch")
+      ?.execute?.(
+        "tc",
+        { url: "https://x.com", format: "raw" },
+        undefined as never,
+        undefined as never,
+        createMockCtx(),
+      );
+    expect(r?.content[0]).toMatchObject({ text: expect.stringContaining("<p>vendor html</p>") });
+    expect(JSON.parse(sent[0]?.body ?? "{}")).toMatchObject({ formats: ["rawHtml"] });
+  });
+
   it("firecrawl fetch throws on success=true with empty markdown", async () => {
     process.env.FIRECRAWL_API_KEY = "k";
     writeConfig({ provider: "firecrawl" });
@@ -993,11 +1066,10 @@ describe("web_fetch.execute — provider fetch", () => {
     ).rejects.toThrow(/scrape failed/);
   });
 
-  it("extraction providers (jina) ignore raw and never strip vendor body", async () => {
+  it("extraction providers (jina) return their own body in every format", async () => {
     // Contract: Jina/Firecrawl/Tavily/Exa always return what their extraction
-    // API gave us. raw=true must NOT trigger the htmlToText pipeline that
-    // Brave/Serper run. Stub a body containing literal HTML tags and assert
-    // they survive in the output (i.e. no stripping happened).
+    // API gave us. No format runs the htmlToText pipeline over it. Stub a body
+    // containing literal HTML tags and assert they survive (no stripping).
     process.env.JINA_API_KEY = "k";
     writeConfig({ provider: "jina" });
     stubProvider(
@@ -1009,12 +1081,12 @@ describe("web_fetch.execute — provider fetch", () => {
       .get("web_fetch")
       ?.execute?.(
         "tc",
-        { url: "https://x.com", raw: true },
+        { url: "https://x.com", format: "raw" },
         undefined as never,
         undefined as never,
         createMockCtx(),
       );
-    // If raw=true had triggered htmlToText, the <p> tag would be gone.
+    // Had a conversion run over it, the <p> tag would be gone.
     expect(r?.content[0]).toMatchObject({
       text: expect.stringContaining("<p>vendor markdown</p>"),
     });
@@ -1039,7 +1111,7 @@ describe("web_fetch.execute — provider fetch", () => {
         .get("web_fetch")
         ?.execute?.(
           "tc",
-          { url: "https://example.com", raw: true },
+          { url: "https://example.com", format: "raw" },
           undefined as never,
           undefined as never,
           createMockCtx(),
@@ -1065,7 +1137,7 @@ describe("web_fetch.execute — provider fetch", () => {
         .get("web_fetch")
         ?.execute?.(
           "tc",
-          { url: "https://example.com", raw: true },
+          { url: "https://example.com", format: "raw" },
           undefined as never,
           undefined as never,
           createMockCtx(),

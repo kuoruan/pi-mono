@@ -44,7 +44,7 @@ A `403` here means JSON is still disabled — re-check `~/.searxng/settings.yml`
 
 ### Fetching
 
-SearXNG can only search, so it cannot fill the fetch slot (`/webbox` does not offer it there). With a shared string (`"provider": "searxng"`) the fetch slot resolves to the built-in `http` provider, which is the HTTP + HTML-to-text pipeline: URLs returned by `web_search` are readable with no extra setup, and `raw: true` is honoured. In the object form, write `"fetch": "http"` to say the same thing explicitly.
+SearXNG can only search, so it cannot fill the fetch slot (`/webbox` does not offer it there). With a shared string (`"provider": "searxng"`) the fetch slot resolves to the built-in `http` provider, which is the HTTP pipeline plus the text/Markdown conversion: URLs returned by `web_search` are readable with no extra setup, and every `format` is honoured. In the object form, write `"fetch": "http"` to say the same thing explicitly.
 
 ## Ollama
 

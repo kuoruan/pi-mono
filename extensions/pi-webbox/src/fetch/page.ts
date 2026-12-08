@@ -1,7 +1,8 @@
 /**
- * The page fetcher: the guarded HTTP → text pipeline, and the network boundary
- * of the page path — what `web_fetch` uses for the model's URLs and what a
- * module reaches through `fetchPage`.
+ * The page fetcher: the guarded HTTP pipeline that turns a body into text,
+ * Markdown or the raw bytes, and the network boundary of the page path — what
+ * `web_fetch` uses for the model's URLs and what a module reaches through
+ * `fetchPage`.
  *
  * The network is a real seam: `createPageFetcher(ports)` builds a fetcher over
  * any transport and resolver, and `systemPageFetcher` is the one bound to the
@@ -12,8 +13,9 @@
  * every abandoned hop. Extraction happens after the body is in hand.
  */
 
-import type { FetchResponse, PageFetcher } from "#src/catalog/types.ts";
+import type { FetchFormat, FetchResponse, PageFetcher } from "#src/catalog/types.ts";
 
+import { htmlToMarkdownBody } from "./markdown.ts";
 import { requestTransport, type FetchTransportInit, type TransportResponse } from "./transport.ts";
 import {
   assertFetchableUrl,
@@ -249,22 +251,29 @@ async function readBodyWithLimit(res: Response): Promise<ReadBodyResult> {
 /**
  * Turns a response body into the text the tool reports.
  *
+ * `raw` hands the body back as received; `markdown` and `text` read an HTML body
+ * one way or the other. A body that is not HTML is already text, so every format
+ * passes it through unchanged.
+ *
  * @param res - The response whose body to read.
  * @param contentType - The response media type.
- * @param raw - Whether to skip the HTML pipeline.
+ * @param format - How the caller wants the body represented.
+ * @param url - The URL the body came from, for resolving relative links.
  * @returns The text and whether the size cap truncated it.
  */
 async function extractBodyAsText(
   res: Response,
   contentType: string,
-  raw: boolean,
+  format: FetchFormat,
+  url: string,
 ): Promise<ExtractedBody> {
   const { text: body, truncated } = await readBodyWithLimit(res);
   // The note leads, not trails: callers truncate the head of this text, so a
   // trailing note on a 4MB body would be the first thing cut.
   const notice = truncated ? `${BODY_TRUNCATION_NOTE}\n\n` : "";
-  if (!raw && isHtmlContentType(contentType)) {
-    return { text: notice + htmlToText(body), title: extractTitle(body) };
+  if (format !== "raw" && isHtmlContentType(contentType)) {
+    const converted = format === "markdown" ? htmlToMarkdownBody(body, url) : htmlToText(body);
+    return { text: notice + converted, title: extractTitle(body) };
   }
   return { text: notice + body };
 }
@@ -351,13 +360,13 @@ export function createPageFetcher(ports: PageNetworkPorts): PageFetcher {
   }
 
   return {
-    async fetch(url: string, raw: boolean, signal?: AbortSignal): Promise<FetchResponse> {
+    async fetch(url: string, format: FetchFormat, signal?: AbortSignal): Promise<FetchResponse> {
       const served = await fetchUrlOrThrow(url, signal);
       const { response } = served;
       try {
         const contentType = response.headers.get("content-type") ?? "";
         assertTextContentType(contentType);
-        const { text, title } = await extractBodyAsText(response, contentType, raw);
+        const { text, title } = await extractBodyAsText(response, contentType, format, url);
         // `contentLength` stays what the header said, compressed bytes included:
         // it is a reported fact about the transfer, not the amount extracted.
         const contentLengthHeader = response.headers.get("content-length");

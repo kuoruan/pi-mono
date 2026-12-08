@@ -59,6 +59,7 @@
     "test:watch": "vitest"
   },
   "dependencies": {
+    "@mdream/js": "^2.2.1",
     "jiti": "catalog:",
     "undici": "catalog:"
   },

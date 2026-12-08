@@ -25,6 +25,7 @@ import type {
   CustomFetchContext,
   CustomSearchContext,
   FetchContext,
+  FetchFormat,
   FetchResponse,
   PageFetcher,
   ProviderAdapter,
@@ -98,7 +99,7 @@ function createModuleImporter(): (path: string) => unknown {
 type ModuleSearch = (query: string, context: CustomSearchContext) => Promise<SearchResponse>;
 type ModuleFetch = (
   url: string,
-  raw: boolean,
+  format: FetchFormat,
   context: CustomFetchContext,
 ) => Promise<FetchResponse>;
 
@@ -257,23 +258,23 @@ function providerMetaFor(custom: LoadedProvider): ProviderMeta {
 
 /**
  * Builds the `fetchPage` a module receives: the host's page fetcher bound to this
- * call's URL, `raw` and `signal`. It carries no credentials and cannot be
- * retargeted — only the `raw` flag may be overridden.
+ * call's URL, `format` and `signal`. It carries no credentials and cannot be
+ * retargeted — only the `format` may be overridden.
  *
  * @param pageFetcher - The page fetcher this load lends.
  * @param url - The URL of the call in progress.
- * @param raw - The call's `raw` flag.
+ * @param format - The call's `format`.
  * @param signal - The call's cancellation signal.
  * @returns A function a module calls instead of implementing HTTP itself.
  */
 function fetchPageFor(
   pageFetcher: PageFetcher | undefined,
   url: string,
-  raw: boolean,
+  format: FetchFormat,
   signal?: AbortSignal,
 ) {
   const fetcher = pageFetcher ?? systemPageFetcher;
-  return (override?: boolean) => fetcher.fetch(url, override ?? raw, signal);
+  return (override?: FetchFormat) => fetcher.fetch(url, override ?? format, signal);
 }
 
 /**
@@ -302,19 +303,19 @@ function adaptProvider(
 
   // The callbacks are the snapshot's bound methods; the context is the call's
   // own, extended with what the host owes the module — credentials and, for
-  // fetch, `fetchPage` bound to this call's URL, raw flag and signal (ADR 0002).
+  // fetch, `fetchPage` bound to this call's URL, format and signal (ADR 0002).
   const search = runSearch
     ? async (query: string, context: SearchContext) =>
         checkSearchResponse(custom.name, await runSearch(query, { ...context, creds: resolved }))
     : undefined;
   const fetch = runFetch
-    ? async (url: string, raw: boolean, context: FetchContext) =>
+    ? async (url: string, format: FetchFormat, context: FetchContext) =>
         checkFetchResponse(
           custom.name,
-          await runFetch(url, raw, {
+          await runFetch(url, format, {
             ...context,
             creds: resolved,
-            fetchPage: fetchPageFor(pageFetcher, url, raw, context.signal),
+            fetchPage: fetchPageFor(pageFetcher, url, format, context.signal),
           }),
         )
     : undefined;

@@ -22,7 +22,7 @@ Web search and fetch for Pi: two tools (`web_search`, `web_fetch`), one `/webbox
 
 **Default fetch provider**: The built-in `http` provider, which serves the `fetch` slot when nothing else does — the fetch slot's default, a shared string's fallback when the shared provider cannot fetch, and what a module reaches through `CustomFetchContext.fetchPage()`.
 
-**Page fetcher**: The guarded HTTP → text pipeline (`fetch/page.ts`), created over two injected network ports — the transport and the resolver. The `http` provider and `CustomFetchContext.fetchPage()` both call the same one; vendor adapters and module own-API calls use `globalThis.fetch` instead. _Avoid_: HTTP client, fetcher (unqualified)
+**Page fetcher**: The guarded HTTP → text/Markdown pipeline (`fetch/page.ts`), created over two injected network ports — the transport and the resolver. The `http` provider and `CustomFetchContext.fetchPage()` both call the same one; vendor adapters and module own-API calls use `globalThis.fetch` instead. _Avoid_: HTTP client, fetcher (unqualified)
 
 **Interceptor chain**: The URL specialists one load built, held as a value on the session rather than in module state. `web_fetch` consults it before any provider; `/webbox status` reports it. _Avoid_: interceptor registry, global chain
 

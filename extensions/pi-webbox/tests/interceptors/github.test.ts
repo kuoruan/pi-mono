@@ -279,38 +279,47 @@ describe("intercept — fast null returns", () => {
   beforeEach(makeGhUnavailable);
 
   it("returns null for non-GitHub URL", async () => {
-    expect(await make().intercept("https://example.com", { raw: false })).toBeNull();
+    expect(await make().intercept("https://example.com", { format: "text" })).toBeNull();
   });
 
   it("returns null for NON_CODE_SEGMENTS URLs", async () => {
     const i = make();
-    expect(await i.intercept("https://github.com/owner/repo/issues", { raw: false })).toBeNull();
-    expect(await i.intercept("https://github.com/owner/repo/pulls", { raw: false })).toBeNull();
-    expect(await i.intercept("https://github.com/owner/repo/actions", { raw: false })).toBeNull();
+    expect(
+      await i.intercept("https://github.com/owner/repo/issues", { format: "text" }),
+    ).toBeNull();
+    expect(await i.intercept("https://github.com/owner/repo/pulls", { format: "text" })).toBeNull();
+    expect(
+      await i.intercept("https://github.com/owner/repo/actions", { format: "text" }),
+    ).toBeNull();
   });
 
   it("returns null when signal is already aborted", async () => {
     const ctrl = new AbortController();
     ctrl.abort();
     expect(
-      await make().intercept("https://github.com/owner/repo", { raw: false, signal: ctrl.signal }),
+      await make().intercept("https://github.com/owner/repo", {
+        format: "text",
+        signal: ctrl.signal,
+      }),
     ).toBeNull();
   });
 
   it("returns null for full-SHA ref (gh unavailable → API path → getDefaultBranch null)", async () => {
     const sha = "a".repeat(40);
     expect(
-      await make().intercept(`https://github.com/owner/repo/blob/${sha}/file.ts`, { raw: false }),
+      await make().intercept(`https://github.com/owner/repo/blob/${sha}/file.ts`, {
+        format: "text",
+      }),
     ).toBeNull();
   });
 
   it("returns null for root URL when gh unavailable and git clone fails", async () => {
-    expect(await make().intercept("https://github.com/owner/repo", { raw: false })).toBeNull();
+    expect(await make().intercept("https://github.com/owner/repo", { format: "text" })).toBeNull();
   });
 
   it("returns null for blob URL when no gh and no clone", async () => {
     expect(
-      await make().intercept("https://github.com/owner/repo/blob/main/file.ts", { raw: false }),
+      await make().intercept("https://github.com/owner/repo/blob/main/file.ts", { format: "text" }),
     ).toBeNull();
   });
 });
@@ -323,12 +332,12 @@ describe("intercept — gh available, API returns null", () => {
   beforeEach(makeGhAvailableApisFail);
 
   it("returns null for root URL (size=null, clone fails, API=null)", async () => {
-    expect(await make().intercept("https://github.com/owner/repo", { raw: false })).toBeNull();
+    expect(await make().intercept("https://github.com/owner/repo", { format: "text" })).toBeNull();
   });
 
   it("returns null for blob URL (clone fails, API=null)", async () => {
     expect(
-      await make().intercept("https://github.com/owner/repo/blob/main/file.ts", { raw: false }),
+      await make().intercept("https://github.com/owner/repo/blob/main/file.ts", { format: "text" }),
     ).toBeNull();
   });
 });
@@ -386,7 +395,7 @@ describe("generateCloneContent — via clone cache injection", () => {
       clonePromise: Promise.resolve(tempDir),
     });
 
-    const r = await i.intercept("https://github.com/owner/repo", { raw: false });
+    const r = await i.intercept("https://github.com/owner/repo", { format: "text" });
     expect(r).not.toBeNull();
     expect(r!.text).toContain("Repository cloned to:");
     expect(r!.text).toContain("## Structure");
@@ -406,7 +415,7 @@ describe("generateCloneContent — via clone cache injection", () => {
       clonePromise: Promise.resolve(tempDir),
     });
 
-    const r = await i.intercept("https://github.com/owner/repo", { raw: false });
+    const r = await i.intercept("https://github.com/owner/repo", { format: "text" });
     expect(r).not.toBeNull();
     expect(r!.text).toContain("## Structure");
     expect(r!.text).not.toContain("## README.md");
@@ -425,7 +434,7 @@ describe("generateCloneContent — via clone cache injection", () => {
       undefined,
     );
 
-    const r = await i.intercept("https://github.com/owner/repo", { raw: false });
+    const r = await i.intercept("https://github.com/owner/repo", { format: "text" });
     expect(r!.text).toContain("[README truncated at 8K chars]");
   });
 
@@ -441,7 +450,7 @@ describe("generateCloneContent — via clone cache injection", () => {
     );
     try {
       const r = await i.intercept("https://github.com/owner/repo/blob/main/unreadable.ts", {
-        raw: false,
+        format: "text",
       });
       expect(r).not.toBeNull();
       expect(typeof r!.text).toBe("string");
@@ -463,7 +472,7 @@ describe("generateCloneContent — via clone cache injection", () => {
       localPath: tempDir,
       clonePromise: Promise.resolve(tempDir),
     });
-    const r = await interceptor.intercept("https://github.com/owner/repo", { raw: false });
+    const r = await interceptor.intercept("https://github.com/owner/repo", { format: "text" });
     expect(r!.text).toContain("truncated at 200 entries");
   });
 
@@ -483,7 +492,7 @@ describe("generateCloneContent — via clone cache injection", () => {
       "v",
     );
 
-    const r = await i.intercept("https://github.com/owner/repo/tree/v/subdir", { raw: false });
+    const r = await i.intercept("https://github.com/owner/repo/tree/v/subdir", { format: "text" });
     expect(r).not.toBeNull();
     expect(r!.text).toMatch(/\d+ B|\d+\.\d+ KB|\d+\.\d+ MB/);
   });
@@ -500,7 +509,7 @@ describe("generateCloneContent — via clone cache injection", () => {
       localPath: tempDir,
       clonePromise: Promise.resolve(tempDir),
     });
-    const r = await i.intercept("https://github.com/owner/repo", { raw: false });
+    const r = await i.intercept("https://github.com/owner/repo", { format: "text" });
     expect(r).not.toBeNull();
     expect(r!.text).toContain("normal.ts");
     expect(r!.text).toContain("outside repo skipped");
@@ -516,7 +525,7 @@ describe("generateCloneContent — via clone cache injection", () => {
       clonePromise: Promise.resolve(tempDir),
     });
 
-    const r = await i.intercept("https://github.com/owner/repo", { raw: false });
+    const r = await i.intercept("https://github.com/owner/repo", { format: "text" });
     expect(r!.text).toContain("node_modules/  [skipped]");
     expect(r!.text).not.toContain("pkg.js");
   });
@@ -534,7 +543,9 @@ describe("generateCloneContent — via clone cache injection", () => {
       "main",
     );
 
-    const r = await i.intercept("https://github.com/owner/repo/blob/main/file.ts", { raw: false });
+    const r = await i.intercept("https://github.com/owner/repo/blob/main/file.ts", {
+      format: "text",
+    });
     expect(r).not.toBeNull();
     expect(r!.text).toContain("## file.ts");
     expect(r!.text).toContain("export const answer = 42;");
@@ -555,7 +566,7 @@ describe("generateCloneContent — via clone cache injection", () => {
     );
 
     const r = await i.intercept("https://github.com/owner/repo/blob/main/image.png", {
-      raw: false,
+      format: "text",
     });
     expect(r!.text).toContain("Binary file");
     expect(r!.text).toContain("png");
@@ -574,7 +585,9 @@ describe("generateCloneContent — via clone cache injection", () => {
       "main",
     );
 
-    const r = await i.intercept("https://github.com/owner/repo/blob/main/data.bin", { raw: false });
+    const r = await i.intercept("https://github.com/owner/repo/blob/main/data.bin", {
+      format: "text",
+    });
     expect(r!.text).toContain("Binary file");
   });
 
@@ -592,7 +605,7 @@ describe("generateCloneContent — via clone cache injection", () => {
     );
 
     const r = await i.intercept("https://github.com/owner/repo/blob/main/missing.ts", {
-      raw: false,
+      format: "text",
     });
     expect(r!.text).toContain("not found in clone");
     expect(r!.text).toContain("## Structure");
@@ -612,7 +625,9 @@ describe("generateCloneContent — via clone cache injection", () => {
       "main",
     );
 
-    const r = await i.intercept("https://github.com/owner/repo/blob/main/mydir", { raw: false });
+    const r = await i.intercept("https://github.com/owner/repo/blob/main/mydir", {
+      format: "text",
+    });
     expect(r!.text).toContain("file.ts");
   });
 
@@ -629,7 +644,9 @@ describe("generateCloneContent — via clone cache injection", () => {
       "main",
     );
 
-    const r = await i.intercept("https://github.com/owner/repo/blob/main/big.ts", { raw: false });
+    const r = await i.intercept("https://github.com/owner/repo/blob/main/big.ts", {
+      format: "text",
+    });
     expect(r!.text).toContain("[File truncated at 100K chars");
   });
 
@@ -648,7 +665,7 @@ describe("generateCloneContent — via clone cache injection", () => {
       "main",
     );
 
-    const r = await i.intercept("https://github.com/owner/repo/tree/main/src", { raw: false });
+    const r = await i.intercept("https://github.com/owner/repo/tree/main/src", { format: "text" });
     expect(r!.text).toContain("## src");
     expect(r!.text).toContain("a.ts");
     expect(r!.text).toContain("b.ts");
@@ -668,7 +685,7 @@ describe("generateCloneContent — via clone cache injection", () => {
     );
 
     const r = await i.intercept("https://github.com/owner/repo/tree/main/missing-dir", {
-      raw: false,
+      format: "text",
     });
     expect(r!.text).toContain("not found in clone");
     expect(r!.text).toContain("## Structure");
@@ -687,7 +704,7 @@ describe("generateCloneContent — via clone cache injection", () => {
       "main",
     );
 
-    const r = await i.intercept("https://github.com/owner/repo/tree/main", { raw: false });
+    const r = await i.intercept("https://github.com/owner/repo/tree/main", { format: "text" });
     expect(r).not.toBeNull();
     expect(r!.text).toContain("index.ts");
   });
@@ -695,7 +712,7 @@ describe("generateCloneContent — via clone cache injection", () => {
   it("falls back to fetchViaApi when clonePromise resolves null (gh unavailable → null)", async () => {
     const i = make();
     i.seedCloneCache("owner", "repo", { localPath: tempDir, clonePromise: Promise.resolve(null) });
-    const r = await i.intercept("https://github.com/owner/repo", { raw: false });
+    const r = await i.intercept("https://github.com/owner/repo", { format: "text" });
     expect(r).toBeNull();
   });
 });
@@ -734,7 +751,7 @@ describe("fetchViaApi paths (gh mocked to return API responses)", () => {
     makeGhApiMock({ ".default_branch": "main", ".content": fileContentB64 });
 
     const r = await make().intercept("https://github.com/owner/repo/blob/main/src/file.ts", {
-      raw: false,
+      format: "text",
     });
     expect(r).not.toBeNull();
     expect(r!.text).toContain("export const x = 1;");
@@ -749,7 +766,7 @@ describe("fetchViaApi paths (gh mocked to return API responses)", () => {
       "repos/owner/repo/readme": readmeB64,
     });
 
-    const r = await make().intercept("https://github.com/owner/repo", { raw: false });
+    const r = await make().intercept("https://github.com/owner/repo", { format: "text" });
     expect(r).not.toBeNull();
     expect(r!.text).toContain("## Structure");
     expect(r!.text).toContain("src/index.ts");
@@ -763,7 +780,7 @@ describe("fetchViaApi paths (gh mocked to return API responses)", () => {
       ".tree[].path": "index.ts\nlib.ts",
     });
 
-    const r = await make().intercept("https://github.com/owner/repo", { raw: false });
+    const r = await make().intercept("https://github.com/owner/repo", { format: "text" });
     expect(r).not.toBeNull();
     expect(r!.text).toContain("## Structure");
     expect(r!.text).not.toContain("## README.md");
@@ -772,7 +789,7 @@ describe("fetchViaApi paths (gh mocked to return API responses)", () => {
   it("returns null when tree and readme both fail (no content)", async () => {
     makeGhApiMock({ ".default_branch": "main" });
 
-    const r = await make().intercept("https://github.com/owner/repo", { raw: false });
+    const r = await make().intercept("https://github.com/owner/repo", { format: "text" });
     expect(r).toBeNull();
   });
 
@@ -780,7 +797,7 @@ describe("fetchViaApi paths (gh mocked to return API responses)", () => {
     makeGhApiMock({ ".default_branch": "main" });
 
     const r = await make().intercept("https://github.com/owner/repo/blob/main/file.ts", {
-      raw: false,
+      format: "text",
     });
     expect(r).toBeNull();
   });
@@ -790,7 +807,7 @@ describe("fetchViaApi paths (gh mocked to return API responses)", () => {
     makeGhApiMock({ ".default_branch": "main", ".content": fileContentB64 });
 
     const r = await make().intercept("https://github.com/owner/repo/blob/main/big.ts", {
-      raw: false,
+      format: "text",
     });
     expect(r).not.toBeNull();
     expect(r!.text).toContain("[File truncated at 100K chars]");
@@ -805,7 +822,7 @@ describe("fetchViaApi paths (gh mocked to return API responses)", () => {
       "repos/owner/repo/readme": readmeB64,
     });
 
-    const r = await make().intercept("https://github.com/owner/repo", { raw: false });
+    const r = await make().intercept("https://github.com/owner/repo", { format: "text" });
     expect(r).not.toBeNull();
     expect(r!.text).toContain("Repository is");
     expect(r!.text).toContain("threshold");
@@ -816,7 +833,7 @@ describe("fetchViaApi paths (gh mocked to return API responses)", () => {
     makeGhApiMock({ ".content": fileContentB64 });
 
     const r = await make().intercept("https://github.com/owner/repo/blob/feature-branch/file.ts", {
-      raw: false,
+      format: "text",
     });
     expect(r).not.toBeNull();
     expect(r!.text).toContain("const v = 2;");
@@ -860,7 +877,7 @@ describe("fetchViaApi paths (gh mocked to return API responses)", () => {
         cb(new Error("unexpected"), "");
       });
 
-      const r = await make().intercept("https://github.com/owner/repo", { raw: false });
+      const r = await make().intercept("https://github.com/owner/repo", { format: "text" });
       expect(r).not.toBeNull();
       expect(r!.text).toContain("Repository cloned to:");
       expect(r!.text).toContain("README.md");
@@ -891,7 +908,7 @@ describe("fetchViaApi paths (gh mocked to return API responses)", () => {
       cb(new Error("unexpected"), "");
     });
 
-    const r = await make().intercept("https://github.com/owner/repo", { raw: false });
+    const r = await make().intercept("https://github.com/owner/repo", { format: "text" });
     expect(r).not.toBeNull();
     expect(r!.text).toContain("Repository cloned to:");
   });
@@ -963,7 +980,7 @@ describe("fetchViaApi paths (gh mocked to return API responses)", () => {
       cb(new Error("unexpected"), "");
     });
     const r = await make().intercept("https://github.com/owner/repo", {
-      raw: false,
+      format: "text",
       signal: controller.signal,
     });
     expect(r).toBeNull();
@@ -992,7 +1009,7 @@ describe("fetchViaApi paths (gh mocked to return API responses)", () => {
       cb(new Error("unexpected"), "");
     });
     const r = await make().intercept("https://github.com/owner/repo", {
-      raw: false,
+      format: "text",
       signal: controller.signal,
     });
     expect(r).toBeNull();
@@ -1008,7 +1025,7 @@ describe("fetchViaApi paths (gh mocked to return API responses)", () => {
         localPath: tmpDir,
         clonePromise: Promise.resolve(tmpDir),
       });
-      const r = await i.intercept("https://github.com/owner/repo", { raw: false });
+      const r = await i.intercept("https://github.com/owner/repo", { format: "text" });
       expect(r!.text).toContain("Bare README content");
     } finally {
       rmSync(tmpDir, { recursive: true, force: true });
@@ -1031,7 +1048,7 @@ describe("fetchViaApi paths (gh mocked to return API responses)", () => {
         { localPath: tmpDir, clonePromise: Promise.resolve(tmpDir) },
         "main",
       );
-      const r = await i.intercept("https://github.com/owner/repo/tree/main", { raw: false });
+      const r = await i.intercept("https://github.com/owner/repo/tree/main", { format: "text" });
       expect(r).not.toBeNull();
       expect(r!.text).toContain("normal.ts");
     } finally {
@@ -1068,7 +1085,7 @@ describe("fetchViaApi paths (gh mocked to return API responses)", () => {
       cb(new Error("unexpected"), "");
     });
     const r = await make().intercept("https://github.com/owner/repo", {
-      raw: false,
+      format: "text",
       signal: controller.signal,
     });
     expect(r).toBeNull();
@@ -1087,7 +1104,7 @@ describe("fetchViaApi paths (gh mocked to return API responses)", () => {
         clonePromise: Promise.resolve(tmpDir),
       });
       const r = await i.intercept("https://github.com/owner/repo", {
-        raw: false,
+        format: "text",
         signal: controller.signal,
       });
       expect(r).toBeNull();
@@ -1105,7 +1122,7 @@ describe("fetchViaApi paths (gh mocked to return API responses)", () => {
         localPath: tmpDir,
         clonePromise: Promise.resolve(tmpDir),
       });
-      const r = await i.intercept("https://github.com/owner/repo", { raw: false });
+      const r = await i.intercept("https://github.com/owner/repo", { format: "text" });
       expect(r).not.toBeNull();
       expect(r!.text).toContain("index.ts");
     } finally {
@@ -1118,7 +1135,7 @@ describe("fetchViaApi paths (gh mocked to return API responses)", () => {
     const fileContentB64 = Buffer.from("const sha = true;").toString("base64");
     makeGhApiMock({ ".default_branch": "main", ".content": fileContentB64 });
     const r = await make().intercept(`https://github.com/owner/repo/blob/${sha}/file.ts`, {
-      raw: false,
+      format: "text",
     });
     expect(r).not.toBeNull();
     expect(r!.text).toContain("Note: Commit SHA URLs use the GitHub API");
@@ -1135,7 +1152,7 @@ describe("fetchViaApi paths (gh mocked to return API responses)", () => {
       "repos/owner/repo/readme": readmeB64,
     });
     const r = await make({ maxRepoSizeMB: 50 }).intercept("https://github.com/owner/repo", {
-      raw: false,
+      format: "text",
     });
     expect(r).not.toBeNull();
     expect(r!.text).toMatch(/threshold: 50/);
@@ -1182,7 +1199,9 @@ describe("clone target containment", () => {
   it("returns null for a traversal URL and writes nothing", async () => {
     makeGhUnavailable();
     const i = make({ clonePath: root });
-    const r = await i.intercept("https://github.com/..%2f..%2f..%2fsomewhere/r", { raw: false });
+    const r = await i.intercept("https://github.com/..%2f..%2f..%2fsomewhere/r", {
+      format: "text",
+    });
     expect(r).toBeNull();
     expect(readdirSync(root)).toEqual([]);
   });
@@ -1194,7 +1213,7 @@ describe("clone target containment", () => {
     mkdirSync(stranger);
     writeFileSync(join(stranger, "keep.txt"), "keep");
 
-    await i.intercept("https://github.com/o/r", { raw: false });
+    await i.intercept("https://github.com/o/r", { format: "text" });
 
     expect(existsSync(join(stranger, "keep.txt"))).toBe(true);
   });
@@ -1237,8 +1256,8 @@ describe("clone target containment", () => {
     });
 
     const i = make({ clonePath: root });
-    const first = await i.intercept("https://github.com/o/r", { raw: false });
-    const second = await i.intercept("https://github.com/o/r", { raw: false });
+    const first = await i.intercept("https://github.com/o/r", { format: "text" });
+    const second = await i.intercept("https://github.com/o/r", { format: "text" });
 
     expect(first).not.toBeNull();
     expect(second).not.toBeNull();
@@ -1248,7 +1267,7 @@ describe("clone target containment", () => {
   it("removes its own directory when the clone fails", async () => {
     makeGhAvailableApisFail();
     const i = make({ clonePath: root });
-    const r = await i.intercept("https://github.com/o/r", { raw: false });
+    const r = await i.intercept("https://github.com/o/r", { format: "text" });
     expect(r).toBeNull();
     expect(readdirSync(root)).toEqual([]);
   });
@@ -1272,7 +1291,7 @@ describe("clone target containment", () => {
     });
 
     const i = make({ clonePath: root });
-    const pending = i.intercept("https://github.com/o/r", { raw: false });
+    const pending = i.intercept("https://github.com/o/r", { format: "text" });
     await vi.waitFor(() => {
       expect(cloneCallback).not.toBeNull();
     });
@@ -1306,7 +1325,7 @@ describe("clone target containment", () => {
     });
 
     const i = make({ clonePath: root });
-    const pending = i.intercept("https://github.com/o/r", { raw: false });
+    const pending = i.intercept("https://github.com/o/r", { format: "text" });
     await vi.waitFor(() => {
       expect(cloneCallback).not.toBeNull();
     });
@@ -1346,8 +1365,8 @@ describe("clone target containment", () => {
 
     const i = make({ clonePath: root });
     // Two callers share the one in-flight clone.
-    const firstWaiter = i.intercept("https://github.com/o/r", { raw: false });
-    const secondWaiter = i.intercept("https://github.com/o/r", { raw: false });
+    const firstWaiter = i.intercept("https://github.com/o/r", { format: "text" });
+    const secondWaiter = i.intercept("https://github.com/o/r", { format: "text" });
     await vi.waitFor(() => {
       expect(releaseClone).not.toBeNull();
     });
@@ -1357,7 +1376,7 @@ describe("clone target containment", () => {
     // The subprocess is still running: its directory must not be pulled out
     // from under it. The new clone has already claimed a fresh directory.
     expect(readdirSync(root).filter((name) => name.startsWith("clone-"))).toHaveLength(1);
-    const afterReset = i.intercept("https://github.com/o/r", { raw: false });
+    const afterReset = i.intercept("https://github.com/o/r", { format: "text" });
     await vi.waitFor(() => {
       expect(cloneCalls).toBe(2);
     });
@@ -1376,7 +1395,7 @@ describe("clone target containment", () => {
     expect(remaining).not.toContain(oldDir);
 
     // ...and the next request is served from that cache without cloning again.
-    await i.intercept("https://github.com/o/r", { raw: false });
+    await i.intercept("https://github.com/o/r", { format: "text" });
     expect(cloneCalls).toBe(2);
   });
 
@@ -1404,7 +1423,7 @@ describe("clone target containment", () => {
       });
 
       const i = make({ clonePath: root });
-      await i.intercept("https://github.com/o/r", { raw: false });
+      await i.intercept("https://github.com/o/r", { format: "text" });
 
       expect(existsSync(join(outside, "keep.txt"))).toBe(true);
     } finally {
@@ -1462,7 +1481,7 @@ describe("readReadme containment", () => {
         localPath: tempDir,
         clonePromise: Promise.resolve(tempDir),
       });
-      const r = await i.intercept("https://github.com/owner/repo", { raw: false });
+      const r = await i.intercept("https://github.com/owner/repo", { format: "text" });
 
       expect(r).not.toBeNull();
       expect(r!.text).not.toContain("OUTSIDE-SECRET");
@@ -1475,7 +1494,7 @@ describe("readReadme containment", () => {
 describe("clone lifecycle — argv, ownership, cleanup", () => {
   it("passes gh clone the depth/single-branch flags behind an option terminator", async () => {
     mockSuccessfulClone();
-    await make().intercept("https://github.com/owner/repo", { raw: false });
+    await make().intercept("https://github.com/owner/repo", { format: "text" });
 
     const cloneCall = mockExecFile.mock.calls.find((args) => (args[1] as string[])[0] === "repo");
     expect(cloneCall?.[0]).toBe("gh");
@@ -1493,7 +1512,7 @@ describe("clone lifecycle — argv, ownership, cleanup", () => {
 
   it("passes a ref through to gh clone as its own flag", async () => {
     mockSuccessfulClone();
-    await make().intercept("https://github.com/owner/repo/tree/release/2", { raw: false });
+    await make().intercept("https://github.com/owner/repo/tree/release/2", { format: "text" });
 
     const cloneCall = mockExecFile.mock.calls.find((args) => (args[1] as string[])[0] === "repo");
     expect(cloneCall?.[1]).toEqual([
@@ -1523,7 +1542,7 @@ describe("clone lifecycle — argv, ownership, cleanup", () => {
       return cb(new Error("not found"));
     });
 
-    await make().intercept("https://github.com/owner/repo", { raw: false });
+    await make().intercept("https://github.com/owner/repo", { format: "text" });
 
     const gitCall = mockExecFile.mock.calls.find((args) => args[0] === "git");
     expect(gitCall?.[0]).toBe("git");
@@ -1540,7 +1559,7 @@ describe("clone lifecycle — argv, ownership, cleanup", () => {
   it("removes the directory it created on reset", async () => {
     mockSuccessfulClone();
     const interceptor = make();
-    await interceptor.intercept("https://github.com/owner/repo", { raw: false });
+    await interceptor.intercept("https://github.com/owner/repo", { format: "text" });
     const dir = cloneDir();
     expect(existsSync(dir)).toBe(true);
 
@@ -1553,7 +1572,7 @@ describe("clone lifecycle — argv, ownership, cleanup", () => {
   it("keeps a directory that was replaced by a different one at the same path", async () => {
     mockSuccessfulClone();
     const interceptor = make();
-    await interceptor.intercept("https://github.com/owner/repo", { raw: false });
+    await interceptor.intercept("https://github.com/owner/repo", { format: "text" });
     const dir = cloneDir();
     const keptAside = `${dir}.kept`;
 
@@ -1572,7 +1591,7 @@ describe("clone lifecycle — argv, ownership, cleanup", () => {
   it("keeps a directory whose path is now a symlink to elsewhere", async () => {
     mockSuccessfulClone();
     const interceptor = make();
-    await interceptor.intercept("https://github.com/owner/repo", { raw: false });
+    await interceptor.intercept("https://github.com/owner/repo", { format: "text" });
     const dir = cloneDir();
     const elsewhere = mkdtempSync(join(tmpdir(), "pi-webbox-elsewhere-"));
     try {
