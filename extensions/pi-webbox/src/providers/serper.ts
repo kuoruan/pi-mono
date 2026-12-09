@@ -45,7 +45,7 @@ interface SerperScrapeResponse {
 interface ScrapeFormat {
   /** Whether the request turns the Markdown rendering on. */
   wantsMarkdown: boolean;
-  /** The `data` field the content comes back in. */
+  /** The response field the content comes back in. */
   field: "text" | "markdown";
   contentType: string;
 }

@@ -353,9 +353,6 @@ export class GitHubInterceptor implements UrlInterceptor {
     signal?: AbortSignal,
   ): Promise<string | null> {
     return new Promise((resolve) => {
-      // `execFile`'s callback and the child's `close` are separate events: the
-      // callback can arrive while the process is still flushing. Deletion is
-      // only safe after `close`, so the promise waits for both.
       let failed: boolean | null = null;
       let closed = false;
       const settle = (): void => {

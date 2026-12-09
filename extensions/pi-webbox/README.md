@@ -6,7 +6,7 @@ This is a personal fork of [`@juicesharp/rpiv-web-tools`](https://www.npmjs.com/
 
 **Forked from:** `@juicesharp/rpiv-web-tools@2.16.0`, commit `a410e921cdfb883cea421aad5ebc480a5a06b763`.
 
-The tools are `web_search` and `web_fetch`, the command is `/webbox`, and the config file is `~/.pi/agent/webbox/config.json`. Provider selection lives in that file alone: `provider` names one backend for both tools or names each slot separately, and modules under `~/.pi/agent/webbox/providers/` add providers. Provider keys come from the provider's environment variable or from `/webbox config`.
+The command is `/webbox` and the config file is `~/.pi/agent/webbox/config.json`. Provider selection lives in that file alone: `provider` names one backend for both tools or names each slot separately, and modules under `~/.pi/agent/webbox/providers/` add providers. Provider keys come from the provider's environment variable or from `/webbox config`.
 
 ## Install
 
@@ -17,14 +17,14 @@ pi install npm:pi-webbox                # once published
 
 Restart the Pi session afterwards, then run `/webbox config` to pick a provider and paste its key; `/webbox` on its own shows what is bound now. Exporting the provider's key instead skips the command entirely.
 
-`web_search` needs credentials for the provider configured for its slot. `web_fetch` uses whichever provider the fetch slot names — the built-in `http` provider by default, which needs no credentials and retrieves the page over plain HTTP; an extraction provider (Tavily, Exa, You.com, Jina, Firecrawl, Ollama) runs its own fetch and throws if it is unkeyed. SearXNG and Ollama can run on your own machine. A slot set to `null` registers no tool for it; disabling both leaves `/webbox` as the way back.
+`web_search` needs credentials for the provider configured for its slot. `web_fetch` uses whichever provider the fetch slot names — the built-in `http` provider by default, which needs no credentials and retrieves the page over plain HTTP. A vendor provider that declares fetch (Tavily, Exa, You.com, Jina, Firecrawl, FastCRW, Kagi, Linkup, Parallel, Serper) runs its own fetch and throws if it is unkeyed; Ollama runs its own fetch too, with an optional key, and — like SearXNG, Firecrawl, FastCRW and Jina — can run on your own machine. A slot set to `null` registers no tool for it; disabling both leaves `/webbox` as the way back.
 
 ## Reference
 
 - [Tool reference](docs/tools.md) — parameter schemas, result envelopes, dispatch order, truncation, host guard.
 - [Providers](docs/providers.md) — the fifteen built-in providers, per-slot selection, key variable names, resolution order for provider / key / base URL.
 - [Custom providers](docs/custom-providers.md) — provider modules in `~/.pi/agent/webbox/providers/`: the contract, its connection declaration, and diagnostics.
-- [Self-hosted backends](docs/self-hosted.md) — SearXNG and Ollama setup, including a Docker recipe.
+- [Self-hosted backends](docs/self-hosted.md) — SearXNG, Ollama, Firecrawl, FastCRW and Jina setup, including a Docker recipe.
 - [Configuration](docs/configuration.md) — every config key, custom request headers, failure behavior, guidance overrides, `/webbox status`.
 - [ADRs](docs/adr/) — why the provider model looks the way it does: [0001](docs/adr/0001-custom-providers-from-a-user-directory.md) custom providers, [0002](docs/adr/0002-provider-selection-and-dispatch.md) slots, selection and dispatch, [0003](docs/adr/0003-providers-declare-their-connection.md) connection declarations, [0004](docs/adr/0004-custom-request-headers.md) custom request headers.
 - [GitHub URL interceptor](docs/github-interceptor.md) — opt-in: a `github.com` URL returns repository content instead of the rendered page.
@@ -32,7 +32,7 @@ Restart the Pi session afterwards, then run `/webbox config` to pick a provider 
 ## Requirements
 
 - Node.js ≥ 22 and a running Pi Agent host.
-- Credentials for at least one search provider before `web_search` works; an unkeyed provider throws `… is not set` rather than silently falling back.
+- Credentials for at least one search provider before `web_search` works; an unkeyed provider throws `Provider "…" needs an API key` rather than silently falling back.
 - `gh` or `git` only for the opt-in GitHub interceptor. Nothing else in the package shells out.
 
 ## Development

@@ -6,8 +6,8 @@ import type { FetchFormat, FetchResponse } from "#src/catalog/types.ts";
  *
  * `format` describes the call, not the interceptor's obligations — today's only
  * interceptor answers `text/plain` whatever it was asked for, and says so in its
- * reply's `contentType`. Handing it over keeps the request intact at the seam,
- * so an interceptor that can honour the format does not have to change the
+ * reply's `contentType`. Passing it through keeps the request intact at the
+ * seam, so an interceptor that can honour the format need not change the
  * signature to say so.
  */
 export interface InterceptorOpts {
@@ -16,9 +16,9 @@ export interface InterceptorOpts {
 }
 
 // A URL specialist: it inspects the target before the provider's own fetch
-// runs, returns a response if it owns the URL, otherwise null and the chain
-// falls through. Cheap rejection must be the common path — unrelated URLs pay
-// for `intercept` on every fetch.
+// runs, returns a response if it owns the URL, and otherwise `null`, so the
+// chain falls through. Cheap rejection must be the common path — unrelated URLs
+// pay for `intercept` on every fetch.
 export interface UrlInterceptor {
   readonly name: string;
   /**

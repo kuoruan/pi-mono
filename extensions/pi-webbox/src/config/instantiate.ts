@@ -62,10 +62,9 @@ export function getVisibleProviderNames(
     )
     .map((meta) => meta.name);
 
-  // Only a provider that can actually search is offered, including the
-  // configured one: a fetch-only module in the search slot is reported by
-  // `/webbox status`, not smuggled into the enum. No candidates leaves the parameter
-  // out entirely (an empty literal union would be unusable).
+  // Including the configured one: a fetch-only module in the search slot is
+  // reported by `/webbox status`, not smuggled into the enum. No candidates
+  // leaves the parameter out entirely (an empty literal union would be unusable).
   const activeIsUsable = catalog.metas.some(
     (meta) => meta.name === active.name && meta.capabilities.search,
   );

@@ -6,7 +6,7 @@ Accepted.
 
 ## Context
 
-One `provider` key has to answer two different questions: which backend serves a request, and whether a tool exists at all. Sharing one answer between `web_search` and `web_fetch` makes a fetch-only backend unusable — it cannot become the fetch provider without also becoming the search provider, which it cannot be — and forces both tools to exist for a user who wants one.
+One `provider` key has to answer two different questions: which backend serves a request, and whether a tool exists at all. A single shared answer makes a fetch-only backend unusable: it cannot become the fetch provider without also becoming the search provider, which it cannot be. It also forces both tools to exist for a user who wants one.
 
 The plain HTTP → text pipeline needs the same treatment. Left as a dispatch branch rather than a provider, it cannot be selected, reported or delegated to.
 
@@ -26,7 +26,7 @@ The plain HTTP → text pipeline needs the same treatment. Left as a dispatch br
 
 Only an explicit `null` disables a slot. An absent field, an absent key, `{}` and a blank value are defaults; an unknown name or a capability mismatch is a configuration error, never a fallback and never a silent substitution. A slot error does not affect the other slot and does not affect `/webbox`.
 
-`{ "search": null, "fetch": null }` is valid: the next load registers neither tool, and `/webbox` — registered in every configuration — is the way back. Every other way of leaving a slot empty means "default", so refusing this shape would leave uninstalling the extension as the only way to want nothing.
+`{ "search": null, "fetch": null }` is valid: the next load registers neither tool, and `/webbox` — registered in every configuration — is the way back.
 
 The shared-string fallback is the one place a capability gap is resolved for the user, and it exists only because a string cannot express a per-slot choice. It applies to `fetch` only: a shared name that cannot search is reported as an error on the search slot, because searching with a backend the user did not name is a worse outcome than a clear failure.
 
@@ -44,9 +44,11 @@ The plain-HTTP pipeline is a built-in, fetch-only provider named `http`: no `con
 
 ### Calling an API and delegating the page
 
-A module runs in this process, so it already has `globalThis.fetch`. The extension injects **no HTTP client**: a wrapper would carry no policy the module could not apply itself — it adds no credentials, it is not the guarded path, it does not extract text — while owing a public contract forever. Own-API calls are the module's own `fetch`, with the call's `signal` passed along; that request is the module's, not the path `web_fetch` takes for the model's URLs.
+A module runs in this process, so it already has `globalThis.fetch`. The extension injects **no HTTP client**: a wrapper would carry no policy the module could not apply itself — it adds no credentials, it is not the guarded path, it does not extract text — while owing a public contract forever. Own-API calls are the module's own `fetch`, with the call's `signal` passed along.
 
-The page pipeline is what a module cannot reasonably supply. `CustomFetchContext` carries **`fetchPage()`** for it: the host's page fetcher, taking this call's `url`, `format` and cancellation as its defaults and returning extracted text, not a `Response`. The options are the parts of a page request a module plausibly needs — `url`, `format`, and extra `headers` merged over the provider's configured `target` ones — because a module that had to reimplement HTTP for, say, a printable variant of the page would either duplicate the guard or skip it. Cancellation stays the call's `signal`, so a delegation cannot outlive the tool call, and the `api` headers are never among the ones it sends, so a module's own credential cannot reach a page through it. The name still says what the member does — fetch _the page_ — rather than implying a general HTTP client.
+The page pipeline is what a module cannot reasonably supply. `CustomFetchContext` carries **`fetchPage()`** for it: the host's page fetcher, taking this call's `url`, `format` and cancellation as its defaults and returning extracted text, not a `Response`. The options are the parts of a page request a module plausibly needs — `url`, `format`, and extra `headers` merged over the provider's configured `target` ones — because a module that had to reimplement HTTP for, say, a printable variant of the page would either duplicate the guard or skip it.
+
+Cancellation stays the call's `signal`, so a delegation cannot outlive the tool call, and the `api` headers are never among the ones it sends, so a module's own credential cannot reach a page through it. The name still says what the member does — fetch _the page_ — rather than implying a general HTTP client.
 
 `globalThis.fetch` and `fetchPage()` are separate verbs: the former calls the module's own service (the model's `url` is then request data), the latter is the only way to retrieve a page through the guarded pipeline. Delegation is a request the module makes and may be the call's first request; there is no declaration flag and no failure-fallback option. Worked examples live in [custom-providers.md](../custom-providers.md).
 

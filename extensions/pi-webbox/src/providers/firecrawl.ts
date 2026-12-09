@@ -21,7 +21,7 @@ export const FIRECRAWL_PROVIDER_META = {
   capabilities: { search: true, fetch: true },
   connection: {
     // The cloud API needs a key on every call; a self-hosted instance ignores
-    // the token it is sent, so it still names one.
+    // the token it is sent, so a key is still declared as required.
     apiKey: { required: true, env: [FIRECRAWL_API_KEY_ENV_VAR] },
     baseUrl: { required: true, env: [FIRECRAWL_URL_ENV_VAR], default: FIRECRAWL_DEFAULT_URL },
   },
@@ -61,9 +61,9 @@ interface FirecrawlScrapeResponse {
 }
 
 /**
- * The scrape format this call asks for. Firecrawl has no unprocessed-body mode,
- * so `raw` gets the page's own HTML — the least processed thing it returns — and
- * every other format gets its Markdown. Its v2 API takes formats as objects.
+ * Whether this call asks Firecrawl for the page's own HTML. Firecrawl has no
+ * unprocessed-body mode, so `raw` gets the raw HTML — the least processed thing
+ * it returns — and every other format gets its Markdown.
  *
  * @param format - How the caller wants the body represented.
  * @returns The scrape format, and the response field that carries it.

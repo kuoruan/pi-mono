@@ -43,9 +43,6 @@ export const JINA_PROVIDER_META = {
       },
     },
   },
-  // Each half of Jina is a separate service, so the declaration is the
-  // per-capability form: `creds.baseUrl` is the endpoint of the capability
-  // being built — the search host for a search call, the reader for a fetch.
   create: (creds: ProviderCredentials) =>
     new JinaProvider({
       apiKey: creds.apiKey ?? "",

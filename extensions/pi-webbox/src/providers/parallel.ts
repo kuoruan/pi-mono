@@ -61,10 +61,6 @@ export class ParallelProvider implements FullProvider {
 
   private readonly request;
 
-  /**
-   * @param apiKey - The `x-api-key` value every call carries.
-   * @param headers - Request headers the user configured for this provider.
-   */
   constructor(
     private readonly apiKey: string,
     headers?: Readonly<Record<string, string>>,

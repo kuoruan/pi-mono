@@ -112,9 +112,8 @@ export async function fetchUrlContent(
       break;
     }
   }
-  // Step 2: the selected provider owns the answer — a rejection, a cancellation
-  // or an empty result is its result, not a reason to fetch the URL again. The
-  // plain-HTTP path is the `http` provider, so it is chosen, not guessed.
+  // Step 2: the selected provider owns the answer; a failure or cancellation is
+  // its result, not a reason to fetch the URL again (see the module note).
   if (!fetchResponse) {
     fetchResponse = await resolveProvider().fetch(url, opts.format, { signal: opts.signal });
   }

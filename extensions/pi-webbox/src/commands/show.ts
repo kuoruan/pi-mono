@@ -169,9 +169,9 @@ export function formatStatusReport(current: WebToolsConfig, session: WebboxSessi
     );
   } else {
     lines.push("  github: disabled");
-    lines.push('  ↳ enable:  add  "interceptors": { "github": true }   to config.json');
+    lines.push('  ↳ enable: add "interceptors": { "github": true } to config.json');
     lines.push(
-      '  ↳ disable: set  "interceptors": { "github": false }  to override a consumer-enabled default',
+      '  ↳ disable: set "interceptors": { "github": false } in config.json to override a consumer-enabled default',
     );
   }
 
@@ -192,7 +192,7 @@ export function formatOverview(current: WebToolsConfig, session: WebboxSession):
     "Web tools:",
     ...slotLines(session, scope),
     `  config file: ${CONFIG_PATH}`,
-    `  /webbox ${SUBCOMMANDS.map((command) => command.name).join(" · ")}`,
+    `  commands: /webbox ${SUBCOMMANDS.map((command) => command.name).join(" · ")}`,
   ].join("\n");
 }
 

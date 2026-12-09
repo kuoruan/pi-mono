@@ -13,9 +13,9 @@ import { loadJsonFile, saveJsonFile } from "./json-file.ts";
 import { salvageConfig, type WebToolsConfig, WebToolsConfigSchema } from "./schema.ts";
 
 /**
- * Directory this extension owns inside the agent dir. Short name, not the
- * package name: unlike `extensions/`, this path is not on Pi's discovery scan,
- * so a module dropped here is never executed behind the extension's back.
+ * Name of the directory this extension owns inside the agent dir. Short name,
+ * not the package name: unlike `extensions/`, this path is not on Pi's discovery
+ * scan, so a module dropped here never runs behind the extension's back.
  */
 const EXTENSION_DIR_NAME = "webbox";
 

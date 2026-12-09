@@ -131,7 +131,7 @@ export function registerWebSearchTool(pi: ExtensionAPI, session: WebboxSession):
       });
 
       onUpdate?.({
-        content: [{ type: "text", text: `Searching ${provider.label} for: "${params.query}"...` }],
+        content: [{ type: "text", text: `Searching ${provider.label} for "${params.query}"...` }],
         details: { query: params.query, backend: providerName, resultCount: 0 },
       });
 

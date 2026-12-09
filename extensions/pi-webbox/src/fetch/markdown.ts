@@ -4,8 +4,8 @@
  * The conversion is `@mdream/js`: GitHub-flavoured Markdown (tables, code
  * fences, lists) from an HTML string, no DOM required. Two transforms sit on
  * top of the raw conversion, both aimed at what a model reads: elements that
- * carry navigation rather than content are dropped, and `clean` removes
- * tracking parameters and dead links.
+ * carry navigation rather than content are dropped, and `clean()` strips
+ * tracking parameters, fragment-only links and links with meaningless hrefs.
  *
  * The filter is a fixed tag list rather than a guess at "the main area": a
  * heuristic that misreads a page must cost formatting, never content.

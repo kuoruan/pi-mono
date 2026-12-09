@@ -78,8 +78,7 @@ function isSafeRef(ref: string): boolean {
  * Parses a github.com URL into the repository and the view it names.
  *
  * @param url - The URL the model asked for.
- * @returns The parsed target, or `null` when this is not a code URL the
- * interceptor handles.
+ * @returns The parsed target, or `null` when this is not a code URL this interceptor handles.
  */
 export function parseGitHubUrl(url: string): GitHubUrlInfo | null {
   let parsed: URL;

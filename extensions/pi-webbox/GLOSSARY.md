@@ -1,6 +1,6 @@
 # pi-webbox
 
-Web search and fetch for Pi: two tools (`web_search`, `web_fetch`), one `/webbox` command, and a set of search backends.
+Web search and fetch for Pi: two tools (`web_search`, `web_fetch`), one `/webbox` command, and a set of providers.
 
 ## Language
 
@@ -44,7 +44,7 @@ Web search and fetch for Pi: two tools (`web_search`, `web_fetch`), one `/webbox
 
 ### Configuration and failure
 
-**Guidance**: Per-tool prompt text a user may override in the config file — snippet, guidelines, description — falling back to the built-in default per field. _Avoid_: prompt, instructions
+**Guidance**: Per-tool prompt text a user may override in the config file — `promptSnippet`, `promptGuidelines`, `description` — falling back to the built-in default per field. _Avoid_: prompt, instructions
 
 **Degradation**: The failure posture: a broken config file reads as `{}`, a broken field is dropped alone, a broken provider module is skipped with a diagnostic, and none of them stops the tools. _Avoid_: fallback (that word is for the `http` provider), resilience
 

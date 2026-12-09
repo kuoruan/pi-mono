@@ -1,8 +1,8 @@
 /**
  * `http` — the built-in fetch provider: plain HTTP, then extraction.
  *
- * It exists so "use the default fetch" is something you can choose, not
- * something that happens to a slot. The pipeline itself is the page fetcher
+ * It exists so "use the default fetch" is a choice rather than whatever an
+ * unfilled slot does. The pipeline itself is the page fetcher
  * (`fetch/page.ts`: host guard, redirects, content-type checks, text or
  * Markdown extraction), which the host lends in, and which a user module
  * reaches as `CustomFetchContext.fetchPage`.

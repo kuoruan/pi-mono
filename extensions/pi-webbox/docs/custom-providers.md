@@ -50,7 +50,7 @@ search(query, { maxResults, signal, creds }): Promise<SearchResponse>
 fetch(url, format, { signal, creds, fetchPage }): Promise<FetchResponse>
 ```
 
-`creds` is `{ apiKey?, baseUrl? }`, resolved for the capability being built: a call builds your adapter once, for one tool, so `baseUrl` is that tool's endpoint even when you declared a separate one for the other. Both are resolved for that call through the same rules the built-in providers use: the environment variables you declare, then `apiKeys.<name>` / `baseUrls.<name>` in the config file, then a declared default. Your module never reads the config file or the environment itself — that is how `/webbox status` and the tools stay in agreement.
+`creds` is `{ apiKey?, baseUrl?, headers? }`, resolved for the capability being built: a call builds your adapter once, for one tool, so `baseUrl` is that tool's endpoint even when you declared a separate one for the other. Both are resolved for that call through the same rules the built-in providers use: the environment variables you declare, then `apiKeys.<name>` / `baseUrls.<name>` in the config file, then a declared default. Your module never reads the config file or the environment itself — that is how `/webbox status` and the tools stay in agreement.
 
 ### Declaring a connection
 
@@ -136,7 +136,7 @@ async fetch(url, format, { fetchPage }) {
 | `format`  | this call's `format`           | `"text"`, `"markdown"` or `"raw"` — see [tools.md](tools.md#web_fetch)                                                                                       |
 | `headers` | none beyond the configured set | Extra headers for this request, merged over the provider's configured `target` ones, your value winning per name; scoped to the origin of the `url` you pass |
 
-Cancellation is always this call's `signal`, so a delegation cannot outlive the tool call. The host adds only the `target` headers configured for the origin each hop lands on — never the `api` set, so delegating does not carry your configured credential to a page. What you pass applies to the page you asked for, and like the configured set it does not follow a redirect to another origin. A header name or value that cannot be sent throws `fetchPage: unusable request header "<name>"` instead of being dropped, and so does the old `fetchPage("markdown")` form: this is code, so it is a bug to fix, not a file to tolerate. Do not replace it with a bare `fetch(url)` when you want the page itself: that bypasses the guard built for these URLs and skips conversion.
+Cancellation is always this call's `signal`, so a delegation cannot outlive the tool call. Each hop receives only the `target` headers configured for the origin it lands on — never the `api` set, so delegating does not carry your configured credential to a page. What you pass applies to the page you asked for and, like the configured set, does not follow a redirect to another origin. A header name or value that cannot be sent throws `fetchPage: unusable request header "<name>"` instead of being dropped, and the old `fetchPage("markdown")` form throws its own error rather than losing its format: this is code, so it is a bug to fix, not a file to tolerate. Do not replace it with a bare `fetch(url)` when you want the page itself: that bypasses the guard built for these URLs and skips conversion.
 
 ### What `search` must return
 
@@ -153,8 +153,8 @@ A `name` with surrounding whitespace is trimmed before it reaches config keys or
 Built-in provider names are reserved, and so is the name of any module that loaded before yours. A module using one of them is **skipped** — it does not replace the built-in, and it does not shadow an earlier file:
 
 ```
-  skipped provider modules:
-    brave.ts: duplicate provider name "brave"
+Skipped provider modules:
+  brave.ts: duplicate provider name "brave"
 ```
 
 That is deliberate. A replacement would attach the built-in's credentials and setup prompts to an implementation that may expect different ones, and the change would be invisible in the config file. To use your own transport for a built-in's API, ship it under its own name (`brave-proxy`) and select `brave-proxy` in `/webbox`.
@@ -167,8 +167,8 @@ That is deliberate. A replacement would attach the built-in's credentials and se
 - A module that fails to import, does not export an object, is missing `name` or `label`, implements neither method, or reuses a name that is already taken is **skipped** and recorded. `/webbox status` lists it with the reason; the tools keep working with everything else.
 
 ```
-  skipped provider modules:
-    broken.ts: import failed
+Skipped provider modules:
+  broken.ts: import failed
 ```
 
 ## Trust

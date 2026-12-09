@@ -366,8 +366,8 @@ function fetchPageFor(
   const fetcher = pageFetcher ?? systemPageFetcher;
   const configuredFor = (origin: string) => targetHeadersFor(headers, origin);
   return (options?: FetchPageOptions) => {
-    // A module is loaded as code, not type-checked: the old string argument
-    // would otherwise be read as `options` and silently lose its format.
+    // A module is loaded as code, not type-checked: a format string passed here
+    // would be read as `options` and silently lose its format, so it is refused.
     if (typeof options === "string") {
       throw new TypeError("fetchPage takes an options object, not a format string");
     }

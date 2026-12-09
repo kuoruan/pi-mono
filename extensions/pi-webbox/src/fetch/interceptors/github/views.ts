@@ -40,8 +40,8 @@ function limitLabel(chars: number): string {
 }
 
 /**
- * The one line every clone-derived rendering ends with: it tells the model the
- * real next step (the clone is on disk) instead of a second network fetch.
+ * The line most clone-derived renderings end with: it tells the model the real
+ * next step (the clone is on disk) instead of a second network fetch.
  */
 const EXPLORE_HINT = "Use `read` and `bash` tools at the path above to explore further.";
 

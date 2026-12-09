@@ -12,7 +12,7 @@ export SEARXNG_URL=http://localhost:8080
 export SEARXNG_API_KEY=…
 ```
 
-Base-URL resolution: `SEARXNG_URL` → `baseUrls.searxng` in the config file → the declared default in [configuration.md](configuration.md#environment-variables). That default counts, so SearXNG works without any setup; an empty resolved URL throws `SearXNG is not configured: no base URL. Run /webbox config to set one.`
+Base-URL resolution: `SEARXNG_URL` → `baseUrls.searxng` in the config file → the declared default in [configuration.md](configuration.md#environment-variables). That default counts, so SearXNG works without any setup. A value that is not an http(s) URL is refused rather than replaced: the call fails with `Provider "searxng" needs a valid http(s) base URL. Run /webbox config to configure it.`
 
 ### JSON output must be enabled
 
@@ -69,7 +69,7 @@ Or run `/webbox config`, select **Ollama**, and enter the URL and key interactiv
 
 ### Resolution
 
-- **Base URL**: `OLLAMA_HOST` → `baseUrls.ollama` in the config file → the declared default in [configuration.md](configuration.md#environment-variables). An empty resolved URL throws `Ollama is not configured: no base URL. Run /webbox config to set one.`
+- **Base URL**: `OLLAMA_HOST` → `baseUrls.ollama` in the config file → the declared default in [configuration.md](configuration.md#environment-variables). A value that is not an http(s) URL is refused rather than replaced: the call fails with `Provider "ollama" needs a valid http(s) base URL. Run /webbox config to configure it.`
 - **API key**: `OLLAMA_API_KEY` → `apiKeys.ollama` in the config file. Optional for local, required for cloud.
 
 ### API paths
@@ -101,7 +101,7 @@ Base-URL resolution: `FIRECRAWL_API_URL` → `baseUrls.firecrawl` in the config 
 export FASTCRW_URL=http://localhost:3000
 ```
 
-Base-URL resolution: `FASTCRW_URL` → `baseUrls.fastcrw` in the config file → the declared default in [configuration.md](configuration.md#environment-variables). Unlike the other two, FastCRW's default is the hosted API, which needs a key for every call, so the declaration requires one; a self-hosted instance ignores the Bearer token it receives, so give the key field any non-empty value. The key is read from `FASTCRW_API_KEY`, then from CRW's own `CRW_API_KEY`. Setting either by hand is optional: `/webbox config` asks for the URL and the key.
+Base-URL resolution: `FASTCRW_URL` → `baseUrls.fastcrw` in the config file → the declared default in [configuration.md](configuration.md#environment-variables). Unlike the other two, FastCRW's default is the hosted API, which needs a key for every call, so the declaration requires one; as with Firecrawl, a self-hosted instance ignores the token it receives but still needs a non-empty key field. The key is read from `FASTCRW_API_KEY`, then from CRW's own `CRW_API_KEY`. Setting either by hand is optional: `/webbox config` asks for the URL and the key.
 
 ## Jina
 

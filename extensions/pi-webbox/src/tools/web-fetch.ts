@@ -1,10 +1,8 @@
 /**
  * `web_fetch` — the tool registration and its render.
  *
- * The order that matters is visible here and only here: the URL is checked
- * statically, then `fetchUrlContent` runs the interceptor → selected provider
- * chain, and the provider is resolved lazily so a credential gap cannot pre-empt
- * an interceptor that would have answered the URL.
+ * The URL is checked statically before the interceptor → provider chain runs;
+ * the chain itself, truncation and spilling live in `fetchUrlContent`.
  */
 
 import type { ExtensionAPI, Theme } from "@earendil-works/pi-coding-agent";
@@ -60,14 +58,13 @@ export function registerWebFetchTool(pi: ExtensionAPI, session: WebboxSession): 
       parseAndAssertHttpUrl(url);
 
       onUpdate?.({
-        content: [{ type: "text", text: `Fetching: ${url}...` }],
+        content: [{ type: "text", text: `Fetching ${url}...` }],
         details: { url } as FetchDetails,
       });
 
-      // The order (interceptor → the fetch slot's provider), truncation and
-      // spilling all live in fetchUrlContent; what stays here is that the
-      // provider is resolved only once that chain needs it, so a missing
-      // credential is reported by the provider that would use it.
+      // The provider is resolved only once that chain needs it, so a missing
+      // credential is reported by the provider that would use it rather than
+      // pre-empting an interceptor that would have answered the URL.
       const { text, details } = await fetchUrlContent(url, {
         format,
         signal,

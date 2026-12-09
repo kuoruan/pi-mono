@@ -136,14 +136,14 @@ The model can then read the temp file to recover the rest.
 2. **The resolved address**, before each request: the hostname is resolved and refused when any answer is private or is not an IP literal. The validated addresses are then the only ones the socket may connect to: each request gets its own undici `Agent` whose `connect.lookup` can answer with those addresses and nothing else, so the connection cannot land somewhere the guard never approved.
 3. **Every redirect hop**, before that hop's request: redirects are followed manually (up to 5), so a public URL cannot bounce the request somewhere the guard would have refused.
 
-| Class                    | Refused                                                                                       |
-| ------------------------ | --------------------------------------------------------------------------------------------- |
-| Loopback / unspecified   | `localhost`, `*.localhost`, `*.local`, `0.0.0.0/8`, `127.0.0.0/8`, `::`, `::1`                |
-| RFC 1918 / CGNAT         | `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `100.64.0.0/10`                              |
-| Link-local               | `169.254.0.0/16` (including cloud metadata at `169.254.169.254`), `fe80::/10`                 |
-| IPv6 unique / site-local | `fc00::/7`, `fec0::/10`, `ff00::/8`                                                           |
-| IPv4-mapped IPv6         | `::ffff:0:0/96` and `::/96` are judged by the IPv4 rules (so `[::ffff:a9fe:a9fe]` is refused) |
-| Reserved / test ranges   | `192.0.0.0/24`, `198.18.0.0/15`, TEST-NET-1/2/3, `224.0.0.0/4`, `240.0.0.0/4`                 |
+| Class                              | Refused                                                                                       |
+| ---------------------------------- | --------------------------------------------------------------------------------------------- |
+| Loopback / unspecified             | `localhost`, `*.localhost`, `*.local`, `0.0.0.0/8`, `127.0.0.0/8`, `::`, `::1`                |
+| RFC 1918 / CGNAT                   | `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `100.64.0.0/10`                              |
+| Link-local                         | `169.254.0.0/16` (including cloud metadata at `169.254.169.254`), `fe80::/10`                 |
+| IPv6 unique, site-local, multicast | `fc00::/7`, `fec0::/10`, `ff00::/8`                                                           |
+| IPv4-mapped IPv6                   | `::ffff:0:0/96` and `::/96` are judged by the IPv4 rules (so `[::ffff:a9fe:a9fe]` is refused) |
+| Reserved / test ranges             | `192.0.0.0/24`, `198.18.0.0/15`, TEST-NET-1/2/3, `224.0.0.0/4`, `240.0.0.0/4`                 |
 
 Refusals surface as `Refusing to fetch private/loopback address: <host>`, or `Refusing to fetch <host>: it resolves to a private address` when the name is the problem. The URL check runs **before** the interceptor chain, so a private host cannot bypass it via a github.com-shaped path.
 
@@ -155,4 +155,11 @@ Only the `http` provider (and a module's `fetchPage()` delegation) retrieves a U
 
 ### Throws
 
-Invalid URL, unsupported protocol, a refused private/loopback host, a non-2xx response, or a content type outside the text allowlist — `text/*`, the `+json` / `+xml` suffixes, and the known textual `application/*` types. `image/`, `video/`, `audio/` and `application/pdf` are refused as examples. Extraction providers additionally throw on an empty body or a vendor-level failure (for example Firecrawl `success: false`, Tavily `failed_results`).
+`web_fetch` throws when:
+
+- the URL is invalid, or its protocol is not http or https;
+- the host is refused as private or loopback, or its name resolves to a private address;
+- the response is not 2xx;
+- the content type is outside the text allowlist — `text/*`, the `+json` / `+xml` suffixes, and the known textual `application/*` types. `image/`, `video/`, `audio/` and `application/pdf` are refused as examples.
+
+Extraction providers additionally throw on an empty body or a vendor-level failure (for example Firecrawl `success: false`, Tavily `failed_results`).

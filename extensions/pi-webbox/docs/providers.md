@@ -28,9 +28,9 @@ Each tool has its own provider. Configuring one slot never discards the other pr
 
 A provider can also send headers you configure — an `api` set for its own endpoint, a `target` set for the pages it fetches — see [configuration.md](configuration.md#custom-request-headers).
 
-Firecrawl, Jina, SearXNG, Ollama and FastCRW also take a base URL because they talk to an instance you control; each one's variable and default are in [configuration.md](configuration.md#environment-variables). Firecrawl and FastCRW default to their hosted APIs, and pointing either variable at a self-hosted instance is what replaces it — those instances ignore the Bearer token, so the key field still needs a value. All five are covered in [self-hosted.md](self-hosted.md).
+Firecrawl, Jina, SearXNG, Ollama and FastCRW also take a base URL because they talk to an instance you control; each one's variable and default are in [configuration.md](configuration.md#environment-variables). Firecrawl and FastCRW default to their hosted APIs, and pointing either variable at a self-hosted instance is what replaces it — those instances ignore the Bearer token they receive, so the key field still needs a value. All five are covered in [self-hosted.md](self-hosted.md).
 
-Jina's declaration is per capability, one URL per service: `JINA_SEARCH_URL` for `web_search` and `JINA_READER_URL` for `web_fetch`, each with its own declared default, both listed in [configuration.md](configuration.md#environment-variables). Each half reads only its own URL, so pointing one at another host leaves the other where it was. A provider whose endpoints share an instance declares a single object instead, which the shorthand covers both tools with.
+Jina's declaration is per capability, one URL per service: `JINA_SEARCH_URL` for `web_search` and `JINA_READER_URL` for `web_fetch`, each with its own declared default, both listed in [configuration.md](configuration.md#environment-variables). Each half reads only its own URL, so pointing one at another host leaves the other where it was. A provider whose endpoints share an instance declares a single object instead, which covers both tools.
 
 What each provider needs is declared once, next to it, as a `connection`; the resolver, the `/webbox config` prompts, the picker markers, `/webbox status` and the pre-call check all read that declaration. A provider that declares no API key never receives one, and a provider that declares no base URL is never asked for one.
 
@@ -80,7 +80,7 @@ A slot error is reported by `/webbox status` as `invalid (<reason>)` and does no
 
 Explicitly naming a provider that lacks the slot's capability is never silently substituted: only the string form's shared choice does that, because the string cannot express two different answers.
 
-A legal string that the catalog cannot serve and a wrongly typed field are different failures. The first is a slot resolution — `invalid (<reason>)` in `/webbox status`, that tool not registered, the other slot untouched. The second fails the config schema, so salvage drops the whole `provider` key and both tools come back on their defaults (`{ "search": 123 }` is a typo, not a request to disable `web_search`).
+A legal string the catalog cannot serve and a wrongly typed field fail at different layers. The first is a slot resolution — `invalid (<reason>)` in `/webbox status`, that tool not registered, the other slot untouched. Only the second reaches the config schema, which drops the whole `provider` key, so both tools come back on their defaults (`{ "search": 123 }` is a typo, not a request to disable `web_search`).
 
 For `web_search`, the per-call `provider` parameter is the last tier:
 
@@ -90,7 +90,7 @@ For `web_search`, the per-call `provider` parameter is the last tier:
 
 `web_fetch` has no per-call parameter: it always uses the `fetch` slot.
 
-`/webbox status` prints one line per slot with its source — `config`, `default`, `fallback` (naming what it fell back from), `disabled` or `invalid` — so you can see what is configured. The model-facing `web_search` schema uses the same resolution and labels its provider as the default; it exposes only search-capable providers, and it always includes the provider this session bound to `web_search` even when it is not ready — a missing key has to surface as an error from the tool that needs it, not as a silently narrower enum. SearXNG and Ollama satisfy their declarations by default (a declared default base URL, an optional key), so they are offered out of the box.
+`/webbox status` prints one line per slot with its source — `config`, `default`, `fallback` (naming what it fell back from), `disabled` or `invalid` — so you can see what is configured. The model-facing `web_search` schema uses the same resolution and labels its provider as the default; it exposes only search-capable providers that are set up, and it always includes the provider this session bound to `web_search` even when it is not ready — a missing key has to surface as an error from the tool that needs it, not as a silently narrower enum. SearXNG and Ollama are offered out of the box: their declarations are satisfied without setup.
 
 An unknown per-call name throws:
 
@@ -102,7 +102,7 @@ Unknown web_search provider: "bravo". Valid providers: brave, tavily, serper, ex
 
 Resolved per provider, under whichever provider name won above. Two tiers, first match wins:
 
-1. **The environment variables the provider declares**, in the order it declares them: `BRAVE_SEARCH_API_KEY`, `TAVILY_API_KEY`, `SERPER_API_KEY`, `EXA_API_KEY`, `YOUCOM_API_KEY` then `YDC_API_KEY`, `JINA_API_KEY`, `FIRECRAWL_API_KEY`, `PERPLEXITY_API_KEY`, `SEARXNG_API_KEY`, `OLLAMA_API_KEY`.
+1. **The environment variables the provider declares**, in the order it declares them: `BRAVE_SEARCH_API_KEY`, `TAVILY_API_KEY`, `SERPER_API_KEY`, `EXA_API_KEY`, `YOUCOM_API_KEY` then `YDC_API_KEY`, `JINA_API_KEY`, `FIRECRAWL_API_KEY`, `FASTCRW_API_KEY` then `CRW_API_KEY`, `PERPLEXITY_API_KEY`, `KAGI_API_KEY`, `PARALLEL_API_KEY`, `LINKUP_API_KEY`, `SEARXNG_API_KEY`, `OLLAMA_API_KEY`.
 2. **`apiKeys.<provider>`** in the config file.
 
 Every environment value is trimmed, so an empty or whitespace-only variable is treated as unset and resolution falls through to the next tier.

@@ -30,7 +30,8 @@ export const FASTCRW_PROVIDER_META: ProviderMeta = {
   capabilities: { search: true, fetch: true },
   connection: {
     // The default endpoint is the hosted API, where every call needs a key. A
-    // self-hosted instance ignores the token it is sent, so it still names one.
+    // self-hosted instance ignores the token it is sent, so a key is still
+    // declared as required.
     apiKey: { required: true, env: [FASTCRW_API_KEY_ENV_VAR, CRW_API_KEY_ENV_VAR] },
     baseUrl: { required: true, env: [FASTCRW_URL_ENV_VAR], default: FASTCRW_DEFAULT_URL },
   },

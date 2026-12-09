@@ -6,8 +6,7 @@
  * irrelevant blocks go first, block-level closers become line breaks, the tags
  * that remain become spaces, entities are decoded last-but-one, and whitespace
  * collapses. A tree-based parser would be more faithful, but this path exists
- * for the cheapest readable rendering, and it never runs on markup the page did
- * not ship.
+ * for the cheapest readable rendering.
  *
  * Only the page fetcher calls this, and only for an HTML body; a vendor that
  * returns text itself needs no conversion.
@@ -70,7 +69,7 @@ function collapseWhitespace(text: string): string {
 }
 
 /**
- * The generic HTML-to-text pipeline.
+ * Reads an HTML document as text, in the order the module note describes.
  *
  * @param html - The raw document.
  * @returns The readable text.

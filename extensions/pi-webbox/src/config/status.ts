@@ -1,8 +1,8 @@
 /**
- * The `/webbox status` facts: the scope those rows describe and one row per provider
- * that declares a connection.
+ * The `/webbox status` facts: the scope the per-tool lines show, and one row per
+ * provider that declares a connection.
  *
- * The rows and the scope come from the same resolutions the tools use, so the
+ * The scope and the rows come from the same resolutions the tools use, so the
  * report cannot disagree with what the next call would do. Raw values: masking
  * stays with the renderer.
  */
@@ -43,8 +43,7 @@ export interface ProviderStatusRow extends ProviderReadiness {
 }
 
 /**
- * The facts `/webbox status` reports, from the same rules the tools use. Raw
- * values: masking stays with the renderer.
+ * The facts `/webbox status` reports.
  *
  * @param catalog - The providers this session loaded.
  * @param config - The parsed config.

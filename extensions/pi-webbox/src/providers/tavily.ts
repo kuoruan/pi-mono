@@ -90,8 +90,8 @@ export class TavilyProvider implements FullProvider {
     // Tavily extracts either Markdown or plain text, never a page's own markup:
     // `raw` gets the plain text, the closest thing to an untouched body.
     const wantsMarkdown = format === "markdown";
-    // Bearer header per current Tavily docs. Existing search() above still
-    // sends `api_key` in body (legacy form Tavily continues to accept).
+    // Bearer header per current Tavily docs. search() above still sends
+    // `api_key` in the body, the legacy form Tavily continues to accept.
     const res = await this.request(TAVILY_EXTRACT_API_URL, {
       method: "POST",
       headers: {

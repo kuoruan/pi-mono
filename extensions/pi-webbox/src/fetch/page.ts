@@ -1,7 +1,7 @@
 /**
  * The page fetcher: the guarded HTTP pipeline that turns a body into text,
- * Markdown or the raw bytes, and the network boundary of the page path — what
- * `web_fetch` uses for the model's URLs and what a module reaches through
+ * Markdown or the raw bytes, and the network boundary of the page path.
+ * `web_fetch` uses it for the model's URLs; a module reaches it through
  * `fetchPage`.
  *
  * The network is a real seam: `createPageFetcher(ports)` builds a fetcher over
@@ -114,6 +114,8 @@ async function readBodyWithLimit(res: Response): Promise<ReadBodyResult> {
  * `raw` hands the body back as received; `markdown` and `text` read an HTML body
  * one way or the other. A body that is not HTML is already text, so every format
  * passes it through unchanged.
+ *
+ * And the page title when the body was HTML.
  *
  * @param res - The response whose body to read.
  * @param kind - What the response's content type is, from `classify`.

@@ -28,7 +28,7 @@ A single header map per provider would carry the same credential to both. A page
 - `api` goes to that provider's own requests — built-in adapters, and a module's own calls as `creds.headers.api`.
 - `target` goes to the page, by origin or by `"*"`, and only through the built-in page pipeline (`http`, and `fetchPage()`). `"*"` is an explicit opt-in to send those headers to any URL fetched this way.
 
-Four rules make the pair safe to hand to a caller:
+Four rules make the split safe:
 
 1. **Merge, don't append.** A configured header replaces the client's own of the same name, case-insensitively. The client's authentication stays in place unless it is deliberately replaced, and one name never reaches the wire twice.
 2. **A replacement is not a credential.** Custom headers do not satisfy `connection.apiKey.required` and are not prompted for: readiness keeps one source of truth. `/webbox status` reports their counts, which is a different question from whether the provider is ready.
