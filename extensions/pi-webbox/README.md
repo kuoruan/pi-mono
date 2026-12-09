@@ -22,7 +22,7 @@ Restart the Pi session afterwards, then run `/webbox config` to pick a provider 
 ## Reference
 
 - [Tool reference](docs/tools.md) — parameter schemas, result envelopes, dispatch order, truncation, host guard.
-- [Providers](docs/providers.md) — the twelve built-in providers, per-slot selection, key variable names, resolution order for provider / key / base URL.
+- [Providers](docs/providers.md) — the fifteen built-in providers, per-slot selection, key variable names, resolution order for provider / key / base URL.
 - [Custom providers](docs/custom-providers.md) — provider modules in `~/.pi/agent/webbox/providers/`: the contract, its connection declaration, and diagnostics.
 - [Self-hosted backends](docs/self-hosted.md) — SearXNG and Ollama setup, including a Docker recipe.
 - [Configuration](docs/configuration.md) — every config key, custom request headers, failure behavior, guidance overrides, `/webbox status`.

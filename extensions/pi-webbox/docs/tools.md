@@ -39,11 +39,11 @@ When the provider returns zero results, the envelope collapses to `content: [{ t
 
 ### Throws
 
-| Condition                    | Message shape                                                                                                                               |
-| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| Declared field is missing    | `Provider "exa" needs an API key (set EXA_API_KEY). Run /webbox config to configure it.`                                                    |
-| Unknown provider name        | `Unknown web_search provider: "<name>". Valid providers: brave, tavily, serper, exa, youcom, jina, firecrawl, perplexity, searxng, ollama.` |
-| Provider API returns non-2xx | vendor-specific, with the status code                                                                                                       |
+| Condition                    | Message shape                                                                                                                                                                |
+| ---------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Declared field is missing    | `Provider "exa" needs an API key (set EXA_API_KEY). Run /webbox config to configure it.`                                                                                     |
+| Unknown provider name        | `Unknown web_search provider: "<name>". Valid providers: brave, tavily, serper, exa, youcom, jina, firecrawl, fastcrw, perplexity, kagi, parallel, linkup, searxng, ollama.` |
+| Provider API returns non-2xx | vendor-specific, with the status code                                                                                                                                        |
 
 ### Per-call `provider` override
 
@@ -76,7 +76,7 @@ web_fetch({
 | `markdown`       | converted to GitHub-flavoured Markdown, relative links made absolute, navigation/footer/form elements dropped, tracking parameters stripped | body as received |
 | `raw`            | body as received                                                                                                                            | body as received |
 
-The conversion is `@mdream/js` and runs on the page fetcher, so it applies wherever the page is fetched here — the `http` provider and a module's `fetchPage()`. A vendor extraction endpoint returns what it produces: Firecrawl answers `raw` with the page's own HTML and every other format with its Markdown; FastCRW has a format for each — Markdown, plain text or the page's own HTML; Tavily asks its API for `markdown` or `text` accordingly; Jina, You.com, Exa and Ollama return their own representation whatever the call asked for. `details.contentType` reports which one came back.
+The conversion is `@mdream/js` and runs on the page fetcher, so it applies wherever the page is fetched here — the `http` provider and a module's `fetchPage()`. A vendor extraction endpoint returns what it produces: Firecrawl answers `raw` with the page's own HTML and every other format with its Markdown; FastCRW has a format for each — Markdown, plain text or the page's own HTML; Tavily asks its API for `markdown` or `text` accordingly; Serper has no HTML mode, so `raw` gets the page text — its least processed form — and Markdown is rendered only when asked for; Linkup answers `raw` with the page's own HTML when the page is HTML and its Markdown otherwise; Jina, You.com, Exa, Kagi, Parallel and Ollama return their own representation — Markdown or plain text — whatever the call asked for. `details.contentType` reports which one came back.
 
 ### Result
 
@@ -107,7 +107,7 @@ The text content is prefixed with a header block before the body:
 `web_fetch` resolves the body through two steps, first hit wins:
 
 1. **URL interceptors** — currently only the opt-in GitHub interceptor, which returns `null` for anything that isn't a github.com code URL. The chain is empty when the interceptor is disabled. See [github-interceptor.md](github-interceptor.md).
-2. **The selected fetch provider** — either a vendor extraction endpoint (Tavily, Exa, You.com, Jina, Firecrawl, Ollama) or the built-in `http` provider, which is the HTTP pipeline plus the local text/Markdown conversion. The `http` provider needs no credentials, and it is the fetch slot's default.
+2. **The selected fetch provider** — either a vendor extraction endpoint (Tavily, Exa, You.com, Jina, Firecrawl, FastCRW, Kagi, Parallel, Linkup, Ollama) or the built-in `http` provider, which is the HTTP pipeline plus the local text/Markdown conversion. The `http` provider needs no credentials, and it is the fetch slot's default.
 
 There is no third branch. The provider owns the answer: a failure, a cancellation or an invalid response there is reported rather than retried against the target URL. Re-fetching on the user's behalf would issue a second request they never asked for, and would turn a provider's error message into a silent scrape.
 
@@ -149,7 +149,7 @@ Refusals surface as `Refusing to fetch private/loopback address: <host>`, or `Re
 
 Only the `http` provider (and a module's `fetchPage()` delegation) retrieves a URL locally, so three paths that fetch on your behalf are outside this guard by design:
 
-- **Delegated fetches.** A full provider's `web_fetch` sends the URL to the vendor instead of retrieving it here: Jina, Firecrawl, Exa, Tavily, You.com, and Ollama (its local or cloud endpoint). What that vendor may reach is its decision, not this extension's.
+- **Delegated fetches.** A full provider's `web_fetch` sends the URL to the vendor instead of retrieving it here: Jina, Firecrawl, Exa, Tavily, You.com, FastCRW, Kagi, Parallel, Linkup, and Ollama (its local or cloud endpoint). What that vendor may reach is its decision, not this extension's.
 - **The GitHub interceptor.** It talks to github.com through `gh`/`git` only, after the same URL guard has cleared the URL.
 - **Provider base URLs.** `SEARXNG_URL` or `OLLAMA_HOST` pointing at `http://localhost` is intentional: the guard covers URLs `web_fetch` retrieves on the model's behalf, not provider endpoints.
 

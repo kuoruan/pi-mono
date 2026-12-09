@@ -1,6 +1,6 @@
 # Self-hosted backends
 
-Three of the built-in providers can talk to an instance you run yourself, so nothing has to leave your network: **SearXNG**, **Ollama** and **FastCRW**. Each declares a base URL, and `/webbox` asks for exactly the fields the declaration names — URL first, then the key — not because the provider supplies its own flow.
+Four of the built-in providers can talk to an instance you run yourself, so nothing has to leave your network: **Firecrawl**, **SearXNG**, **Ollama** and **FastCRW**. Each declares a base URL, and `/webbox` asks for exactly the fields the declaration names — URL first, then the key — not because the provider supplies its own flow.
 
 ## SearXNG
 
@@ -83,6 +83,16 @@ The provider picks the endpoint pair from the resolved host, so you never set it
 
 Ollama is a full provider: `web_fetch` uses its native extraction endpoint rather than the built-in HTML pipeline.
 
+## Firecrawl
+
+Firecrawl publishes an open-source server, and its managed API is the same server with a key in front. The Docker quickstart brings it up on port 3002 with authentication disabled:
+
+```sh
+export FIRECRAWL_API_URL=http://localhost:3002
+```
+
+Base-URL resolution: `FIRECRAWL_API_URL` → `baseUrls.firecrawl` in the config file → `https://api.firecrawl.dev`. The same variable name is what Firecrawl's own SDK and MCP server read, so one export serves every client. A self-hosted instance ignores the Bearer token it receives, so the key field still needs a value; the adapter speaks the v2 API, which is what current releases serve.
+
 ## FastCRW
 
 [CRW](https://docs.fastcrw.com/) is a Rust scraping and search API — the open-source engine behind fastCRW Cloud. It serves the same `/v1/search` and `/v1/scrape` routes whether it runs on `api.fastcrw.com` or on your own machine, so only the base URL changes.
@@ -95,4 +105,4 @@ Base-URL resolution: `FASTCRW_URL` → `baseUrls.fastcrw` in the config file →
 
 ## Note on the host guard
 
-A `SEARXNG_URL`, `OLLAMA_HOST` or `FASTCRW_URL` pointing at `http://localhost` is intentionally reachable: `web_fetch`'s guard covers the URLs it fetches on the model's behalf, not provider endpoints. See [tools.md](tools.md#host-guard).
+A `FIRECRAWL_API_URL`, `SEARXNG_URL`, `OLLAMA_HOST` or `FASTCRW_URL` pointing at `http://localhost` is intentionally reachable: `web_fetch`'s guard covers the URLs it fetches on the model's behalf, not provider endpoints. See [tools.md](tools.md#host-guard).

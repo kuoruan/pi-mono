@@ -2,7 +2,7 @@
 
 The providers `pi-webbox` ships with, what each one needs, and the exact order in which the provider for each slot, its API key, and its base URL are resolved.
 
-## The twelve built-in providers
+## The fifteen built-in providers
 
 Each tool has its own provider. Configuring one slot never discards the other providers' keys — they are stored per provider under `apiKeys.<name>`.
 
@@ -10,13 +10,16 @@ Each tool has its own provider. Configuring one slot never discards the other pr
 | ------------- | --------------- | ------------------------------------ | ----------------------------------------------------- | ---------------------------------------------- |
 | Brave         | `brave`         | `BRAVE_SEARCH_API_KEY`               | [brave.com/search/api](https://brave.com/search/api/) | search only                                    |
 | Tavily        | `tavily`        | `TAVILY_API_KEY`                     | [tavily.com](https://tavily.com)                      | search and fetch (text or Markdown)            |
-| Serper        | `serper`        | `SERPER_API_KEY`                     | [serper.dev](https://serper.dev)                      | search only                                    |
+| Serper        | `serper`        | `SERPER_API_KEY`                     | [serper.dev](https://serper.dev)                      | search and fetch (text or Markdown)            |
 | Exa           | `exa`           | `EXA_API_KEY`                        | [exa.ai](https://exa.ai)                              | search and fetch (plain text)                  |
 | You.com       | `youcom`        | `YOUCOM_API_KEY` (or `YDC_API_KEY`)  | [you.com](https://you.com)                            | search and fetch (Markdown)                    |
 | Jina          | `jina`          | `JINA_API_KEY`                       | [jina.ai/reader](https://jina.ai/reader)              | search and fetch (Markdown)                    |
 | Firecrawl     | `firecrawl`     | `FIRECRAWL_API_KEY`                  | [firecrawl.dev](https://firecrawl.dev)                | search and fetch (Markdown or page HTML)       |
 | FastCRW       | `fastcrw`       | `FASTCRW_API_KEY` (or `CRW_API_KEY`) | [fastcrw.com](https://fastcrw.com)                    | search and fetch (text, Markdown or page HTML) |
 | Perplexity    | `perplexity`    | `PERPLEXITY_API_KEY`                 | [docs.perplexity.ai](https://docs.perplexity.ai/)     | search only                                    |
+| Kagi          | `kagi`          | `KAGI_API_KEY`                       | [kagi.com/api/pricing](https://kagi.com/api/pricing)  | search and fetch (Markdown)                    |
+| Parallel      | `parallel`      | `PARALLEL_API_KEY`                   | [platform.parallel.ai](https://platform.parallel.ai)  | search and fetch (Markdown)                    |
+| Linkup        | `linkup`        | `LINKUP_API_KEY`                     | [linkup.so](https://www.linkup.so)                    | search and fetch (Markdown or page HTML)       |
 | SearXNG       | `searxng`       | `SEARXNG_API_KEY` (optional)         | self-hosted — see [self-hosted.md](self-hosted.md)    | search only                                    |
 | Ollama        | `ollama`        | `OLLAMA_API_KEY` (optional locally)  | local or [ollama.com](https://ollama.com)             | search and fetch (plain text)                  |
 | Built-in HTTP | `http`          | —                                    | —                                                     | fetch only                                     |
@@ -25,7 +28,7 @@ Each tool has its own provider. Configuring one slot never discards the other pr
 
 A provider can also send headers you configure — an `api` set for its own endpoint, a `target` set for the pages it fetches — see [configuration.md](configuration.md#custom-request-headers).
 
-SearXNG, Ollama and FastCRW also take a base URL (`SEARXNG_URL`, `OLLAMA_HOST`, `FASTCRW_URL`) because they talk to an instance you control: FastCRW's default is the hosted API, and pointing `FASTCRW_URL` at a self-hosted CRW is what replaces it — that instance ignores the Bearer token, so the key field still needs a value. All three are covered in [self-hosted.md](self-hosted.md).
+Firecrawl, SearXNG, Ollama and FastCRW also take a base URL (`FIRECRAWL_API_URL`, `SEARXNG_URL`, `OLLAMA_HOST`, `FASTCRW_URL`) because they talk to an instance you control: Firecrawl and FastCRW default to their hosted APIs, and pointing the variable at a self-hosted instance is what replaces it — those instances ignore the Bearer token, so the key field still needs a value. All four are covered in [self-hosted.md](self-hosted.md).
 
 What each provider needs is declared once, next to it, as a `connection`; the resolver, the `/webbox config` prompts, the picker markers, `/webbox status` and the pre-call check all read that declaration. A provider that declares no API key never receives one, and a provider that declares no base URL is never asked for one.
 
@@ -51,7 +54,7 @@ Three concepts stay separate:
 
 ### The string form: a shared choice
 
-`"exa"` means Exa for both tools. If the shared provider cannot fetch (Brave, Serper, Perplexity, SearXNG), the fetch slot resolves to the built-in `http` provider — decided at selection time, before any request, and `/webbox status` reports it as `source: fallback`. Nothing else falls back:
+`"exa"` means Exa for both tools. If the shared provider cannot fetch (Brave, Perplexity, SearXNG), the fetch slot resolves to the built-in `http` provider — decided at selection time, before any request, and `/webbox status` reports it as `source: fallback`. Nothing else falls back:
 
 - an unknown name is a slot error;
 - a shared provider that cannot search (the built-in `http`) is a search-slot error while the fetch slot still uses it;
@@ -90,7 +93,7 @@ For `web_search`, the per-call `provider` parameter is the last tier:
 An unknown per-call name throws:
 
 ```
-Unknown web_search provider: "bravo". Valid providers: brave, tavily, serper, exa, youcom, jina, firecrawl, perplexity, searxng, ollama.
+Unknown web_search provider: "bravo". Valid providers: brave, tavily, serper, exa, youcom, jina, firecrawl, fastcrw, perplexity, kagi, parallel, linkup, searxng, ollama.
 ```
 
 ## API key

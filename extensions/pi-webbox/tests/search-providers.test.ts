@@ -231,7 +231,9 @@ describe("config round-trip with all providers", () => {
     ctx.ui.select
       .mockResolvedValueOnce("Firecrawl (configured)")
       .mockResolvedValueOnce("Built-in HTTP (configured)");
-    ctx.ui.input.mockResolvedValueOnce("new-firecrawl-key").mockResolvedValueOnce("");
+    // Firecrawl declares a base URL, and the URL is asked for before the key:
+    // an empty answer keeps the declared default.
+    ctx.ui.input.mockResolvedValueOnce("").mockResolvedValueOnce("new-firecrawl-key");
     await captured.commands.get("webbox")?.handler("config", ctx as never);
     const saved = JSON.parse(readFileSync(CONFIG_PATH, "utf-8"));
     expect(saved.provider).toEqual({ search: "firecrawl", fetch: "http" });

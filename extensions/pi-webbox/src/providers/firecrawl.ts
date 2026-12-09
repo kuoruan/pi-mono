@@ -8,17 +8,28 @@ import type {
   SearchResponse,
   SearchResult,
 } from "#src/catalog/types.ts";
+import { stripTrailingSlashes } from "#src/support/base-url.ts";
 import { createVendorRequest, emptyContentError, readApiJson } from "#src/support/http.ts";
 
-const FIRECRAWL_API_URL = "https://api.firecrawl.dev/v1";
+export const FIRECRAWL_DEFAULT_URL = "https://api.firecrawl.dev";
 const FIRECRAWL_API_KEY_ENV_VAR = "FIRECRAWL_API_KEY";
+const FIRECRAWL_URL_ENV_VAR = "FIRECRAWL_API_URL";
 export const FIRECRAWL_PROVIDER_META = {
   name: "firecrawl",
   label: "Firecrawl",
   capabilities: { search: true, fetch: true },
-  connection: { apiKey: { required: true, env: [FIRECRAWL_API_KEY_ENV_VAR] } },
+  connection: {
+    // The cloud API needs a key on every call; a self-hosted instance ignores
+    // the token it is sent, so it still names one.
+    apiKey: { required: true, env: [FIRECRAWL_API_KEY_ENV_VAR] },
+    baseUrl: { required: true, env: [FIRECRAWL_URL_ENV_VAR], default: FIRECRAWL_DEFAULT_URL },
+  },
   create: (creds: ProviderCredentials) =>
-    new FirecrawlProvider(creds.apiKey ?? "", creds.headers?.api),
+    new FirecrawlProvider({
+      apiKey: creds.apiKey ?? "",
+      baseUrl: creds.baseUrl ?? "",
+      headers: creds.headers?.api,
+    }),
 } as const;
 
 interface FirecrawlSearchResult {
@@ -29,7 +40,7 @@ interface FirecrawlSearchResult {
 
 interface FirecrawlSearchResponse {
   success?: boolean;
-  data?: FirecrawlSearchResult[];
+  data?: { web?: FirecrawlSearchResult[] };
   error?: string;
 }
 
@@ -51,7 +62,7 @@ interface FirecrawlScrapeResponse {
 /**
  * The scrape format this call asks for. Firecrawl has no unprocessed-body mode,
  * so `raw` gets the page's own HTML — the least processed thing it returns — and
- * every other format gets its Markdown.
+ * every other format gets its Markdown. Its v2 API takes formats as objects.
  *
  * @param format - How the caller wants the body represented.
  * @returns The scrape format, and the response field that carries it.
@@ -68,26 +79,31 @@ function normalizeFirecrawlResults(results: FirecrawlSearchResult[]): SearchResu
   }));
 }
 
+export interface FirecrawlOptions {
+  apiKey: string;
+  baseUrl: string;
+  headers?: Readonly<Record<string, string>>;
+}
+
 export class FirecrawlProvider implements FullProvider {
   readonly name = FIRECRAWL_PROVIDER_META.name;
   readonly label = FIRECRAWL_PROVIDER_META.label;
 
   private readonly request;
+  private readonly baseUrl: string;
 
-  constructor(
-    private readonly apiKey: string,
-    headers?: Readonly<Record<string, string>>,
-  ) {
-    this.request = createVendorRequest(headers);
+  constructor(private readonly options: FirecrawlOptions) {
+    this.request = createVendorRequest(options.headers);
+    this.baseUrl = stripTrailingSlashes(options.baseUrl.trim());
   }
 
   async search(query: string, context: SearchContext): Promise<SearchResponse> {
     const { maxResults, signal } = context;
-    const res = await this.request(`${FIRECRAWL_API_URL}/search`, {
+    const res = await this.request(`${this.baseUrl}/v2/search`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        Authorization: `Bearer ${this.apiKey}`,
+        Authorization: `Bearer ${this.options.apiKey}`,
       },
       body: JSON.stringify({
         query,
@@ -97,21 +113,21 @@ export class FirecrawlProvider implements FullProvider {
     });
 
     const raw = await readApiJson<FirecrawlSearchResponse>(res, this.label, "Search");
-    return { results: normalizeFirecrawlResults(raw.data ?? []) };
+    return { results: normalizeFirecrawlResults(raw.data?.web ?? []) };
   }
 
   async fetch(url: string, format: FetchFormat, context: FetchContext): Promise<FetchResponse> {
     const { signal } = context;
     const wantsHtml = scrapeWantsHtml(format);
-    const res = await this.request(`${FIRECRAWL_API_URL}/scrape`, {
+    const res = await this.request(`${this.baseUrl}/v2/scrape`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        Authorization: `Bearer ${this.apiKey}`,
+        Authorization: `Bearer ${this.options.apiKey}`,
       },
       body: JSON.stringify({
         url,
-        formats: [wantsHtml ? "rawHtml" : "markdown"],
+        formats: [{ type: wantsHtml ? "rawHtml" : "markdown" }],
       }),
       signal,
     });

@@ -339,6 +339,9 @@ describe("/webbox command", () => {
       "Firecrawl (no API key)",
       "FastCRW (no API key)",
       "Perplexity (no API key)",
+      "Kagi (no API key)",
+      "Parallel (no API key)",
+      "Linkup (no API key)",
       "SearXNG (configured)",
       "Ollama (configured)",
     ]);

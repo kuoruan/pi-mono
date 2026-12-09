@@ -15,7 +15,10 @@ import { FASTCRW_PROVIDER_META } from "#src/providers/fastcrw.ts";
 import { FIRECRAWL_PROVIDER_META } from "#src/providers/firecrawl.ts";
 import { HTTP_FETCH_PROVIDER_META } from "#src/providers/http.ts";
 import { JINA_PROVIDER_META } from "#src/providers/jina.ts";
+import { KAGI_PROVIDER_META } from "#src/providers/kagi.ts";
+import { LINKUP_PROVIDER_META } from "#src/providers/linkup.ts";
 import { OLLAMA_PROVIDER_META } from "#src/providers/ollama.ts";
+import { PARALLEL_PROVIDER_META } from "#src/providers/parallel.ts";
 import { PERPLEXITY_PROVIDER_META } from "#src/providers/perplexity.ts";
 import { SEARXNG_PROVIDER_META } from "#src/providers/searxng.ts";
 import { SERPER_PROVIDER_META } from "#src/providers/serper.ts";
@@ -42,6 +45,9 @@ export const BUILTIN_PROVIDERS: readonly ProviderMeta[] = [
   FIRECRAWL_PROVIDER_META,
   FASTCRW_PROVIDER_META,
   PERPLEXITY_PROVIDER_META,
+  KAGI_PROVIDER_META,
+  PARALLEL_PROVIDER_META,
+  LINKUP_PROVIDER_META,
   SEARXNG_PROVIDER_META,
   OLLAMA_PROVIDER_META,
   HTTP_FETCH_PROVIDER_META,

@@ -15,6 +15,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { loadProviderModules } from "#src/catalog/custom.ts";
 import { BUILTIN_PROVIDERS, buildProvider } from "#src/catalog/registry.ts";
 import { FASTCRW_PROVIDER_META } from "#src/providers/fastcrw.ts";
+import { FIRECRAWL_PROVIDER_META } from "#src/providers/firecrawl.ts";
 import { OLLAMA_PROVIDER_META } from "#src/providers/ollama.ts";
 import { SEARXNG_PROVIDER_META } from "#src/providers/searxng.ts";
 import { stubProviderOn } from "#test/support/msw.ts";
@@ -38,6 +39,9 @@ const EXPECTED_ORDER = [
   "firecrawl",
   "fastcrw",
   "perplexity",
+  "kagi",
+  "parallel",
+  "linkup",
   "searxng",
   "ollama",
   // The plain-HTTP fetch provider, last: it is the default fetch slot, not a
@@ -70,6 +74,9 @@ describe("BUILTIN_PROVIDERS — the built-in catalog", () => {
       firecrawl: "FIRECRAWL_API_KEY",
       fastcrw: "FASTCRW_API_KEY",
       perplexity: "PERPLEXITY_API_KEY",
+      kagi: "KAGI_API_KEY",
+      parallel: "PARALLEL_API_KEY",
+      linkup: "LINKUP_API_KEY",
       searxng: "SEARXNG_API_KEY",
       ollama: "OLLAMA_API_KEY",
     });
@@ -83,7 +90,8 @@ describe("BUILTIN_PROVIDERS — the built-in catalog", () => {
         p.connection?.baseUrl?.default,
       ]),
     ).toEqual([
-      // Registration order, and fastcrw sits before the two purely local ones.
+      // Registration order; firecrawl's default is the cloud API, fastcrw's too.
+      ["firecrawl", ["FIRECRAWL_API_URL"], FIRECRAWL_PROVIDER_META.connection?.baseUrl?.default],
       ["fastcrw", ["FASTCRW_URL"], FASTCRW_PROVIDER_META.connection?.baseUrl?.default],
       ["searxng", ["SEARXNG_URL"], SEARXNG_PROVIDER_META.connection?.baseUrl?.default],
       ["ollama", ["OLLAMA_HOST"], OLLAMA_PROVIDER_META.connection?.baseUrl?.default],
@@ -113,6 +121,9 @@ describe("BUILTIN_PROVIDERS — the built-in catalog", () => {
       firecrawl: true,
       fastcrw: true,
       perplexity: true,
+      kagi: true,
+      parallel: true,
+      linkup: true,
       searxng: false,
       ollama: false,
     });
@@ -139,8 +150,9 @@ describe("buildProvider — the public construction seam", () => {
     youcom: { target: "https://ydc-index.io/v1/search", reply: { results: { web: [] } } },
     jina: { target: "https://s.jina.ai/q", reply: { data: [] } },
     firecrawl: {
-      target: "https://api.firecrawl.dev/v1/search",
-      reply: { success: true, data: [] },
+      // Like fastcrw, it builds its endpoint from the credentials' base URL.
+      target: "http://selfhosted.test:9999/v2/search",
+      reply: { success: true, data: { web: [] } },
     },
     fastcrw: {
       // The credentials handed to every row carry a base URL; this provider
@@ -149,6 +161,9 @@ describe("buildProvider — the public construction seam", () => {
       reply: { success: true, data: [] },
     },
     perplexity: { target: "https://api.perplexity.ai/search", reply: { results: [] } },
+    kagi: { target: "https://kagi.com/api/v1/search", reply: { data: { search: [] } } },
+    parallel: { target: "https://api.parallel.ai/v1/search", reply: { results: [] } },
+    linkup: { target: "https://api.linkup.so/v1/search", reply: { results: [] } },
     searxng: { target: "http://selfhosted.test:9999/search", reply: { results: [] } },
     ollama: { target: "http://selfhosted.test:9999/api/web_search", reply: { results: [] } },
   };
@@ -192,11 +207,15 @@ describe("capability — declared metadata and the adapter agree", () => {
   // deliberately.
   const FETCH_CAPABLE = [
     "tavily",
+    "serper",
     "exa",
     "youcom",
     "jina",
     "firecrawl",
     "fastcrw",
+    "kagi",
+    "parallel",
+    "linkup",
     "ollama",
     "http",
   ];

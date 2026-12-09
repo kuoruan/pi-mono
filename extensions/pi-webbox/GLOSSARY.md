@@ -8,7 +8,7 @@ Web search and fetch for Pi: two tools (`web_search`, `web_fetch`), one `/webbox
 
 **Provider**: Something that runs a search or a fetch request for one backend — a built-in adapter or a user-authored module. _Avoid_: backend, vendor, engine
 
-**Built-in provider**: One of the twelve adapters shipped in `src/providers/`, declared in the catalog by its metadata, its `capabilities` and its `create`. Eleven are search backends; `http` is the plain-HTTP fetch provider. _Avoid_: bundled provider, internal provider
+**Built-in provider**: One of the fifteen adapters shipped in `src/providers/`, declared in the catalog by its metadata, its `capabilities` and its `create`. Fourteen are search backends; `http` is the plain-HTTP fetch provider. _Avoid_: bundled provider, internal provider
 
 **Provider module**: A user-authored TypeScript or JavaScript file in `<agent-dir>/webbox/providers/`, default-exporting a provider. _Avoid_: custom provider (Pi uses that for model providers), plugin, loader file
 

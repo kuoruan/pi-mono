@@ -200,9 +200,9 @@ const PROVIDER_MATRIX = [
     buildResponse: () =>
       JSON.stringify({
         success: true,
-        data: [{ title: "T", url: "https://x", description: "snip" }],
+        data: { web: [{ title: "T", url: "https://x", description: "snip" }] },
       }),
-    emptyResponse: () => JSON.stringify({ success: true, data: [] }),
+    emptyResponse: () => JSON.stringify({ success: true, data: { web: [] } }),
     authHeader: "Authorization" as string | null,
   },
   {
@@ -233,7 +233,7 @@ function readSentAuth(sent: Sent | undefined, authHeader: string | null): string
 }
 
 /** Providers that send the key as `Authorization: Bearer <key>`. */
-const BEARER_KEY_PROVIDERS = new Set(["jina", "firecrawl", "perplexity"]);
+const BEARER_KEY_PROVIDERS = new Set(["jina", "firecrawl", "perplexity", "kagi", "linkup"]);
 
 describe.each(PROVIDER_MATRIX)(
   "web_search.execute — $provider",
@@ -626,7 +626,7 @@ const FETCH_ERROR_MATRIX: ReadonlyArray<{
   {
     provider: "firecrawl",
     envVar: "FIRECRAWL_API_KEY",
-    fetchUrlMatcher: (u) => u.includes("api.firecrawl.dev/v1/scrape"),
+    fetchUrlMatcher: (u) => u.includes("api.firecrawl.dev/v2/scrape"),
     label: "Firecrawl",
   },
   {
@@ -634,6 +634,30 @@ const FETCH_ERROR_MATRIX: ReadonlyArray<{
     envVar: "YOUCOM_API_KEY",
     fetchUrlMatcher: (u) => u.includes("ydc-index.io/v1/contents"),
     label: "You.com",
+  },
+  {
+    provider: "serper",
+    envVar: "SERPER_API_KEY",
+    fetchUrlMatcher: (u) => u.includes("scrape.serper.dev"),
+    label: "Serper",
+  },
+  {
+    provider: "kagi",
+    envVar: "KAGI_API_KEY",
+    fetchUrlMatcher: (u) => u.includes("kagi.com/api/v1/extract"),
+    label: "Kagi",
+  },
+  {
+    provider: "parallel",
+    envVar: "PARALLEL_API_KEY",
+    fetchUrlMatcher: (u) => u.includes("api.parallel.ai/v1/extract"),
+    label: "Parallel",
+  },
+  {
+    provider: "linkup",
+    envVar: "LINKUP_API_KEY",
+    fetchUrlMatcher: (u) => u.includes("api.linkup.so/v1/fetch"),
+    label: "Linkup",
   },
 ];
 
@@ -681,7 +705,6 @@ describe.each(FETCH_ERROR_MATRIX)(
 // provider-agnostic — one assertion per behavior is enough.
 describe.each([
   { provider: "brave", envVar: "BRAVE_SEARCH_API_KEY" },
-  { provider: "serper", envVar: "SERPER_API_KEY" },
   { provider: "searxng", envVar: "SEARXNG_API_KEY" },
   { provider: "perplexity", envVar: "PERPLEXITY_API_KEY" },
 ])("web_fetch.execute — $provider hands the URL to the page fetcher", ({ provider, envVar }) => {
@@ -969,11 +992,11 @@ describe("web_fetch.execute — provider fetch", () => {
     });
   });
 
-  it("firecrawl fetch uses /v1/scrape endpoint", async () => {
+  it("firecrawl fetch uses the v2 scrape endpoint", async () => {
     process.env.FIRECRAWL_API_KEY = "k";
     writeConfig({ provider: "firecrawl" });
     stubProvider(
-      (u) => u.includes("api.firecrawl.dev/v1/scrape"),
+      (u) => u.includes("api.firecrawl.dev/v2/scrape"),
       () =>
         new Response(
           JSON.stringify({
@@ -1001,7 +1024,7 @@ describe("web_fetch.execute — provider fetch", () => {
     process.env.FIRECRAWL_API_KEY = "k";
     writeConfig({ provider: "firecrawl" });
     const sent = stubProvider(
-      (u) => u.includes("api.firecrawl.dev/v1/scrape"),
+      (u) => u.includes("api.firecrawl.dev/v2/scrape"),
       () =>
         new Response(JSON.stringify({ success: true, data: { rawHtml: "<p>vendor html</p>" } }), {
           status: 200,
@@ -1018,14 +1041,14 @@ describe("web_fetch.execute — provider fetch", () => {
         createMockCtx(),
       );
     expect(r?.content[0]).toMatchObject({ text: expect.stringContaining("<p>vendor html</p>") });
-    expect(JSON.parse(sent[0]?.body ?? "{}")).toMatchObject({ formats: ["rawHtml"] });
+    expect(JSON.parse(sent[0]?.body ?? "{}")).toMatchObject({ formats: [{ type: "rawHtml" }] });
   });
 
   it("firecrawl fetch throws on success=true with empty markdown", async () => {
     process.env.FIRECRAWL_API_KEY = "k";
     writeConfig({ provider: "firecrawl" });
     stubProvider(
-      (u) => u.includes("api.firecrawl.dev/v1/scrape"),
+      (u) => u.includes("api.firecrawl.dev/v2/scrape"),
       () =>
         new Response(JSON.stringify({ success: true, data: { metadata: { title: "T" } } }), {
           status: 200,
@@ -1049,7 +1072,7 @@ describe("web_fetch.execute — provider fetch", () => {
     process.env.FIRECRAWL_API_KEY = "k";
     writeConfig({ provider: "firecrawl" });
     stubProvider(
-      (u) => u.includes("api.firecrawl.dev/v1/scrape"),
+      (u) => u.includes("api.firecrawl.dev/v2/scrape"),
       () => new Response(JSON.stringify({ success: false }), { status: 200 }),
     );
     const { captured } = registerAndCapture();
@@ -1095,56 +1118,56 @@ describe("web_fetch.execute — provider fetch", () => {
   // Branch coverage for Brave/Serper fetch(): the ?? "" content-type fallback,
   // the "" -> undefined contentType collapse, and the undefined contentLength
   // path when the response omits the header.
-  describe.each([
-    { provider: "brave", envVar: "BRAVE_SEARCH_API_KEY" },
-    { provider: "serper", envVar: "SERPER_API_KEY" },
-  ])("$provider fetch — header fallbacks", ({ provider, envVar }) => {
-    it("returns undefined contentType/contentLength when headers are absent", async () => {
-      process.env[envVar] = "k";
-      writeConfig({ provider });
-      // Blob with empty type stops Response from auto-deriving a content-type,
-      // so res.headers.get("content-type") returns null. content-length is
-      // likewise omitted unless we set it.
-      respondWith(new Response(new Blob(["plain body"], { type: "" }), { status: 200 }));
-      const { captured } = registerAndCapture();
-      const r = await captured.tools
-        .get("web_fetch")
-        ?.execute?.(
-          "tc",
-          { url: "https://example.com", format: "raw" },
-          undefined as never,
-          undefined as never,
-          createMockCtx(),
-        );
-      // toMatchObject treats `undefined` as "key absent or undefined", so use
-      // hasOwnProperty + direct equality to assert both.
-      const details = r?.details as Record<string, unknown> | undefined;
-      expect(details?.contentType).toBeUndefined();
-      expect(details?.contentLength).toBeUndefined();
-    });
+  describe.each([{ provider: "brave", envVar: "BRAVE_SEARCH_API_KEY" }])(
+    "$provider fetch — header fallbacks",
+    ({ provider, envVar }) => {
+      it("returns undefined contentType/contentLength when headers are absent", async () => {
+        process.env[envVar] = "k";
+        writeConfig({ provider });
+        // Blob with empty type stops Response from auto-deriving a content-type,
+        // so res.headers.get("content-type") returns null. content-length is
+        // likewise omitted unless we set it.
+        respondWith(new Response(new Blob(["plain body"], { type: "" }), { status: 200 }));
+        const { captured } = registerAndCapture();
+        const r = await captured.tools
+          .get("web_fetch")
+          ?.execute?.(
+            "tc",
+            { url: "https://example.com", format: "raw" },
+            undefined as never,
+            undefined as never,
+            createMockCtx(),
+          );
+        // toMatchObject treats `undefined` as "key absent or undefined", so use
+        // hasOwnProperty + direct equality to assert both.
+        const details = r?.details as Record<string, unknown> | undefined;
+        expect(details?.contentType).toBeUndefined();
+        expect(details?.contentLength).toBeUndefined();
+      });
 
-    it("parses Number(contentLength) when the header is present", async () => {
-      process.env[envVar] = "k";
-      writeConfig({ provider });
-      respondWith(
-        new Response("plain body", {
-          status: 200,
-          headers: { "content-type": "text/plain", "content-length": "10" },
-        }),
-      );
-      const { captured } = registerAndCapture();
-      const r = await captured.tools
-        .get("web_fetch")
-        ?.execute?.(
-          "tc",
-          { url: "https://example.com", format: "raw" },
-          undefined as never,
-          undefined as never,
-          createMockCtx(),
+      it("parses Number(contentLength) when the header is present", async () => {
+        process.env[envVar] = "k";
+        writeConfig({ provider });
+        respondWith(
+          new Response("plain body", {
+            status: 200,
+            headers: { "content-type": "text/plain", "content-length": "10" },
+          }),
         );
-      expect(r?.details).toMatchObject({ contentType: "text/plain", contentLength: 10 });
-    });
-  });
+        const { captured } = registerAndCapture();
+        const r = await captured.tools
+          .get("web_fetch")
+          ?.execute?.(
+            "tc",
+            { url: "https://example.com", format: "raw" },
+            undefined as never,
+            undefined as never,
+            createMockCtx(),
+          );
+        expect(r?.details).toMatchObject({ contentType: "text/plain", contentLength: 10 });
+      });
+    },
+  );
 
   // Branch coverage for normalizeBraveResults: each result field is null-coalesced
   // to "" so a partial vendor row (missing title/url/description) must not throw
@@ -1808,13 +1831,23 @@ describe("api headers across redirects", () => {
 });
 
 /**
+ * The JSON body a recorded request sent.
+ *
+ * @param sent - The recorded request.
+ * @returns Its parsed body, or an empty object.
+ */
+function bodyOf(sent: Sent | undefined): Record<string, unknown> {
+  return JSON.parse(sent?.body ?? "{}");
+}
+
+/**
  * The `formats` array a recorded scrape call sent.
  *
  * @param sent - The recorded request.
  * @returns Its parsed `formats` value.
  */
 function formatsSent(sent: Sent | undefined): unknown {
-  return JSON.parse(sent?.body ?? "{}").formats;
+  return bodyOf(sent).formats;
 }
 
 describe("fastcrw — the request each format makes", () => {
@@ -1922,5 +1955,216 @@ describe("fastcrw — the request each format makes", () => {
           createMockCtx(),
         ),
     ).rejects.toThrow("FastCRW Fetch API error: anti_bot");
+  });
+});
+
+describe("kagi — extract failures land on the page, not the status", () => {
+  it("reports a page the vendor could not read", async () => {
+    process.env.KAGI_API_KEY = "k";
+    writeConfig({ provider: "kagi" });
+    stubProvider(
+      (u) => u.includes("kagi.com/api/v1/extract"),
+      () =>
+        new Response(
+          JSON.stringify({ data: [{ url: "https://x.com", error: "extract.invalid_url" }] }),
+          { status: 200 },
+        ),
+    );
+    const { captured } = registerAndCapture();
+
+    await expect(
+      captured.tools
+        .get("web_fetch")
+        ?.execute?.(
+          "tc",
+          { url: "https://x.com" },
+          undefined as never,
+          undefined as never,
+          createMockCtx(),
+        ),
+    ).rejects.toThrow("Kagi Fetch API error: extract.invalid_url");
+  });
+});
+
+describe("parallel — the request each capability makes", () => {
+  it("searches with search_queries and the result count in advanced_settings", async () => {
+    process.env.PARALLEL_API_KEY = "k";
+    writeConfig({ provider: "parallel" });
+    const sent = stubProvider(
+      (u) => u.includes("api.parallel.ai/v1/search"),
+      () => new Response(JSON.stringify({ results: [] }), { status: 200 }),
+    );
+    const { captured } = registerAndCapture();
+
+    await captured.tools
+      .get("web_search")
+      ?.execute?.(
+        "tc",
+        { query: "q", max_results: 7 },
+        undefined as never,
+        undefined as never,
+        createMockCtx(),
+      );
+
+    // `max_results` at the top level is a 422; it belongs in advanced_settings.
+    expect(JSON.parse(sent[0]?.body ?? "{}")).toEqual({
+      search_queries: ["q"],
+      advanced_settings: { max_results: 7 },
+    });
+    expect(sent[0]?.headers.get("x-api-key")).toBe("k");
+  });
+
+  it("extracts full content and reports a page that could not be read", async () => {
+    process.env.PARALLEL_API_KEY = "k";
+    writeConfig({ provider: "parallel" });
+    const sent = stubProvider(
+      (u) => u.includes("api.parallel.ai/v1/extract"),
+      () =>
+        new Response(
+          JSON.stringify({
+            results: [],
+            errors: [{ url: "https://x.com", error_type: "fetch_error", content: "blocked" }],
+          }),
+          { status: 200 },
+        ),
+    );
+    const { captured } = registerAndCapture();
+
+    await expect(
+      captured.tools
+        .get("web_fetch")
+        ?.execute?.(
+          "tc",
+          { url: "https://x.com" },
+          undefined as never,
+          undefined as never,
+          createMockCtx(),
+        ),
+    ).rejects.toThrow("Parallel Fetch API error: blocked");
+    expect(JSON.parse(sent[0]?.body ?? "{}")).toMatchObject({
+      urls: ["https://x.com"],
+      advanced_settings: { full_content: true },
+    });
+  });
+});
+
+describe("linkup — its own rows and its raw mode", () => {
+  it("keeps the page rows and drops the image ones", async () => {
+    process.env.LINKUP_API_KEY = "k";
+    writeConfig({ provider: "linkup" });
+    stubProvider(
+      (u) => u.includes("api.linkup.so/v1/search"),
+      () =>
+        new Response(
+          JSON.stringify({
+            results: [
+              { type: "text", name: "Page", url: "https://page.example", content: "body" },
+              { type: "image", name: "Picture", url: "https://img.example/a.png" },
+            ],
+          }),
+          { status: 200 },
+        ),
+    );
+    const { captured } = registerAndCapture();
+
+    const r = await captured.tools
+      .get("web_search")
+      ?.execute?.("tc", { query: "q" }, undefined as never, undefined as never, createMockCtx());
+
+    expect(r?.content[0]).toMatchObject({ text: expect.stringContaining("https://page.example") });
+    expect(r?.content[0]).toMatchObject({ text: expect.not.stringContaining("img.example") });
+  });
+
+  it("asks for the raw content only when the call wants it, and reports its type", async () => {
+    process.env.LINKUP_API_KEY = "k";
+    writeConfig({ provider: "linkup" });
+    const sent = stubProvider(
+      (u) => u.includes("api.linkup.so/v1/fetch"),
+      () =>
+        new Response(
+          JSON.stringify({
+            markdown: "# Page",
+            rawContent: "<p>vendor html</p>",
+            contentType: "html",
+          }),
+          { status: 200 },
+        ),
+    );
+    const { captured } = registerAndCapture();
+
+    const r = await captured.tools
+      .get("web_fetch")
+      ?.execute?.(
+        "tc",
+        { url: "https://x.com", format: "raw" },
+        undefined as never,
+        undefined as never,
+        createMockCtx(),
+      );
+
+    expect(JSON.parse(sent[0]?.body ?? "{}")).toEqual({
+      url: "https://x.com",
+      includeRawContent: true,
+    });
+    expect(r?.content[0]).toMatchObject({ text: expect.stringContaining("<p>vendor html</p>") });
+    expect(r?.details).toMatchObject({ contentType: "text/html" });
+  });
+});
+
+describe("serper — the scrape API it approximates with", () => {
+  it("renders Markdown only when the call asks for it", async () => {
+    process.env.SERPER_API_KEY = "k";
+    writeConfig({ provider: "serper" });
+    const sent = stubProvider(
+      (u) => u.includes("scrape.serper.dev"),
+      () =>
+        new Response(
+          JSON.stringify({
+            text: "plain body",
+            markdown: "## Title",
+            metadata: { title: "T" },
+            credits: 2,
+          }),
+          { status: 200 },
+        ),
+    );
+    const { captured } = registerAndCapture();
+    const r = await captured.tools
+      .get("web_fetch")
+      ?.execute?.(
+        "tc",
+        { url: "https://x.com", format: "markdown" },
+        undefined as never,
+        undefined as never,
+        createMockCtx(),
+      );
+
+    expect(bodyOf(sent[0])).toEqual({ url: "https://x.com", includeMarkdown: true });
+    expect(r?.content[0]).toMatchObject({ text: expect.stringContaining("## Title") });
+    expect(r?.details).toMatchObject({ contentType: "text/markdown", title: "T" });
+  });
+
+  it("answers raw with the page text, its least processed form", async () => {
+    process.env.SERPER_API_KEY = "k";
+    writeConfig({ provider: "serper" });
+    const sent = stubProvider(
+      (u) => u.includes("scrape.serper.dev"),
+      () => new Response(JSON.stringify({ text: "plain body" }), { status: 200 }),
+    );
+    const { captured } = registerAndCapture();
+    const r = await captured.tools
+      .get("web_fetch")
+      ?.execute?.(
+        "tc",
+        { url: "https://x.com", format: "raw" },
+        undefined as never,
+        undefined as never,
+        createMockCtx(),
+      );
+
+    // `includeMarkdown` is left out entirely rather than sent as false.
+    expect(bodyOf(sent[0])).toEqual({ url: "https://x.com" });
+    expect(r?.content[0]).toMatchObject({ text: expect.stringContaining("plain body") });
+    expect(r?.details).toMatchObject({ contentType: "text/plain" });
   });
 });
