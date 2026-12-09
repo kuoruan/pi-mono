@@ -155,4 +155,4 @@ Only the `http` provider (and a module's `fetchPage()` delegation) retrieves a U
 
 ### Throws
 
-Invalid URL, unsupported protocol, a refused private/loopback host, a non-2xx response, or an `image/` / `video/` / `audio/` content type. Extraction providers additionally throw on an empty body or a vendor-level failure (for example Firecrawl `success: false`, Tavily `failed_results`).
+Invalid URL, unsupported protocol, a refused private/loopback host, a non-2xx response, or a content type outside the text allowlist — `text/*`, the `+json` / `+xml` suffixes, and the known textual `application/*` types. `image/`, `video/`, `audio/` and `application/pdf` are refused as examples. Extraction providers additionally throw on an empty body or a vendor-level failure (for example Firecrawl `success: false`, Tavily `failed_results`).

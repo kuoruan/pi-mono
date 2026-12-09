@@ -409,6 +409,32 @@ describe("direct fetch — content-type gate", () => {
     await expect(fetchTyped(type)).rejects.toThrow(`Unsupported content type: ${type}`);
   });
 
+  it("echoes the header exactly as received when it refuses", async () => {
+    // The message quotes the raw value, so the user can match it against their
+    // own server: no lowercasing, no parameter stripping.
+    await expect(fetchTyped("IMAGE/PNG; charset=binary")).rejects.toThrow(
+      "Unsupported content type: IMAGE/PNG; charset=binary",
+    );
+  });
+
+  it("converts a TEXT/HTML body as HTML instead of returning its markup", async () => {
+    respondWith(
+      new Response("<p>a &amp; b</p><p>second paragraph</p>", {
+        status: 200,
+        headers: { "content-type": "TEXT/HTML; charset=UTF-8" },
+      }),
+    );
+    const { text } = await fetchUrlContent("https://example.com/page", {
+      format: "text",
+      provider: httpProvider(),
+      interceptors: [],
+    });
+
+    expect(text).toContain("a & b");
+    expect(text).toContain("second paragraph");
+    expect(text).not.toContain("<p>");
+  });
+
   it("accepts a response with no content-type at all", async () => {
     respondWith(new Response("plain body", { status: 200 }));
     const { text } = await fetchUrlContent("https://example.com/raw", {
@@ -626,6 +652,25 @@ describe("the page fetcher — formats", () => {
     const { text } = await pageFetcher.fetch("https://example.com/page", "raw");
 
     expect(text).toBe("<html><title>Page</title><body><h1>Title</h1></body></html>");
+  });
+
+  it("converts an application/xhtml+xml body to Markdown, xmlns and all", async () => {
+    respondWith(
+      new Response(
+        '<html xmlns="http://www.w3.org/1999/xhtml"><head><title>XHTML Doc</title></head>' +
+          "<body><h1>Doc</h1><p>Hello <b>world</b><br />after the break</p>" +
+          '<img src="/x.png" alt="pic" /></body></html>',
+        { status: 200, headers: { "content-type": "application/xhtml+xml" } },
+      ),
+    );
+    const { text, title } = await pageFetcher.fetch("https://example.com/page", "markdown");
+
+    // @mdream/js reads the xmlns attribute and the self-closing tags as HTML, so
+    // the whole rendering is pinned rather than a substring of it.
+    expect(text).toBe(
+      "# Doc\n\nHello **world**  \nafter the break\n\n![pic](https://example.com/x.png)",
+    );
+    expect(title).toBe("XHTML Doc");
   });
 
   it("leaves a non-HTML body as received in every format", async () => {

@@ -22,6 +22,8 @@ import type {
 import { MAX_REDIRECTS, REDIRECT_STATUSES } from "#src/constants.ts";
 import { mergeHeaders } from "#src/support/headers.ts";
 
+import { classify, type ContentKind } from "./content-type.ts";
+import { extractTitle, htmlToText } from "./html-text.ts";
 import { htmlToMarkdownBody } from "./markdown.ts";
 import { requestTransport, type FetchTransportInit, type TransportResponse } from "./transport.ts";
 import { assertFetchableUrl, type ResolveHost, systemResolveHost } from "./url-guard.ts";
@@ -29,7 +31,6 @@ import { assertFetchableUrl, type ResolveHost, systemResolveHost } from "./url-g
 const USER_AGENT = "Mozilla/5.0 (compatible; pi-webbox/0.1.0)";
 const FETCH_ACCEPT_HEADER =
   "text/html,application/xhtml+xml,application/xml;q=0.9,text/plain;q=0.8,*/*;q=0.5";
-const HTML_CONTENT_TYPE_TOKEN = "text/html";
 /** What reading a body produced, and whether the cap cut it short. */
 interface ReadBodyResult {
   text: string;
@@ -55,141 +56,6 @@ interface ExtractedBody {
  */
 const MAX_BODY_BYTES = 4 * 1024 * 1024;
 const BODY_TRUNCATION_NOTE = `[Body truncated at ${MAX_BODY_BYTES / (1024 * 1024)}MB while downloading]`;
-/**
- * Application subtypes that carry text. `text/*` is allowed wholesale; this
- * set covers the structured-document types pages and APIs actually serve, plus
- * the `+json` / `+xml` suffix families handled separately below.
- */
-const TEXTUAL_APPLICATION_SUBTYPES = new Set([
-  "application/json",
-  "application/xml",
-  "application/xhtml+xml",
-  "application/javascript",
-  "application/ecmascript",
-  "application/x-www-form-urlencoded",
-  "application/yaml",
-  "application/x-yaml",
-  "application/toml",
-  "application/graphql",
-]);
-const SCRIPT_BLOCK_REGEX = /<script[\s\S]*?<\/script>/gi;
-const STYLE_BLOCK_REGEX = /<style[\s\S]*?<\/style>/gi;
-const NOSCRIPT_BLOCK_REGEX = /<noscript[\s\S]*?<\/noscript>/gi;
-const BLOCK_CLOSER_REGEX =
-  /<\/(p|div|h[1-6]|li|tr|br|blockquote|pre|section|article|header|footer|nav|details|summary)>/gi;
-const SELF_CLOSING_BR_REGEX = /<br\s*\/?>/gi;
-const ANY_REMAINING_TAG_REGEX = /<[^>]+>/g;
-const TITLE_TAG_REGEX = /<title[^>]*>([\s\S]*?)<\/title>/i;
-const HTML_ENTITY_REGEX = /&(?:#(\d+)|#x([0-9a-f]+)|(amp|lt|gt|quot|apos|nbsp));/gi;
-const NAMED_ENTITIES: Record<string, string> = {
-  amp: "&",
-  lt: "<",
-  gt: ">",
-  quot: '"',
-  apos: "'",
-  nbsp: " ",
-};
-const HORIZONTAL_WHITESPACE_RUN = /[ \t]+/g;
-const BLANK_LINE_RUN = /\n{3,}/g;
-
-function stripNonContentBlocks(html: string): string {
-  return html
-    .replace(SCRIPT_BLOCK_REGEX, "")
-    .replace(STYLE_BLOCK_REGEX, "")
-    .replace(NOSCRIPT_BLOCK_REGEX, "");
-}
-
-function convertBlockTagsToNewlines(text: string): string {
-  return text.replace(BLOCK_CLOSER_REGEX, "\n").replace(SELF_CLOSING_BR_REGEX, "\n");
-}
-
-function stripRemainingTags(text: string): string {
-  return text.replace(ANY_REMAINING_TAG_REGEX, " ");
-}
-
-/**
- * Decodes the entities that appear in page text, in one pass. An escaped entity
- * (`&amp;lt;`) stays literal: decoding it twice would turn text into markup.
- *
- * @param text - The text with entities still encoded.
- * @returns The decoded text.
- */
-function decodeHtmlEntities(text: string): string {
-  return text.replace(HTML_ENTITY_REGEX, (match, decimal, hex, named) => {
-    if (named) return NAMED_ENTITIES[String(named).toLowerCase()] ?? match;
-    const codePoint = decimal ? Number(decimal) : Number.parseInt(String(hex), 16);
-    if (!Number.isInteger(codePoint) || codePoint < 0 || codePoint > 0x10_ffff) return match;
-    if (codePoint >= 0xd800 && codePoint <= 0xdfff) return match;
-    return String.fromCodePoint(codePoint);
-  });
-}
-
-function collapseWhitespace(text: string): string {
-  return text.replace(HORIZONTAL_WHITESPACE_RUN, " ").replace(BLANK_LINE_RUN, "\n\n");
-}
-
-/**
- * The generic HTML-to-text pipeline, in the one order that keeps page structure
- * and never re-reads decoded text as markup.
- *
- * @param html - The raw document.
- * @returns The readable text.
- */
-function htmlToText(html: string): string {
-  let text = stripNonContentBlocks(html);
-  text = convertBlockTagsToNewlines(text);
-  text = stripRemainingTags(text);
-  text = decodeHtmlEntities(text);
-  text = collapseWhitespace(text);
-  return text.trim();
-}
-
-/**
- * Reads the document title, when it has one.
- *
- * @param html - The raw document.
- * @returns The decoded, single-line title, or `undefined`.
- */
-function extractTitle(html: string): string | undefined {
-  const match = html.match(TITLE_TAG_REGEX);
-  if (!match) return undefined;
-  return match[1].replace(ANY_REMAINING_TAG_REGEX, "").trim() || undefined;
-}
-
-function isHtmlContentType(contentType: string): boolean {
-  return contentType.includes(HTML_CONTENT_TYPE_TOKEN);
-}
-
-/**
- * The bare media type: lowercased, parameters (`; charset=utf-8`) dropped.
- *
- * @param logger - The raw `content-type` header value.
- * @returns The bare type.
- */
-function mediaTypeOf(logger: string): string {
-  return (logger.split(";")[0] ?? "").trim().toLowerCase();
-}
-
-/**
- * Whether the response carries text this tool can hand to the model.
- *
- * An absent header is allowed — plenty of plain-text endpoints omit it.
- * Everything else is an allowlist: `text/*`, `+json`/`+xml` suffixes, and the
- * known textual application types. Binary types are refused rather than
- * rendered as mojibake.
- *
- * @param contentType - The response media type.
- * @returns Whether the body may be read as text.
- */
-function isTextualContentType(contentType: string): boolean {
-  if (!contentType.trim()) return true;
-  const type = mediaTypeOf(contentType);
-  if (!type) return true;
-  if (type.startsWith("text/")) return true;
-  if (type.endsWith("+json") || type.endsWith("+xml")) return true;
-  return TEXTUAL_APPLICATION_SUBTYPES.has(type);
-}
-
 const REQUEST_HEADERS: Record<string, string> = {
   "User-Agent": USER_AGENT,
   Accept: FETCH_ACCEPT_HEADER,
@@ -250,14 +116,14 @@ async function readBodyWithLimit(res: Response): Promise<ReadBodyResult> {
  * passes it through unchanged.
  *
  * @param res - The response whose body to read.
- * @param contentType - The response media type.
+ * @param kind - What the response's content type is, from `classify`.
  * @param format - How the caller wants the body represented.
  * @param url - The URL the body came from, for resolving relative links.
  * @returns The text and whether the size cap truncated it.
  */
 async function extractBodyAsText(
   res: Response,
-  contentType: string,
+  kind: ContentKind,
   format: FetchFormat,
   url: string,
 ): Promise<ExtractedBody> {
@@ -265,7 +131,7 @@ async function extractBodyAsText(
   // The note leads, not trails: callers truncate the head of this text, so a
   // trailing note on a 4MB body would be the first thing cut.
   const notice = truncated ? `${BODY_TRUNCATION_NOTE}\n\n` : "";
-  if (format !== "raw" && isHtmlContentType(contentType)) {
+  if (format !== "raw" && kind === "html") {
     const converted = format === "markdown" ? htmlToMarkdownBody(body, url) : htmlToText(body);
     return { text: notice + converted, title: extractTitle(body) };
   }
@@ -365,13 +231,16 @@ export function createPageFetcher(ports: PageNetworkPorts): PageFetcher {
       const served = await fetchUrlOrThrow(url, options);
       const { response } = served;
       try {
+        // The refusal echoes the header as received: the model sees what the
+        // server actually sent, parameters and casing included.
         const contentType = response.headers.get("content-type") ?? "";
-        if (!isTextualContentType(contentType)) {
+        const kind = classify(contentType);
+        if (kind === "unsupported") {
           throw new Error(
             `Unsupported content type: ${contentType}. web_fetch supports text pages only.`,
           );
         }
-        const { text, title } = await extractBodyAsText(response, contentType, format, url);
+        const { text, title } = await extractBodyAsText(response, kind, format, url);
         // `contentLength` stays what the header said, compressed bytes included:
         // it is a reported fact about the transfer, not the amount extracted.
         const contentLengthHeader = response.headers.get("content-length");
