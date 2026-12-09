@@ -2,13 +2,13 @@ import { readFileSync } from "node:fs";
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { getConfigPath } from "#src/config/config.ts";
 import {
   DEFAULT_WEB_FETCH_GUIDELINES,
   DEFAULT_WEB_FETCH_SNIPPET,
   DEFAULT_WEB_SEARCH_GUIDELINES,
   DEFAULT_WEB_SEARCH_SNIPPET,
-} from "#root/index.ts";
-import { getConfigPath } from "#src/config/config.ts";
+} from "#src/tools/defaults.ts";
 
 import { answerSelects, createMockCtx, registerAndCapture, writeConfig } from "./support/index.ts";
 import { resetVolume } from "./support/memfs.ts";

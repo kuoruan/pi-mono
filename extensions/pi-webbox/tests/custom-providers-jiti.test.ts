@@ -10,10 +10,10 @@ import { join } from "node:path";
 
 import { afterAll, afterEach, describe, expect, it } from "vitest";
 
-import registerWebTools from "#root/index.ts";
 import { loadProviderModules, providerModulesDir } from "#src/catalog/custom.ts";
 import { BUILTIN_PROVIDERS } from "#src/catalog/registry.ts";
 import { getConfigPath } from "#src/config/config.ts";
+import { registerWebTools } from "#src/extension.ts";
 import type { SearchDetails } from "#src/tools/web-search.ts";
 
 import {

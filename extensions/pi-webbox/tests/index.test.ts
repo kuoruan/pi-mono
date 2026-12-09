@@ -3,8 +3,8 @@ import { dirname } from "node:path";
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import registerWebTools from "#root/index.ts";
 import { getConfigPath } from "#src/config/config.ts";
+import { registerWebTools } from "#src/extension.ts";
 import type { FetchDetails } from "#src/fetch/content.ts";
 
 import {

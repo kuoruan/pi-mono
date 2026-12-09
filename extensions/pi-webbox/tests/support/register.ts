@@ -6,7 +6,7 @@
  * call may add the embedder options it is testing.
  */
 
-import registerWebTools from "#root/index.ts";
+import { registerWebTools } from "#src/extension.ts";
 import { createInterceptorChain, type InterceptorChain } from "#src/fetch/interceptors/index.ts";
 
 import { createMockPi, type CapturedPi, type MockPi } from "./pi.ts";

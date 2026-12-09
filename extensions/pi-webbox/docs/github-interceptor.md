@@ -15,13 +15,15 @@ Two tiers. The user config file always wins over the programmatic default, and a
 
 ```ts
 // or per-consumer at registration time (user config still wins)
+import { registerWebTools } from "pi-webbox";
+
 registerWebTools(pi, { interceptors: { github: true } });
 ```
 
 Resolution, in order:
 
 1. `interceptors.github` in the config file — `false` turns it off, `true` turns it on, an object turns it on unless it contains `"enabled": false`.
-2. `registerWebTools(pi, { interceptors: { github: true } })`.
+2. `registerWebTools(pi, { interceptors: { github: true } })`, for an embedder that cannot write the file.
 3. Otherwise off.
 
 `/webbox status` prints the current state under `URL interceptors:` — either `github: disabled` with the two config snippets that toggle it, or `github: enabled` with the masked `GITHUB_TOKEN`, `maxRepoSizeMB`, and `clonePath`.
