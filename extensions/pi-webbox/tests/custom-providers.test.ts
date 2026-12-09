@@ -272,6 +272,43 @@ describe("loadProviderModules — skips and diagnostics", () => {
       /connection.baseUrl.default must be a non-empty string/,
     ],
     [
+      "bad-split-entry",
+      {
+        name: "x",
+        label: "X",
+        connection: { baseUrl: { fetch: { required: "yes" } } },
+        search: () => {},
+      },
+      /connection.baseUrl.fetch.required must be a boolean/,
+    ],
+    [
+      "bad-split-shape",
+      { name: "x", label: "X", connection: { baseUrl: { search: 1 } }, search: () => {} },
+      /connection.baseUrl.search must be an object/,
+    ],
+    [
+      "missing-required",
+      // No capability key and no `required`: the shared form, reported as the
+      // field it is missing rather than as a malformed split declaration.
+      {
+        name: "x",
+        label: "X",
+        connection: { baseUrl: { default: "https://x.test" } },
+        search: () => {},
+      },
+      /connection.baseUrl.required must be a boolean/,
+    ],
+    [
+      "mixed-forms",
+      {
+        name: "x",
+        label: "X",
+        connection: { baseUrl: { required: true, fetch: { required: true } } },
+        search: () => {},
+      },
+      /connection.baseUrl must not mix a shared declaration with per-capability ones/,
+    ],
+    [
       "bad-default-scheme",
       {
         name: "x",
@@ -628,6 +665,44 @@ function loadFetchProvider(
   return adapter;
 }
 
+describe("a user provider that declares one base URL per capability", () => {
+  it("loads the split declaration and resolves each half only for its tool", () => {
+    writeModules(["split.ts"]);
+    const catalog = loadProviderModules({
+      builtin: [],
+      importModule: importFrom({
+        "split.ts": {
+          default: {
+            name: "split",
+            label: "Split",
+            connection: { baseUrl: { fetch: { required: true, env: ["SPLIT_READER_URL"] } } },
+            search: async () => ({ results: [] }),
+            fetch: async () => ({ text: "" }),
+          },
+        },
+      }),
+    });
+
+    expect(catalog.metas[0]?.connection?.baseUrl).toEqual({
+      fetch: { required: true, env: ["SPLIT_READER_URL"] },
+    });
+    // Search declares no URL, so a configured one is never handed to it; the
+    // fetch half resolves from its own variable.
+    process.env.SPLIT_READER_URL = "http://split.test:3000";
+    expect(
+      resolveBaseUrl(catalog, "split", { baseUrls: { split: "http://cfg.test" } }, "search"),
+    ).toEqual({
+      source: "unset",
+    });
+    expect(resolveBaseUrl(catalog, "split", {}, "fetch")).toEqual({
+      value: "http://split.test:3000",
+      source: "env",
+      envVar: "SPLIT_READER_URL",
+    });
+    delete process.env.SPLIT_READER_URL;
+  });
+});
+
 describe("a user provider with an unusable base URL", () => {
   it("is never called, and the reason keeps the tier that supplied it", () => {
     writeModules(["opt.ts"]);
@@ -657,7 +732,9 @@ describe("a user provider with an unusable base URL", () => {
       ),
     ).toThrow('Provider "opt" needs a valid http(s) base URL.');
     expect(calls).not.toHaveBeenCalled();
-    expect(resolveBaseUrl(catalog, "opt", { baseUrls: { opt: "ftp://opt.test" } })).toMatchObject({
+    expect(
+      resolveBaseUrl(catalog, "opt", { baseUrls: { opt: "ftp://opt.test" } }, "search"),
+    ).toMatchObject({
       source: "config",
       problem: "invalidUrl",
     });

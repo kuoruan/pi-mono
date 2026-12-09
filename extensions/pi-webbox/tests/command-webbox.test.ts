@@ -382,6 +382,44 @@ describe("/webbox command", () => {
     expect(labelsOf(ctx)).toContain("Jina (configured)");
   });
 
+  it("asks for a split provider's URL under the capability that uses it", async () => {
+    const { captured } = registerAndCapture();
+    const ctx = createMockCtx({ hasUI: true });
+    answerSelects(ctx, "(disabled)", "Jina");
+    // URL first, then the key: the URL is stored under `fetch`, which is the
+    // only capability Jina declares one for.
+    inputMock(ctx)
+      .mockResolvedValueOnce("http://reader.test:3000")
+      .mockResolvedValueOnce("jina-key");
+    await captured.commands.get("webbox")?.handler("config", ctx as never);
+
+    expect(readConfig().baseUrls).toEqual({ jina: { fetch: "http://reader.test:3000" } });
+    expect(readConfig().apiKeys).toEqual({ jina: "jina-key" });
+    expect(inputMock(ctx).mock.calls[0][0]).toBe("Jina fetch base URL");
+  });
+
+  it("keeps the stored per-capability URL when the answer is empty", async () => {
+    writeConfig({ baseUrls: { jina: { fetch: "http://stored.test:3000" } } });
+    const { captured } = registerAndCapture();
+    const ctx = createMockCtx({ hasUI: true });
+    answerSelects(ctx, "(disabled)", "Jina");
+    inputMock(ctx).mockResolvedValueOnce("").mockResolvedValueOnce("jina-key");
+    await captured.commands.get("webbox")?.handler("config", ctx as never);
+
+    expect(readConfig().baseUrls).toEqual({ jina: { fetch: "http://stored.test:3000" } });
+  });
+
+  it("clears a per-capability URL without leaving an empty entry", async () => {
+    writeConfig({ baseUrls: { jina: { fetch: "http://stored.test:3000" } } });
+    const { captured } = registerAndCapture();
+    const ctx = createMockCtx({ hasUI: true });
+    answerSelects(ctx, "(disabled)", "Jina");
+    inputMock(ctx).mockResolvedValueOnce("-").mockResolvedValueOnce("jina-key");
+    await captured.commands.get("webbox")?.handler("config", ctx as never);
+
+    expect(readConfig().baseUrls).toEqual({});
+  });
+
   it("lets an unusable configured URL be replaced", async () => {
     writeConfig({ baseUrls: { searxng: "not a url" } });
     const { captured } = registerAndCapture();
@@ -781,6 +819,15 @@ describe("formatShowConfigMessage — provider report", () => {
     expect(braveLine).toBe("brave: api key unset, missing API key (BRAVE_SEARCH_API_KEY)");
   });
 
+  it("status names the capability a split provider's URL serves", async () => {
+    writeConfig({ apiKeys: { jina: "jina-key" } });
+    const { captured } = registerAndCapture();
+    const msg = await showReport(captured);
+    expect(msg).toContain(
+      "jina: api key *** (source: config), base URL search set (source: default), base URL fetch set (source: default)",
+    );
+  });
+
   it("status surfaces the resolved searxng URL and its source (env)", async () => {
     process.env.SEARXNG_URL = "http://my-searx:8080";
     const { captured } = registerAndCapture();
@@ -920,6 +967,21 @@ describe("/webbox command — user modules", () => {
     async search() { return { results: [] }; },
   };`;
 
+  // Both endpoints separate: the shape a module uses when its search and fetch
+  // services are different deployments.
+  const SPLIT = `export default {
+    name: "local",
+    label: "Local",
+    connection: {
+      baseUrl: {
+        search: { required: true, env: ["LOCAL_SEARCH_URL"] },
+        fetch: { required: true, env: ["LOCAL_FETCH_URL"] },
+      },
+    },
+    async search() { return { results: [] }; },
+    async fetch(url) { return { text: url }; },
+  };`;
+
   const URL_ONLY = `export default {
     name: "local",
     label: "Local",
@@ -948,6 +1010,19 @@ describe("/webbox command — user modules", () => {
     // Capabilities come from the module, and "needs nothing" stays silent.
     expect(message.endsWith("\n  localprov: fetch")).toBe(true);
     expect(message).not.toContain("localprov: fetch —");
+  });
+
+  it("reports each missing split URL with the capability it belongs to", async () => {
+    writeModule("local.js", SPLIT);
+    const { captured } = registerAndCapture();
+    const msg = await showReport(captured);
+    const line = msg
+      .split("\n")
+      .map((entry) => entry.trim())
+      .find((entry) => entry.startsWith("local: "));
+    expect(line).toBe(
+      "local: base URL search unset, base URL fetch unset, missing search base URL (LOCAL_SEARCH_URL), fetch base URL (LOCAL_FETCH_URL)",
+    );
   });
 
   it("round-trips provider names that collide with Object.prototype", async () => {
@@ -1068,6 +1143,88 @@ describe("/webbox command — user modules", () => {
 
     expect(readConfig().baseUrls).toEqual({ local: "http://local.test:9000" });
     expect(notifyMessages(ctx).some(([, level]) => level === "error")).toBe(false);
+  });
+
+  it("asks only for the capability the chosen slot uses", async () => {
+    writeModule("local.js", SPLIT);
+    const { captured } = registerAndCapture();
+    const ctx = createMockCtx({ hasUI: true });
+    // The fetch slot keeps the built-in HTTP provider, so the fetch URL this
+    // module declares is not what is being set up.
+    answerSelects(ctx, "Local", "Built-in HTTP");
+    inputMock(ctx).mockResolvedValueOnce("http://search.test:9000");
+
+    await captured.commands.get("webbox")?.handler("config", ctx as never);
+
+    expect(inputMock(ctx).mock.calls).toHaveLength(1);
+    expect(String(inputMock(ctx).mock.calls[0][0])).toBe("Local search base URL");
+    expect(readConfig().baseUrls).toEqual({ local: { search: "http://search.test:9000" } });
+    // The fetch URL this flow never asked for is not reported as a failure: the
+    // slots that chose this provider do not use it.
+    expect(notifyMessages(ctx).some(([, level]) => level === "error")).toBe(false);
+  });
+
+  it("names the capability each unset split URL belongs to", async () => {
+    writeModule("local.js", SPLIT);
+    const { captured } = registerAndCapture();
+    const ctx = createMockCtx({ hasUI: true });
+    // Both halves are required with no default, and the module is used for both
+    // slots, so the report has two requirements to tell apart.
+    answerSelects(ctx, "Local", "Local");
+    // Empty answers keep nothing, so both halves stay unset.
+    inputMock(ctx).mockResolvedValue("");
+    await captured.commands.get("webbox")?.handler("config", ctx as never);
+
+    const error = notifyMessages(ctx).find(([, level]) => level === "error")?.[0] ?? "";
+    expect(error).toBe(
+      'Provider "local" needs a search base URL (set LOCAL_SEARCH_URL) and a fetch base URL (set LOCAL_FETCH_URL). Run /webbox config to configure it.',
+    );
+  });
+
+  it("keeps the other capability's URL when a stored string is edited", async () => {
+    writeModule("local.js", SPLIT);
+    // A string answers both capabilities, so editing one must not drop the
+    // other: expanding it is what keeps the fetch half working.
+    writeConfig({ baseUrls: { local: "http://shared.test:9000" } });
+    const { captured } = registerAndCapture();
+    const ctx = createMockCtx({ hasUI: true });
+    answerSelects(ctx, "Local", "Local");
+    inputMock(ctx).mockResolvedValueOnce("http://search.test:9000").mockResolvedValueOnce("");
+    await captured.commands.get("webbox")?.handler("config", ctx as never);
+
+    expect(readConfig().baseUrls).toEqual({
+      local: { search: "http://search.test:9000", fetch: "http://shared.test:9000" },
+    });
+  });
+
+  it("keeps the other capability's URL when one is cleared", async () => {
+    writeModule("local.js", SPLIT);
+    writeConfig({ baseUrls: { local: "http://shared.test:9000" } });
+    const { captured } = registerAndCapture();
+    const ctx = createMockCtx({ hasUI: true });
+    answerSelects(ctx, "Local", "Local");
+    inputMock(ctx).mockResolvedValueOnce("-").mockResolvedValueOnce("");
+    await captured.commands.get("webbox")?.handler("config", ctx as never);
+
+    expect(readConfig().baseUrls).toEqual({ local: { fetch: "http://shared.test:9000" } });
+  });
+
+  it("does not prompt for a split provider's URL outside the chosen slot", async () => {
+    const { captured } = registerAndCapture();
+    const ctx = createMockCtx({ hasUI: true });
+    // Jina declares two URLs; the search slot is the only one choosing it, so
+    // the reader is never asked for.
+    answerSelects(ctx, "Jina", "(disabled)");
+    inputMock(ctx)
+      .mockResolvedValueOnce("http://search.test:9000")
+      .mockResolvedValueOnce("jina-key");
+    await captured.commands.get("webbox")?.handler("config", ctx as never);
+
+    expect(inputMock(ctx).mock.calls.map(([title]) => title)).toEqual([
+      "Jina search base URL",
+      "Jina API key",
+    ]);
+    expect(readConfig().baseUrls).toEqual({ jina: { search: "http://search.test:9000" } });
   });
 
   it("announces a URL the environment supplies instead of asking", async () => {

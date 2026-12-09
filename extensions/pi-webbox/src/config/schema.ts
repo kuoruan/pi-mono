@@ -45,6 +45,21 @@ const ProviderHeadersSchema = Type.Object(
   { additionalProperties: true },
 );
 
+// `baseUrls.<provider>` holds one URL for a provider whose endpoints are one
+// instance, or one per capability (`{ search, fetch }`) for a provider whose
+// endpoints are separate instances. A string answers both, the way the
+// single-object declaration does.
+const BaseUrlEntrySchema = Type.Union([
+  Type.String(),
+  Type.Object(
+    {
+      search: Type.Optional(Type.String()),
+      fetch: Type.Optional(Type.String()),
+    },
+    { additionalProperties: true },
+  ),
+]);
+
 const InterceptorsConfigSchema = Type.Object(
   {
     // Boolean shorthand or per-field overrides. `enabled: false` inside the
@@ -76,7 +91,7 @@ export const WebToolsConfigSchema = Type.Object(
   {
     provider: Type.Optional(ProviderSelectionSchema),
     apiKeys: Type.Optional(Type.Record(Type.String(), Type.String())),
-    baseUrls: Type.Optional(Type.Record(Type.String(), Type.String())),
+    baseUrls: Type.Optional(Type.Record(Type.String(), BaseUrlEntrySchema)),
     headers: Type.Optional(Type.Record(Type.String(), ProviderHeadersSchema)),
     guidance: Type.Optional(WebToolsGuidanceSchema),
     interceptors: Type.Optional(InterceptorsConfigSchema),

@@ -12,11 +12,12 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from
 
 import { loadProviderModules } from "#src/catalog/custom.ts";
 import { BUILTIN_PROVIDERS, searchableProviderNames } from "#src/catalog/registry.ts";
-import type { ProviderCatalog, ProviderMeta } from "#src/catalog/types.ts";
+import type { ProviderCatalog, ProviderMeta, ProviderTool } from "#src/catalog/types.ts";
 import { readConfig } from "#src/config/config.ts";
 import {
   missingRequirementMessage,
   providerReadiness,
+  providerReadinessForAll,
   resolveApiKey,
   resolveBaseUrl,
 } from "#src/config/connections.ts";
@@ -26,7 +27,7 @@ import {
   instantiateProvider,
 } from "#src/config/instantiate.ts";
 import type { WebToolsConfig } from "#src/config/schema.ts";
-import type { ActiveProvider, ProviderTool } from "#src/config/slots.ts";
+import type { ActiveProvider } from "#src/config/slots.ts";
 import {
   activeProviderOf,
   isSlotEnabled,
@@ -34,7 +35,12 @@ import {
   resolveToolScope,
 } from "#src/config/slots.ts";
 import { providerStatus } from "#src/config/status.ts";
-import { SEARXNG_PROVIDER_META } from "#src/providers/searxng.ts";
+import {
+  JINA_DEFAULT_READER_URL,
+  JINA_DEFAULT_SEARCH_URL,
+  JINA_PROVIDER_META,
+} from "#src/providers/jina.ts";
+import { SEARXNG_DEFAULT_URL, SEARXNG_PROVIDER_META } from "#src/providers/searxng.ts";
 import { TAVILY_PROVIDER_META } from "#src/providers/tavily.ts";
 import { stubProviderOn } from "#test/support/msw.ts";
 
@@ -264,7 +270,7 @@ describe("per-provider maps", () => {
 
     expect(resolveApiKey(catalog, "brave", config).value).toBeUndefined();
     // SearXNG declares a default URL, so an inherited override must not win it.
-    expect(resolveBaseUrl(catalog, "searxng", config).source).toBe("default");
+    expect(resolveBaseUrl(catalog, "searxng", config, "search").source).toBe("default");
   });
 
   it("survives the file round trip for a name that collides with Object.prototype", () => {
@@ -301,24 +307,149 @@ describe("per-provider maps", () => {
 describe("resolveBaseUrl", () => {
   it("prefers the env var, then config, then the declared default", () => {
     process.env.SEARXNG_URL = "http://env-searx";
-    expect(resolveBaseUrl(catalog, "searxng", { baseUrls: { searxng: "x" } })).toEqual({
+    expect(resolveBaseUrl(catalog, "searxng", { baseUrls: { searxng: "x" } }, "search")).toEqual({
       value: "http://env-searx",
       source: "env",
       envVar: "SEARXNG_URL",
     });
     delete process.env.SEARXNG_URL;
-    expect(resolveBaseUrl(catalog, "searxng", { baseUrls: { searxng: "http://cfg" } })).toEqual({
+    expect(
+      resolveBaseUrl(catalog, "searxng", { baseUrls: { searxng: "http://cfg" } }, "search"),
+    ).toEqual({
       value: "http://cfg",
       source: "config",
     });
-    expect(resolveBaseUrl(catalog, "searxng", {})).toEqual({
-      value: SEARXNG_PROVIDER_META.connection?.baseUrl?.default,
+    expect(resolveBaseUrl(catalog, "searxng", {}, "search")).toEqual({
+      value: SEARXNG_DEFAULT_URL,
       source: "default",
     });
   });
 
+  it("resolves a split declaration per capability", () => {
+    process.env.JINA_READER_URL = "http://reader.test:3000";
+    process.env.JINA_SEARCH_URL = "http://search.test:9000";
+    expect(resolveBaseUrl(catalog, "jina", {}, "fetch")).toEqual({
+      value: "http://reader.test:3000",
+      source: "env",
+      envVar: "JINA_READER_URL",
+    });
+    // Each half reads its own variable: configuring one leaves the other alone.
+    expect(resolveBaseUrl(catalog, "jina", {}, "search")).toEqual({
+      value: "http://search.test:9000",
+      source: "env",
+      envVar: "JINA_SEARCH_URL",
+    });
+    delete process.env.JINA_READER_URL;
+    delete process.env.JINA_SEARCH_URL;
+
+    expect(
+      resolveBaseUrl(catalog, "jina", { baseUrls: { jina: { search: "http://cfg" } } }, "search"),
+    ).toEqual({ value: "http://cfg", source: "config" });
+    // The per-capability entry names the capability; the string form is the
+    // shorthand for a provider that declares one URL.
+    expect(
+      resolveBaseUrl(catalog, "jina", { baseUrls: { jina: { fetch: "http://cfg" } } }, "fetch"),
+    ).toEqual({ value: "http://cfg", source: "config" });
+    expect(
+      resolveBaseUrl(catalog, "jina", { baseUrls: { jina: "http://shorthand" } }, "fetch"),
+    ).toEqual({ value: "http://shorthand", source: "config" });
+    expect(resolveBaseUrl(catalog, "jina", {}, "fetch")).toEqual({
+      value: JINA_DEFAULT_READER_URL,
+      source: "default",
+    });
+  });
+
+  it("resolves the provider's own declaration for an undefined scope", () => {
+    // The scope a surface passes when it lists a provider rather than a slot.
+    expect(
+      resolveBaseUrl(catalog, "searxng", { baseUrls: { searxng: "http://cfg" } }, undefined),
+    ).toEqual({ value: "http://cfg", source: "config" });
+    expect(resolveBaseUrl(catalog, "searxng", {}, undefined)).toEqual({
+      value: SEARXNG_DEFAULT_URL,
+      source: "default",
+    });
+    // Jina declares no URL of its own, so the provider-level scope has none.
+    expect(
+      resolveBaseUrl(catalog, "jina", { baseUrls: { jina: "http://cfg" } }, undefined),
+    ).toEqual({
+      source: "unset",
+    });
+  });
+
+  it("ignores a per-capability entry for a provider that declares one URL", () => {
+    // The object form is written for a split declaration. Honouring it here
+    // would let the report and the fetch call read the same file differently.
+    const config = { baseUrls: { searxng: { search: "http://only-search" } } };
+    expect(resolveBaseUrl(catalog, "searxng", config, "search")).toEqual({
+      value: SEARXNG_DEFAULT_URL,
+      source: "default",
+    });
+    expect(resolveBaseUrl(catalog, "searxng", config, undefined)).toEqual({
+      value: SEARXNG_DEFAULT_URL,
+      source: "default",
+    });
+  });
+
+  it("names the capability when a split requirement is what is missing", () => {
+    const meta: ProviderMeta = {
+      ...FETCH_ONLY,
+      capabilities: { search: true, fetch: true },
+      connection: { baseUrl: { fetch: { required: true, env: ["MODULE_URL"] } } },
+    };
+    catalog = loadProviderModules({ builtin: [meta] });
+    // The search slot needs nothing from a URL declared for fetch.
+    expect(providerReadiness(catalog, meta, {}, "search")).toEqual({ ready: true, missing: [] });
+    expect(providerReadiness(catalog, meta, {}, "fetch")).toEqual({
+      ready: false,
+      missing: [{ field: "baseUrl", tool: "fetch", env: ["MODULE_URL"] }],
+    });
+  });
+
+  it("asks for no URL at the provider level when the declaration is split", () => {
+    expect(
+      providerReadiness(catalog, JINA_PROVIDER_META, { apiKeys: { jina: "k" } }, undefined),
+    ).toEqual({
+      ready: true,
+      missing: [],
+    });
+  });
+
+  it("keeps an unusable split URL out of the other capability", () => {
+    const config = { apiKeys: { jina: "k" }, baseUrls: { jina: { fetch: "not a url" } } };
+    // The fetch half is broken; the search half never reads that URL, so it runs.
+    expect(providerReadiness(catalog, JINA_PROVIDER_META, config, "search")).toEqual({
+      ready: true,
+      missing: [],
+    });
+    expect(providerReadiness(catalog, JINA_PROVIDER_META, config, "fetch").missing).toEqual([
+      { field: "baseUrl", tool: "fetch", env: ["JINA_READER_URL"], problem: "invalidUrl" },
+    ]);
+    expect(providerReadinessForAll(catalog, JINA_PROVIDER_META, config).ready).toBe(false);
+  });
+
+  it("reports a shared URL's problem once, not once per tool", () => {
+    // The shorthand is one URL for the provider, so the overview surfaces show
+    // one line for it: `missing valid base URL, missing valid base URL` is what
+    // reading the same declaration per capability produces.
+    expect(
+      providerReadinessForAll(catalog, SEARXNG_PROVIDER_META, { baseUrls: { searxng: "nope" } })
+        .missing,
+    ).toEqual([{ field: "baseUrl", env: ["SEARXNG_URL"], problem: "invalidUrl" }]);
+  });
+
+  it("never asks for a single-object declaration's URL per capability", () => {
+    // The shorthand is one URL for the provider, so neither tool is named.
+    expect(
+      providerReadiness(catalog, SEARXNG_PROVIDER_META, { baseUrls: { searxng: "x" } }, "search")
+        .missing,
+    ).toEqual([{ field: "baseUrl", env: ["SEARXNG_URL"], problem: "invalidUrl" }]);
+    expect(providerReadinessForAll(catalog, SEARXNG_PROVIDER_META, {}).ready).toBe(true);
+  });
+
   it("is unset for providers that declare no base URL", () => {
-    expect(resolveBaseUrl(catalog, "tavily", { baseUrls: { tavily: "http://x" } })).toEqual({
+    expect(
+      resolveBaseUrl(catalog, "tavily", { baseUrls: { tavily: "http://x" } }, "search"),
+    ).toEqual({
       source: "unset",
     });
   });
@@ -332,9 +463,14 @@ describe("resolveBaseUrl", () => {
     };
     catalog = loadProviderModules({ builtin: [meta] });
     expect(
-      resolveBaseUrl(catalog, "fetchonly", { baseUrls: { fetchonly: "http://cfg.test" } }),
+      resolveBaseUrl(
+        catalog,
+        "fetchonly",
+        { baseUrls: { fetchonly: "http://cfg.test" } },
+        "search",
+      ),
     ).toEqual({ value: "http://cfg.test", source: "config" });
-    expect(resolveBaseUrl(catalog, "fetchonly", {})).toEqual({
+    expect(resolveBaseUrl(catalog, "fetchonly", {}, "search")).toEqual({
       value: "http://module.test",
       source: "default",
     });
@@ -343,19 +479,20 @@ describe("resolveBaseUrl", () => {
 
 describe("providerReadiness", () => {
   it("counts a declared default URL as satisfied", () => {
-    expect(providerReadiness(catalog, SEARXNG_PROVIDER_META, {})).toEqual({
+    expect(providerReadiness(catalog, SEARXNG_PROVIDER_META, {}, "search")).toEqual({
       ready: true,
       missing: [],
     });
   });
 
   it("requires a key for hosted providers, and names the variable", () => {
-    expect(providerReadiness(catalog, TAVILY_PROVIDER_META, {})).toEqual({
+    expect(providerReadiness(catalog, TAVILY_PROVIDER_META, {}, "search")).toEqual({
       ready: false,
       missing: [{ field: "apiKey", env: ["TAVILY_API_KEY"] }],
     });
     expect(
-      providerReadiness(catalog, TAVILY_PROVIDER_META, { apiKeys: { tavily: "k" } }).ready,
+      providerReadiness(catalog, TAVILY_PROVIDER_META, { apiKeys: { tavily: "k" } }, "search")
+        .ready,
     ).toBe(true);
   });
 
@@ -365,7 +502,7 @@ describe("providerReadiness", () => {
       connection: { baseUrl: { required: true, env: ["MODULE_URL"] } },
     };
     catalog = loadProviderModules({ builtin: [meta] });
-    expect(providerReadiness(catalog, meta, {})).toEqual({
+    expect(providerReadiness(catalog, meta, {}, "search")).toEqual({
       ready: false,
       missing: [{ field: "baseUrl", env: ["MODULE_URL"] }],
     });
@@ -373,7 +510,12 @@ describe("providerReadiness", () => {
 
   it("does not fall through to the next tier when a higher one is invalid", () => {
     process.env.SEARXNG_URL = "file:///etc/passwd";
-    const resolved = resolveBaseUrl(catalog, "searxng", { baseUrls: { searxng: "http://cfg" } });
+    const resolved = resolveBaseUrl(
+      catalog,
+      "searxng",
+      { baseUrls: { searxng: "http://cfg" } },
+      "search",
+    );
     // The tier is kept, the value is not: nothing downstream may inject it.
     expect(resolved).toEqual({
       source: "env",
@@ -386,14 +528,14 @@ describe("providerReadiness", () => {
 
   it("flags a configured URL that is not http(s) instead of reporting it ready", () => {
     const config = { baseUrls: { searxng: "not a url" } };
-    expect(providerReadiness(catalog, SEARXNG_PROVIDER_META, config)).toEqual({
+    expect(providerReadiness(catalog, SEARXNG_PROVIDER_META, config, "search")).toEqual({
       ready: false,
       missing: [{ field: "baseUrl", env: ["SEARXNG_URL"], problem: "invalidUrl" }],
     });
     expect(
       missingRequirementMessage(
         "searxng",
-        providerReadiness(catalog, SEARXNG_PROVIDER_META, config).missing,
+        providerReadiness(catalog, SEARXNG_PROVIDER_META, config, "search").missing,
       ),
     ).toBe(
       'Provider "searxng" needs a valid http(s) base URL. Run /webbox config to configure it.',
@@ -401,15 +543,15 @@ describe("providerReadiness", () => {
   });
 
   it("keeps the declared default usable", () => {
-    expect(resolveBaseUrl(catalog, "searxng", {})).toEqual({
-      value: SEARXNG_PROVIDER_META.connection?.baseUrl?.default,
+    expect(resolveBaseUrl(catalog, "searxng", {}, "search")).toEqual({
+      value: SEARXNG_DEFAULT_URL,
       source: "default",
     });
   });
 
   it("reports nothing missing for a provider without a connection declaration", () => {
     catalog = loadProviderModules({ builtin: [...BUILTIN_PROVIDERS, FETCH_ONLY] });
-    expect(providerReadiness(catalog, FETCH_ONLY, {}).ready).toBe(true);
+    expect(providerReadiness(catalog, FETCH_ONLY, {}, "search").ready).toBe(true);
   });
 });
 
@@ -760,15 +902,17 @@ describe("providerStatus", () => {
       "searxng",
       "ollama",
     ]);
-    expect(providers.find((row) => row.name === "searxng")?.baseUrl).toEqual({
-      value: SEARXNG_PROVIDER_META.connection?.baseUrl?.default,
-      source: "default",
-    });
-    expect(providers.find((row) => row.name === "ollama")?.baseUrl).toEqual({
-      value: "http://ollama.test",
-      source: "env",
-      envVar: "OLLAMA_HOST",
-    });
+    expect(providers.find((row) => row.name === "searxng")?.baseUrls).toEqual([
+      { value: { value: SEARXNG_DEFAULT_URL, source: "default" } },
+    ]);
+    expect(providers.find((row) => row.name === "ollama")?.baseUrls).toEqual([
+      { value: { value: "http://ollama.test", source: "env", envVar: "OLLAMA_HOST" } },
+    ]);
+    // Jina splits its URLs, so its one declared URL names the capability.
+    expect(providers.find((row) => row.name === "jina")?.baseUrls).toEqual([
+      { tool: "search", value: { value: JINA_DEFAULT_SEARCH_URL, source: "default" } },
+      { tool: "fetch", value: { value: JINA_DEFAULT_READER_URL, source: "default" } },
+    ]);
   });
 
   it("omits providers that declare nothing and reports what is missing", () => {

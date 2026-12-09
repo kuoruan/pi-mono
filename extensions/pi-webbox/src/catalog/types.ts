@@ -21,7 +21,14 @@ export interface FetchResponse {
 // missing requirement before it runs.
 export interface ProviderCredentials {
   apiKey?: string;
+  /** The base URL resolved for the capability being built. */
   baseUrl?: string;
+  /**
+   * Every base URL the provider declares, keyed by capability. Present for a
+   * provider that splits its declaration, whose adapter serves both tools from
+   * one instance and so needs both endpoints, not just this call's.
+   */
+  baseUrls?: Partial<Record<ProviderTool, string>>;
   headers?: ProviderHeaders;
 }
 
@@ -49,6 +56,12 @@ export interface ApiKeyDeclaration {
   env?: readonly string[];
 }
 
+/** The two tools a provider can serve, and the keys a base URL can be split by. */
+export type ProviderTool = "search" | "fetch";
+
+/** Every capability, in the order they are reported and prompted for. */
+export const PROVIDER_TOOLS = ["search", "fetch"] as const satisfies readonly ProviderTool[];
+
 export interface BaseUrlDeclaration {
   /** Whether the provider cannot work without a base URL. */
   required: boolean;
@@ -58,9 +71,25 @@ export interface BaseUrlDeclaration {
   default?: string;
 }
 
+/**
+ * A base URL per capability, for a provider whose two endpoints are separate
+ * instances. A capability left out declares no URL of its own — its endpoint is
+ * the vendor's, fixed in the adapter.
+ */
+export interface BaseUrlsByCapability {
+  search?: BaseUrlDeclaration;
+  fetch?: BaseUrlDeclaration;
+}
+
+/**
+ * One declaration for both capabilities, or one each. The single-object form is
+ * the shorthand: whatever it declares is used by search and fetch alike.
+ */
+export type BaseUrlSpec = BaseUrlDeclaration | BaseUrlsByCapability;
+
 export interface ProviderConnection {
   apiKey?: ApiKeyDeclaration;
-  baseUrl?: BaseUrlDeclaration;
+  baseUrl?: BaseUrlSpec;
 }
 
 // Metadata every provider declares, built-in or user-authored.

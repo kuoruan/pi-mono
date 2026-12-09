@@ -14,7 +14,7 @@ Web search and fetch for Pi: two tools (`web_search`, `web_fetch`), one `/webbox
 
 **Capability**: Which of the two requests a provider can run — `search`, `fetch`, or both. Declared as `capabilities` next to the adapter, because choosing a provider must not depend on credentials resolving; tests pin the declaration to what the adapter implements. _Avoid_: role, type, kind
 
-**Connection declaration**: A provider's `connection` field: which of `apiKey` / `baseUrl` it uses, whether each is required, the environment variables that may supply it, and a default. Absent means unsupported. _Avoid_: credential metadata, env-var fields
+**Connection declaration**: A provider's `connection` field: which of `apiKey` / `baseUrl` it uses, whether each is required, the environment variables that may supply it, and a default. `baseUrl` is one declaration for both tools, or one per capability when the endpoints are separate services. Absent means unsupported. _Avoid_: credential metadata, env-var fields
 
 **Readiness**: Whether every field a provider's connection declares as required currently resolves — including a declared default. Drives `(configured)` / `(no API key)` / `(no base URL)`. _Avoid_: configured flag, setup state
 

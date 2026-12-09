@@ -14,10 +14,12 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 
 import { loadProviderModules } from "#src/catalog/custom.ts";
 import { BUILTIN_PROVIDERS, buildProvider } from "#src/catalog/registry.ts";
-import { FASTCRW_PROVIDER_META } from "#src/providers/fastcrw.ts";
-import { FIRECRAWL_PROVIDER_META } from "#src/providers/firecrawl.ts";
-import { OLLAMA_PROVIDER_META } from "#src/providers/ollama.ts";
-import { SEARXNG_PROVIDER_META } from "#src/providers/searxng.ts";
+import { baseUrlDeclarationFor, baseUrlScopes } from "#src/config/connections.ts";
+import { FASTCRW_DEFAULT_URL } from "#src/providers/fastcrw.ts";
+import { FIRECRAWL_DEFAULT_URL } from "#src/providers/firecrawl.ts";
+import { JINA_DEFAULT_READER_URL, JINA_DEFAULT_SEARCH_URL } from "#src/providers/jina.ts";
+import { OLLAMA_DEFAULT_URL } from "#src/providers/ollama.ts";
+import { SEARXNG_DEFAULT_URL } from "#src/providers/searxng.ts";
 import { stubProviderOn } from "#test/support/msw.ts";
 
 const CATALOG = loadProviderModules({ builtin: BUILTIN_PROVIDERS });
@@ -83,18 +85,27 @@ describe("BUILTIN_PROVIDERS — the built-in catalog", () => {
   });
 
   it("declares the self-hosted base URL only where it applies", () => {
-    expect(
-      BUILTIN_PROVIDERS.filter((p) => p.connection?.baseUrl).map((p) => [
-        p.name,
-        p.connection?.baseUrl?.env,
-        p.connection?.baseUrl?.default,
-      ]),
-    ).toEqual([
-      // Registration order; firecrawl's default is the cloud API, fastcrw's too.
-      ["firecrawl", ["FIRECRAWL_API_URL"], FIRECRAWL_PROVIDER_META.connection?.baseUrl?.default],
-      ["fastcrw", ["FASTCRW_URL"], FASTCRW_PROVIDER_META.connection?.baseUrl?.default],
-      ["searxng", ["SEARXNG_URL"], SEARXNG_PROVIDER_META.connection?.baseUrl?.default],
-      ["ollama", ["OLLAMA_HOST"], OLLAMA_PROVIDER_META.connection?.baseUrl?.default],
+    // One row per declared URL: `null` for the single-object shorthand, the
+    // tool name for a provider whose endpoints are split.
+    const declared = BUILTIN_PROVIDERS.flatMap((provider) => {
+      const spec = provider.connection?.baseUrl;
+      return baseUrlScopes(spec).map((scope) => {
+        const declaration = baseUrlDeclarationFor(spec, scope);
+        return [provider.name, scope ?? null, declaration?.env, declaration?.default];
+      });
+    });
+
+    expect(declared).toEqual([
+      // Registration order. Jina searches and reads through two services, so
+      // each half takes its own URL.
+      ["jina", "search", ["JINA_SEARCH_URL"], JINA_DEFAULT_SEARCH_URL],
+      ["jina", "fetch", ["JINA_READER_URL"], JINA_DEFAULT_READER_URL],
+      // Firecrawl's default is the cloud API, fastcrw's too; both serve search
+      // and fetch from one instance, so one object covers both.
+      ["firecrawl", null, ["FIRECRAWL_API_URL"], FIRECRAWL_DEFAULT_URL],
+      ["fastcrw", null, ["FASTCRW_URL"], FASTCRW_DEFAULT_URL],
+      ["searxng", null, ["SEARXNG_URL"], SEARXNG_DEFAULT_URL],
+      ["ollama", null, ["OLLAMA_HOST"], OLLAMA_DEFAULT_URL],
     ]);
   });
 

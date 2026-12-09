@@ -14,18 +14,23 @@ import type {
   PageFetcher,
   ProviderAdapter,
   ProviderCatalog,
+  ProviderCredentials,
+  ProviderTool,
   SearchProvider,
 } from "#src/catalog/types.ts";
 
 import {
+  baseUrlScopes,
   missingRequirementMessage,
   providerReadiness,
   readinessFromResolved,
+  resolveBaseUrl,
   resolveConnection,
+  type ResolvedConnection,
 } from "./connections.ts";
 import { hasConfiguredHeaders, resolveProviderHeaders } from "./headers.ts";
 import type { WebToolsConfig } from "./schema.ts";
-import { type ActiveProvider, type ProviderTool } from "./slots.ts";
+import type { ActiveProvider } from "./slots.ts";
 
 /** The names advertised to the model, plus the provider `search` resolves to. */
 export interface VisibleProviderNames {
@@ -55,7 +60,10 @@ export function getVisibleProviderNames(
   const configured = catalog.metas
     // A provider is offered only if it declares search and its declaration is
     // satisfied: choosing one must never depend on building an adapter.
-    .filter((meta) => meta.capabilities.search && providerReadiness(catalog, meta, config).ready)
+    .filter(
+      (meta) =>
+        meta.capabilities.search && providerReadiness(catalog, meta, config, "search").ready,
+    )
     .map((meta) => meta.name);
 
   // Only a provider that can actually search is offered, including the
@@ -171,11 +179,11 @@ export function instantiateProvider(
 
   // One resolution for the whole call. An unusable base URL is never injected:
   // it keeps its source for the report, and the provider is refused below.
-  const connection = resolveConnection(catalog, providerName, config);
+  const connection = resolveConnection(catalog, providerName, config, tool);
   if (meta) {
     // A declared requirement gates the provider's own API, so it is checked
     // before the provider is called, with the message naming the variable.
-    const readiness = readinessFromResolved(meta, connection);
+    const readiness = readinessFromResolved(meta, connection, tool);
     if (!readiness.ready) {
       throw new Error(missingRequirementMessage(providerName, readiness.missing));
     }
@@ -191,11 +199,50 @@ export function instantiateProvider(
     {
       apiKey: connection.apiKey.value,
       baseUrl: connection.baseUrl.problem ? undefined : connection.baseUrl.value,
+      baseUrls: resolveEveryBaseUrl(catalog, config, providerName, meta, tool, connection),
       headers,
     },
     pageFetcher,
   );
   return { providerName, provider };
+}
+
+/**
+ * Every base URL a provider declares, keyed by capability, for an adapter that
+ * serves both tools from one instance: the call's own URL is already resolved,
+ * the other ones are resolved here rather than inside the adapter.
+ *
+ * Only a split declaration has anything to add — the single-object form is one
+ * URL, and `baseUrl` already carries it.
+ *
+ * @param catalog - The providers this session loaded.
+ * @param config - The parsed config.
+ * @param providerName - The provider being built.
+ * @param meta - Its metadata, when the catalog has it.
+ * @param tool - The capability this call resolves for.
+ * @param connection - The already-resolved snapshot for that capability.
+ * @returns The URLs by capability, or `undefined` when there is nothing to add.
+ */
+function resolveEveryBaseUrl(
+  catalog: ProviderCatalog,
+  config: WebToolsConfig,
+  providerName: string,
+  meta: ReturnType<typeof findProvider>,
+  tool: ProviderTool,
+  connection: ResolvedConnection,
+): ProviderCredentials["baseUrls"] {
+  const scopes = baseUrlScopes(meta?.connection?.baseUrl).filter(
+    (scope): scope is ProviderTool => scope !== undefined,
+  );
+  if (scopes.length === 0) return undefined;
+
+  const baseUrls: Partial<Record<ProviderTool, string>> = {};
+  for (const scope of scopes) {
+    const resolved =
+      scope === tool ? connection.baseUrl : resolveBaseUrl(catalog, providerName, config, scope);
+    if (resolved.value) baseUrls[scope] = resolved.value;
+  }
+  return baseUrls;
 }
 
 /** The provider a call resolved to, and its adapter. */

@@ -7,11 +7,13 @@
  * stays with the renderer.
  */
 
-import type { ProviderCatalog } from "#src/catalog/types.ts";
+import type { ProviderCatalog, ProviderTool } from "#src/catalog/types.ts";
 
 import {
-  readinessFromResolved,
-  resolveConnection,
+  baseUrlScopes,
+  providerReadinessForAll,
+  resolveBaseUrl,
+  resolveApiKey,
   type ProviderReadiness,
   type ResolvedValue,
 } from "./connections.ts";
@@ -25,11 +27,19 @@ export interface ProviderStatus {
   providers: ProviderStatusRow[];
 }
 
+/** One base URL a provider declares, and the capability it is used by. */
+export interface ProviderBaseUrl {
+  /** Set when the provider splits its URLs by capability. */
+  tool?: ProviderTool;
+  value: ResolvedValue;
+}
+
 /** One provider's declared connection, resolved for display. */
 export interface ProviderStatusRow extends ProviderReadiness {
   name: string;
   apiKey?: ResolvedValue;
-  baseUrl?: ResolvedValue;
+  /** One entry per capability the declaration gives a URL to. */
+  baseUrls?: ProviderBaseUrl[];
 }
 
 /**
@@ -50,13 +60,18 @@ export function providerStatus(catalog: ProviderCatalog, config: WebToolsConfig)
   // the report cannot disagree with the credentials the next call would use.
   const providers = catalog.metas.flatMap((meta) => {
     if (!meta.connection) return [];
-    const connection = resolveConnection(catalog, meta.name, config);
+    // One row per declared URL: the shorthand declares one for the provider
+    // itself, a split declaration one per capability, each naming its own.
+    const baseUrls = baseUrlScopes(meta.connection.baseUrl).map((capability) => {
+      const value = resolveBaseUrl(catalog, meta.name, config, capability);
+      return capability ? { tool: capability, value } : { value };
+    });
     return [
       {
         name: meta.name,
-        ...readinessFromResolved(meta, connection),
-        ...(meta.connection.apiKey ? { apiKey: connection.apiKey } : {}),
-        ...(meta.connection.baseUrl ? { baseUrl: connection.baseUrl } : {}),
+        ...providerReadinessForAll(catalog, meta, config),
+        ...(meta.connection.apiKey ? { apiKey: resolveApiKey(catalog, meta.name, config) } : {}),
+        ...(meta.connection.baseUrl ? { baseUrls } : {}),
       },
     ];
   });

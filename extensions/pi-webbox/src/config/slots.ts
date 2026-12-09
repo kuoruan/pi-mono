@@ -9,12 +9,9 @@
  */
 
 import { findProvider } from "#src/catalog/registry.ts";
-import type { ProviderCatalog } from "#src/catalog/types.ts";
+import type { ProviderCatalog, ProviderTool } from "#src/catalog/types.ts";
 
 import type { WebToolsConfig } from "./schema.ts";
-
-/** The two tools a provider slot can be configured for. */
-export type ProviderTool = "search" | "fetch";
 
 /** The default provider for each slot, used when the config omits it. */
 export const DEFAULT_PROVIDER_NAMES = { search: "brave", fetch: "http" } as const;

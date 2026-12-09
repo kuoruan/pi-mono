@@ -151,7 +151,7 @@ Only the `http` provider (and a module's `fetchPage()` delegation) retrieves a U
 
 - **Delegated fetches.** A full provider's `web_fetch` sends the URL to the vendor instead of retrieving it here: Jina, Firecrawl, Exa, Tavily, You.com, FastCRW, Kagi, Parallel, Linkup, and Ollama (its local or cloud endpoint). What that vendor may reach is its decision, not this extension's.
 - **The GitHub interceptor.** It talks to github.com through `gh`/`git` only, after the same URL guard has cleared the URL.
-- **Provider base URLs.** `SEARXNG_URL` or `OLLAMA_HOST` pointing at `http://localhost` is intentional: the guard covers URLs `web_fetch` retrieves on the model's behalf, not provider endpoints.
+- **Provider base URLs.** `SEARXNG_URL`, `OLLAMA_HOST`, `JINA_SEARCH_URL` or `JINA_READER_URL` pointing at `http://localhost` is intentional: the guard covers URLs `web_fetch` retrieves on the model's behalf, not provider endpoints.
 
 ### Throws
 

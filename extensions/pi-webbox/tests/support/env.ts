@@ -7,6 +7,7 @@
  */
 
 import { BUILTIN_PROVIDERS } from "#src/catalog/registry.ts";
+import { baseUrlDeclarationFor, baseUrlScopes } from "#src/config/connections.ts";
 import { GITHUB_TOKEN_ENV_VAR } from "#src/fetch/interceptors/github.ts";
 
 /** The interceptor token is not a provider declaration; it is the one extra. */
@@ -18,10 +19,11 @@ const EXTRA_ENV_VARS = [GITHUB_TOKEN_ENV_VAR] as const;
  */
 export function clearProviderEnv(): void {
   for (const meta of BUILTIN_PROVIDERS) {
-    for (const name of [
-      ...(meta.connection?.apiKey?.env ?? []),
-      ...(meta.connection?.baseUrl?.env ?? []),
-    ]) {
+    const spec = meta.connection?.baseUrl;
+    const baseUrlEnv = baseUrlScopes(spec).flatMap(
+      (scope) => baseUrlDeclarationFor(spec, scope)?.env ?? [],
+    );
+    for (const name of [...(meta.connection?.apiKey?.env ?? []), ...baseUrlEnv]) {
       delete process.env[name];
     }
   }

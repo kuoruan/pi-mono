@@ -9,9 +9,9 @@
  * `/webbox status` prints both.
  */
 
-import type { PageFetcher, ProviderCatalog } from "#src/catalog/types.ts";
+import type { PageFetcher, ProviderCatalog, ProviderTool } from "#src/catalog/types.ts";
 import type { WebToolsConfig } from "#src/config/schema.ts";
-import type { ActiveProvider, ProviderTool, ToolScope } from "#src/config/slots.ts";
+import type { ActiveProvider, ToolScope } from "#src/config/slots.ts";
 import { activeProviderOf, isSlotEnabled, resolveToolScope } from "#src/config/slots.ts";
 import type { InterceptorChain } from "#src/fetch/interceptors/index.ts";
 import { systemPageFetcher } from "#src/fetch/page.ts";

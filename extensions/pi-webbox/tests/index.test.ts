@@ -970,6 +970,68 @@ describe("web_fetch.execute — provider fetch", () => {
     ).rejects.toThrow(/no content returned/);
   });
 
+  it("jina fetch reads through the configured reader instance", async () => {
+    process.env.JINA_API_KEY = "k";
+    process.env.JINA_READER_URL = "http://reader.test:3000";
+    writeConfig({ provider: "jina" });
+    const sent = stubProvider(
+      (u) => u.includes("reader.test:3000"),
+      () => new Response("reader body", { status: 200 }),
+    );
+    const { captured } = registerAndCapture();
+    const r = await captured.tools
+      .get("web_fetch")
+      ?.execute?.(
+        "tc",
+        { url: "https://x.com" },
+        undefined as never,
+        undefined as never,
+        createMockCtx(),
+      );
+
+    // The reader takes the target URL as its path, so the base URL is the root.
+    expect(sent[0]?.url).toBe("http://reader.test:3000/https://x.com");
+    expect(r?.content[0]).toMatchObject({ text: expect.stringContaining("reader body") });
+  });
+
+  it("jina search reads through its own configured endpoint", async () => {
+    process.env.JINA_API_KEY = "k";
+    // Both halves are configured: each call reads the one its tool declares.
+    process.env.JINA_READER_URL = "http://reader.test:3000";
+    writeConfig({
+      provider: "jina",
+      baseUrls: { jina: { search: "http://search.test:9000" } },
+    });
+    const sent = stubProvider(
+      (u) => u.includes("search.test:9000"),
+      () => new Response(JSON.stringify({ data: [] }), { status: 200 }),
+    );
+    const { captured } = registerAndCapture();
+
+    await captured.tools
+      .get("web_search")
+      ?.execute?.("tc", { query: "a b" }, undefined as never, undefined as never, createMockCtx());
+
+    // The query is the path, and it is still encoded for the configured host.
+    expect(sent[0]?.url).toContain("http://search.test:9000/a%20b");
+  });
+
+  it("jina search falls back to the vendor's host", async () => {
+    process.env.JINA_API_KEY = "k";
+    writeConfig({ provider: "jina" });
+    const sent = stubProvider(
+      (u) => u.includes("s.jina.ai"),
+      () => new Response(JSON.stringify({ data: [] }), { status: 200 }),
+    );
+    const { captured } = registerAndCapture();
+
+    await captured.tools
+      .get("web_search")
+      ?.execute?.("tc", { query: "q" }, undefined as never, undefined as never, createMockCtx());
+
+    expect(sent[0]?.url).toContain("https://s.jina.ai/");
+  });
+
   it("jina fetch uses r.jina.ai reader", async () => {
     process.env.JINA_API_KEY = "k";
     writeConfig({ provider: "jina" });

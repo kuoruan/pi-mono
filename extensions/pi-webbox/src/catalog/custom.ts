@@ -27,7 +27,10 @@ import {
   originOfUrl,
 } from "#src/support/headers.ts";
 
+import { PROVIDER_TOOLS } from "./types.ts";
 import type {
+  BaseUrlDeclaration,
+  BaseUrlsByCapability,
   CustomFetchContext,
   CustomSearchContext,
   FetchContext,
@@ -155,6 +158,38 @@ function readEnvList(field: string, value: unknown): Read<readonly string[]> {
 }
 
 /**
+ * Reads one base-URL declaration: the object shared by both tools, or one
+ * capability of a split declaration.
+ *
+ * @param path - Where the block sits, for the diagnostic.
+ * @param block - The declaration as read from the module.
+ * @returns The declaration, or the reason it is not usable.
+ */
+function readBaseUrlDeclaration(
+  path: string,
+  block: Record<string, unknown>,
+): Read<BaseUrlDeclaration> {
+  if (typeof block.required !== "boolean") {
+    return { ok: false, reason: `${path}.required must be a boolean` };
+  }
+  const env = readEnvList(`${path}.env`, block.env);
+  if (!env.ok) return env;
+  const fallback = readStringField(`${path}.default`, block.default);
+  if (!fallback.ok) return fallback;
+  if (fallback.value !== undefined && !isHttpUrl(fallback.value)) {
+    return { ok: false, reason: `${path}.default must be an http:// or https:// URL` };
+  }
+  return {
+    ok: true,
+    value: {
+      required: block.required,
+      env: env.value,
+      ...(fallback.value === undefined ? {} : { default: fallback.value }),
+    },
+  };
+}
+
+/**
  * Reads a module's `connection` declaration exactly once.
  *
  * @param value - The value as read from the module.
@@ -168,35 +203,57 @@ function readConnection(value: unknown): Read<ProviderConnection | undefined> {
   const declared = value as Record<string, unknown>;
   const connection: ProviderConnection = {};
 
-  for (const field of ["apiKey", "baseUrl"] as const) {
-    const entry = declared[field];
-    if (entry === undefined) continue;
-    if (typeof entry !== "object" || entry === null || Array.isArray(entry)) {
-      return { ok: false, reason: `connection.${field} must be an object when set` };
+  const apiKey = declared.apiKey;
+  if (apiKey !== undefined) {
+    if (typeof apiKey !== "object" || apiKey === null || Array.isArray(apiKey)) {
+      return { ok: false, reason: "connection.apiKey must be an object when set" };
     }
-    const block = entry as Record<string, unknown>;
+    const block = apiKey as Record<string, unknown>;
     if (typeof block.required !== "boolean") {
-      return { ok: false, reason: `connection.${field}.required must be a boolean` };
+      return { ok: false, reason: "connection.apiKey.required must be a boolean" };
     }
-    const env = readEnvList(`connection.${field}.env`, block.env);
+    const env = readEnvList("connection.apiKey.env", block.env);
     if (!env.ok) return env;
-    if (field === "apiKey") {
-      connection.apiKey = { required: block.required, env: env.value };
-      continue;
+    connection.apiKey = { required: block.required, env: env.value };
+  }
+
+  const baseUrl = declared.baseUrl;
+  if (baseUrl !== undefined) {
+    if (typeof baseUrl !== "object" || baseUrl === null || Array.isArray(baseUrl)) {
+      return { ok: false, reason: "connection.baseUrl must be an object when set" };
     }
-    const fallback = readStringField("connection.baseUrl.default", block.default);
-    if (!fallback.ok) return fallback;
-    if (fallback.value !== undefined && !isHttpUrl(fallback.value)) {
-      return {
-        ok: false,
-        reason: "connection.baseUrl.default must be an http:// or https:// URL",
-      };
+    const spec = baseUrl as Record<string, unknown>;
+    // The capability keys tell the two forms apart: one declaration covering
+    // both tools, or one per capability. Keying on them rather than on
+    // `required` keeps a missing `required` reported as exactly that.
+    const perCapability = PROVIDER_TOOLS.filter((tool) => spec[tool] !== undefined);
+    if (perCapability.length === 0) {
+      const single = readBaseUrlDeclaration("connection.baseUrl", spec);
+      if (!single.ok) return single;
+      connection.baseUrl = single.value;
+    } else {
+      if ("required" in spec) {
+        return {
+          ok: false,
+          reason: "connection.baseUrl must not mix a shared declaration with per-capability ones",
+        };
+      }
+      const split: BaseUrlsByCapability = {};
+      for (const tool of perCapability) {
+        const entry = spec[tool];
+        if (entry === undefined) continue;
+        if (typeof entry !== "object" || entry === null || Array.isArray(entry)) {
+          return { ok: false, reason: `connection.baseUrl.${tool} must be an object when set` };
+        }
+        const read = readBaseUrlDeclaration(
+          `connection.baseUrl.${tool}`,
+          entry as Record<string, unknown>,
+        );
+        if (!read.ok) return read;
+        split[tool] = read.value;
+      }
+      connection.baseUrl = split;
     }
-    connection.baseUrl = {
-      required: block.required,
-      env: env.value,
-      ...(fallback.value === undefined ? {} : { default: fallback.value }),
-    };
   }
 
   return { ok: true, value: connection };

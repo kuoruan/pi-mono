@@ -9,7 +9,7 @@
 
 import { getConfigPath } from "#src/config/config.ts";
 import {
-  providerReadiness,
+  providerReadinessForAll,
   requirementNoun,
   type ProviderRequirement,
   type ResolvedValue,
@@ -130,7 +130,11 @@ export function formatStatusReport(current: WebToolsConfig, session: WebboxSessi
   for (const row of providers) {
     const parts: string[] = [];
     if (row.apiKey) parts.push(`api key ${describeValue(row.apiKey, true)}`);
-    if (row.baseUrl) parts.push(`base URL ${describeValue(row.baseUrl, false)}`);
+    for (const { tool, value } of row.baseUrls ?? []) {
+      // A split declaration names the capability the URL serves; the shorthand
+      // declares the provider's own endpoint, and nothing needs naming.
+      parts.push(`base URL ${tool ? `${tool} ` : ""}${describeValue(value, false)}`);
+    }
     if (!row.ready) parts.push(`missing ${row.missing.map(describeRequirement).join(", ")}`);
     const headers = describeHeaders(current, row.name);
     if (headers) parts.push(headers);
@@ -212,7 +216,7 @@ export function formatProviders(current: WebToolsConfig, session: WebboxSession)
   for (const meta of session.catalog.metas) {
     const can = (["search", "fetch"] as const).filter((tool) => meta.capabilities[tool]);
     const parts = [can.join(", ")];
-    const readiness = providerReadiness(session.catalog, meta, current);
+    const readiness = providerReadinessForAll(session.catalog, meta, current);
     if (!readiness.ready) {
       parts.push(`missing ${readiness.missing.map(describeRequirement).join(", ")}`);
     }

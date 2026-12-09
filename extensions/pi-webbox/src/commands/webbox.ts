@@ -15,23 +15,23 @@
 import type { ExtensionAPI, ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 
 import { findProvider } from "#src/catalog/registry.ts";
-import type { ProviderMeta } from "#src/catalog/types.ts";
+import type { ProviderMeta, ProviderTool } from "#src/catalog/types.ts";
 import { getConfigPath, readConfig, writeConfig } from "#src/config/config.ts";
 import {
+  baseUrlScopes,
+  configuredBaseUrlEntry,
+  declaredBaseUrlTools,
+  isBaseUrlsByCapability,
   missingRequirementMessage,
   providerReadiness,
+  providerReadinessForAll,
   requirementNoun,
   resolveApiKey,
   resolveBaseUrl,
 } from "#src/config/connections.ts";
 import { maskApiKey } from "#src/config/mask.ts";
 import type { WebToolsConfig } from "#src/config/schema.ts";
-import {
-  resolveSlot,
-  resolveToolScope,
-  storedSlotValue,
-  type ProviderTool,
-} from "#src/config/slots.ts";
+import { resolveSlot, resolveToolScope, storedSlotValue } from "#src/config/slots.ts";
 import type { WebboxSession } from "#src/session.ts";
 import { bindSession, sessionChange } from "#src/session.ts";
 import { isHttpUrl } from "#src/support/base-url.ts";
@@ -151,14 +151,26 @@ export function registerWebSearchConfigCommand(pi: ExtensionAPI, session: Webbox
       }
 
       const draft: WebToolsConfig = { ...current };
-      const picked = [...new Set([search.name, fetch.name].filter((name) => name !== undefined))];
-      for (const name of picked) {
+      // A provider picked for both slots is set up once, and its prompts cover
+      // the capabilities it was picked for: a URL declared for `fetch` is not
+      // asked for when only `search` chose the provider.
+      const picked = new Map<string, Set<ProviderTool>>();
+      for (const [tool, pick] of [
+        ["search", search],
+        ["fetch", fetch],
+      ] as const) {
+        if (pick.name === undefined) continue;
+        const tools = picked.get(pick.name) ?? new Set<ProviderTool>();
+        tools.add(tool);
+        picked.set(pick.name, tools);
+      }
+      for (const [name, tools] of picked) {
         const meta = findProvider(session.catalog, name);
         if (!meta) {
           ctx.ui.notify(`Unknown provider "${name}" in ${CONFIG_PATH}`, "error");
           return;
         }
-        if (!(await collectProviderSetup(ctx, session, draft, meta))) {
+        if (!(await collectProviderSetup(ctx, session, draft, meta, tools))) {
           ctx.ui.notify(UNCHANGED_MESSAGE, "info");
           return;
         }
@@ -227,12 +239,12 @@ async function chooseSlot(
     entries.push({ keep: stored, label: `(keep invalid: ${slot.problem})` });
   }
   if (currentMeta) {
-    entries.push({ name: currentMeta.name, label: slotLabel(session, currentMeta, current) });
+    entries.push({ name: currentMeta.name, label: slotLabel(session, currentMeta, current, tool) });
   }
   entries.push({ label: DISABLED_CHOICE });
   for (const meta of metas) {
     if (meta.name !== currentMeta?.name)
-      entries.push({ name: meta.name, label: slotLabel(session, meta, current) });
+      entries.push({ name: meta.name, label: slotLabel(session, meta, current, tool) });
   }
 
   const title = tool === "search" ? "Search provider" : "Fetch provider";
@@ -283,10 +295,16 @@ function disambiguate(entries: readonly SlotEntry[]): string[] {
  * @param session - The session, for the catalog.
  * @param meta - The provider metadata.
  * @param current - The config as loaded.
- * @returns The label, with its readiness.
+ * @param tool - The slot the provider is being offered for.
+ * @returns The label, with its readiness for that slot.
  */
-function slotLabel(session: WebboxSession, meta: ProviderMeta, current: WebToolsConfig): string {
-  const { ready, missing } = providerReadiness(session.catalog, meta, current);
+function slotLabel(
+  session: WebboxSession,
+  meta: ProviderMeta,
+  current: WebToolsConfig,
+  tool: ProviderTool,
+): string {
+  const { ready, missing } = providerReadiness(session.catalog, meta, current, tool);
   if (ready) return `${meta.label} (configured)`;
   if (missing.length === 0) return meta.label;
   return `${meta.label} (no ${missing.map(requirementNoun).join(", no ")})`;
@@ -319,6 +337,8 @@ function readAnswer(input: string | null | undefined): FieldAnswer | undefined {
  * @param session - The session, for the catalog the resolver needs.
  * @param draft - The config being built; mutated in place.
  * @param meta - The provider being set up.
+ * @param slots - The slots that chose this provider; a URL declared for another
+ *   capability is not asked for.
  * @returns False when the user cancelled, so the caller can drop the save.
  */
 async function collectProviderSetup(
@@ -326,6 +346,7 @@ async function collectProviderSetup(
   session: WebboxSession,
   draft: WebToolsConfig,
   meta: ProviderMeta,
+  slots: ReadonlySet<ProviderTool>,
 ): Promise<boolean> {
   const connection = meta.connection;
   if (!connection) return true;
@@ -333,8 +354,11 @@ async function collectProviderSetup(
   // Reads use own properties only (a name like `__proto__` must resolve from
   // the file, not from `Object.prototype`), so writes define one explicitly
   // instead of assigning through the prototype chain.
-  const write = (field: "apiKeys" | "baseUrls", value: string | undefined): void => {
-    const map: Record<string, string> = { ...draft[field] };
+  const writeField = <T extends Record<string, unknown>>(
+    field: T,
+    value: T[string] | undefined,
+  ): T => {
+    const map: T = { ...field };
     if (value === undefined) delete map[meta.name];
     else
       Object.defineProperty(map, meta.name, {
@@ -343,15 +367,52 @@ async function collectProviderSetup(
         writable: true,
         configurable: true,
       });
-    draft[field] = map;
+    return map;
+  };
+  const writeKey = (value: string | undefined): void => {
+    draft.apiKeys = writeField(draft.apiKeys ?? {}, value);
+  };
+  const writeBaseUrl = (value: string | Record<string, string> | undefined): void => {
+    draft.baseUrls = writeField(draft.baseUrls ?? {}, value);
   };
 
-  const declaredUrl = connection.baseUrl;
-  if (declaredUrl) {
-    const resolved = resolveBaseUrl(session.catalog, meta.name, draft);
+  // One declaration covers both tools, or one per capability: a split provider
+  // is asked once per URL it declares, and each answer is stored under the
+  // capability that will use it.
+  const spec = connection.baseUrl;
+  const split = spec !== undefined && isBaseUrlsByCapability(spec);
+
+  // A split declaration stores one URL per capability, so its entry is an
+  // object; the shorthand keeps the plain string form.
+  const writeToolUrl = (tool: ProviderTool, value: string | undefined): void => {
+    const stored = configuredBaseUrlEntry(draft, meta.name);
+    // A string answers for every capability this provider declares, so editing
+    // one keeps the others instead of dropping the URL they were using.
+    const entry: Record<string, string> =
+      typeof stored === "string"
+        ? Object.fromEntries(declaredBaseUrlTools(spec).map((declared) => [declared, stored]))
+        : stored
+          ? { ...stored }
+          : {};
+    if (value === undefined) delete entry[tool];
+    else entry[tool] = value;
+    writeBaseUrl(Object.keys(entry).length > 0 ? entry : undefined);
+  };
+  const writeUrl = (tool: ProviderTool | undefined, value: string | undefined): void => {
+    if (split && tool !== undefined) writeToolUrl(tool, value);
+    else writeBaseUrl(value);
+  };
+
+  // One prompt per declared URL. The shorthand answers the same for both tools,
+  // so it is asked once; a split declaration is asked per capability the chosen
+  // slots actually use.
+  const prompts = baseUrlScopes(spec).filter((scope) => scope === undefined || slots.has(scope));
+  for (const scope of prompts) {
+    const resolved = resolveBaseUrl(session.catalog, meta.name, draft, scope);
+    const noun = `${meta.label}${scope ? ` ${scope}` : ""} base URL`;
     if (resolved.problem) {
       ctx.ui.notify(
-        `${meta.label} base URL from ${resolved.source} is not an http(s) URL; set a new one or unset it`,
+        `${noun} from ${resolved.source} is not an http(s) URL; set a new one or unset it`,
         "error",
       );
     }
@@ -359,34 +420,31 @@ async function collectProviderSetup(
       // An environment value cannot be overridden from here: it would shadow
       // whatever is typed.
       ctx.ui.notify(
-        `${meta.label} base URL comes from ${resolved.envVar}; unset it to configure one here`,
+        `${noun} comes from ${resolved.envVar}; unset it to configure one here`,
         "info",
       );
-    } else {
-      // The URL is never echoed: it can carry credentials, and what a prompt
-      // needs to say is whether one is set.
-      const stored = resolved.source === "config";
-      const placeholder = stored
-        ? "Press Enter to keep the current URL, type - to clear, or type a new URL"
-        : !resolved.value
-          ? "Enter the base URL"
-          : "Press Enter to use the default URL, or type a URL";
-      const answer = readAnswer(await ctx.ui.input(`${meta.label} base URL`, placeholder));
-      if (!answer) return false;
-      if (answer.kind === "clear") write("baseUrls", undefined);
-      if (answer.kind === "set") {
-        // Refuse here rather than at call time: an adapter built on `fetch`
-        // supports nothing else, and a saved URL that cannot work would only be
-        // reported once a tool ran.
-        if (!isHttpUrl(answer.value)) {
-          ctx.ui.notify(
-            `${meta.label} base URL must be an http:// or https:// URL — nothing saved`,
-            "error",
-          );
-          return false;
-        }
-        write("baseUrls", answer.value);
+      continue;
+    }
+    // The URL is never echoed: it can carry credentials, and what a prompt
+    // needs to say is whether one is set.
+    const stored = resolved.source === "config";
+    const placeholder = stored
+      ? "Press Enter to keep the current URL, type - to clear, or type a new URL"
+      : !resolved.value
+        ? "Enter the base URL"
+        : "Press Enter to use the default URL, or type a URL";
+    const answer = readAnswer(await ctx.ui.input(noun, placeholder));
+    if (!answer) return false;
+    if (answer.kind === "clear") writeUrl(scope, undefined);
+    if (answer.kind === "set") {
+      // Refuse here rather than at call time: an adapter built on `fetch`
+      // supports nothing else, and a saved URL that cannot work would only be
+      // reported once a tool ran.
+      if (!isHttpUrl(answer.value)) {
+        ctx.ui.notify(`${noun} must be an http:// or https:// URL — nothing saved`, "error");
+        return false;
       }
+      writeUrl(scope, answer.value);
     }
   }
 
@@ -409,17 +467,21 @@ async function collectProviderSetup(
         ),
       );
       if (!answer) return false;
-      if (answer.kind === "clear") write("apiKeys", undefined);
-      if (answer.kind === "set") write("apiKeys", answer.value);
+      if (answer.kind === "clear") writeKey(undefined);
+      if (answer.kind === "set") writeKey(answer.value);
     }
   }
 
   // Still selectable, and still saved: what it needs is reported now and again
   // before the tool runs, so an unfinished provider never reads as a broken one.
-  const readiness = providerReadiness(session.catalog, meta, draft);
-  if (!readiness.ready) {
-    ctx.ui.notify(missingRequirementMessage(meta.name, readiness.missing), "error");
-  }
+  // Only the capabilities these slots would use are reported: a URL declared
+  // for the other one is not something this flow asked for, and naming it here
+  // would point at a fix the flow cannot perform.
+  const { missing } = providerReadinessForAll(session.catalog, meta, draft);
+  const unmet = missing.filter(
+    (requirement) => requirement.tool === undefined || slots.has(requirement.tool),
+  );
+  if (unmet.length > 0) ctx.ui.notify(missingRequirementMessage(meta.name, unmet), "error");
   return true;
 }
 

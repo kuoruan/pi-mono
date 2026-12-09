@@ -50,7 +50,7 @@ search(query, { maxResults, signal, creds }): Promise<SearchResponse>
 fetch(url, format, { signal, creds, fetchPage }): Promise<FetchResponse>
 ```
 
-`creds` is `{ apiKey?, baseUrl? }`, resolved for that call through the same rules the built-in providers use: the environment variables you declare, then `apiKeys.<name>` / `baseUrls.<name>` in the config file, then a declared default. Your module never reads the config file or the environment itself — that is how `/webbox status` and the tools stay in agreement.
+`creds` is `{ apiKey?, baseUrl?, baseUrls? }`: `baseUrl` is the URL resolved for the capability being built, and `baseUrls` carries both halves of a split declaration — an adapter that serves both tools from one instance needs both. They are resolved for that call through the same rules the built-in providers use: the environment variables you declare, then `apiKeys.<name>` / `baseUrls.<name>` in the config file, then a declared default. Your module never reads the config file or the environment itself — that is how `/webbox status` and the tools stay in agreement.
 
 ### Declaring a connection
 
@@ -59,11 +59,22 @@ fetch(url, format, { signal, creds, fetchPage }): Promise<FetchResponse>
 ```ts
 connection?: {
   apiKey?: { required: boolean; env?: readonly string[] };
-  baseUrl?: { required: boolean; env?: readonly string[]; default?: string };
+  // One declaration for both tools, or one per capability when your endpoints
+  // are separate instances.
+  baseUrl?:
+    | { required: boolean; env?: readonly string[]; default?: string }
+    | {
+        search?: { required: boolean; env?: readonly string[]; default?: string };
+        fetch?: { required: boolean; env?: readonly string[]; default?: string };
+      };
 }
 ```
 
-- **Absent field means unsupported.** Without `connection.apiKey` your provider is never prompted for a key and never receives one; without `connection.baseUrl` it is never prompted for a URL and `creds.baseUrl` is `undefined`.
+The single-object form is the shorthand and the usual one: an empty `creds.baseUrl` means the declaration gave no URL for the tool being built.
+
+- **Absent field means unsupported.** Without `connection.apiKey` your provider is never prompted for a key and never receives one; without `connection.baseUrl` it is never prompted for a URL and `creds.baseUrl` is `undefined`. The same holds per capability: a `baseUrl.fetch` entry leaves search with `undefined`, and it is never prompted for a search URL.
+- **The capability keys pick the form.** A `search` or `fetch` key makes it a split declaration; without one it is the shared object, and a missing `required` is reported as exactly that. Declaring both is rejected: `connection.baseUrl must not mix a shared declaration with per-capability ones`.
+- **Split the declaration only when the endpoints are different services.** They are prompted, stored (`baseUrls.<name>.fetch`) and reported separately, which is noise for a provider whose two endpoints share one instance. `/webbox config` asks for the capabilities the chosen slots use, while `/webbox status` reports every declared one.
 - **`env` is an ordered list.** The first variable holding a non-empty value wins, then the config file, then `default`. Declare several when a vendor renamed its variable; `env` is not a fallback chain in any other sense.
 - **`required: true` is checked before your provider is called**, so a missing key is reported as `Provider "<name>" needs an API key (set KEY_ENV). Run /webbox config to configure it.` instead of an opaque authentication failure.
 - **`default` counts as satisfied.** A provider with a default base URL works with no setup at all.

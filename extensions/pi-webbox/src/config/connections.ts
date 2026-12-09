@@ -11,7 +11,15 @@
  */
 
 import { findProvider } from "#src/catalog/registry.ts";
-import type { ProviderCatalog, ProviderMeta } from "#src/catalog/types.ts";
+import {
+  PROVIDER_TOOLS as TOOLS,
+  type BaseUrlDeclaration,
+  type BaseUrlsByCapability,
+  type BaseUrlSpec,
+  type ProviderCatalog,
+  type ProviderMeta,
+  type ProviderTool,
+} from "#src/catalog/types.ts";
 import { isHttpUrl } from "#src/support/base-url.ts";
 
 import type { WebToolsConfig } from "./schema.ts";
@@ -35,6 +43,8 @@ export interface ResolvedValue {
 /** A declared requirement with nothing usable to satisfy it. */
 export interface ProviderRequirement {
   field: "apiKey" | "baseUrl";
+  /** The capability the requirement belongs to, when the provider splits them. */
+  tool?: ProviderTool;
   /** The environment variables that would have satisfied it. */
   env: readonly string[];
   /** Set when a value exists but is unusable, rather than being absent. */
@@ -83,6 +93,104 @@ function ownValue(map: Record<string, string> | undefined, name: string): string
 }
 
 /**
+ * The declaration one capability gets. `undefined` names the provider's own
+ * declaration, the one a single-object shorthand gives to both tools; a split
+ * declaration has none, since each URL belongs to a capability.
+ *
+ * @param spec - The provider's declaration.
+ * @param scope - The capability being resolved for, or `undefined` for the provider's own.
+ * @returns The declaration for this scope, or `undefined` when it has none.
+ */
+export function baseUrlDeclarationFor(
+  spec: BaseUrlSpec | undefined,
+  scope: ProviderTool | undefined,
+): BaseUrlDeclaration | undefined {
+  if (!spec) return undefined;
+  if (!isBaseUrlsByCapability(spec)) return spec;
+  return scope === undefined ? undefined : spec[scope];
+}
+
+/**
+ * Which capabilities a declaration gives a base URL to, in tool order.
+ *
+ * @param spec - The provider's declaration.
+ * @returns The tools that declare a URL; both for the single-object shorthand.
+ */
+export function declaredBaseUrlTools(spec: BaseUrlSpec | undefined): ProviderTool[] {
+  return TOOLS.filter((tool) => baseUrlDeclarationFor(spec, tool) !== undefined);
+}
+
+/**
+ * The base URLs a declaration has, one entry per declaration: `undefined` for
+ * the provider's own, a capability for each URL a split declaration names.
+ * Every surface that lists or checks them enumerates this instead of deciding
+ * the shorthand's shape again.
+ *
+ * @param spec - The provider's declaration.
+ * @returns One scope per declared URL, in tool order.
+ */
+export function baseUrlScopes(spec: BaseUrlSpec | undefined): (ProviderTool | undefined)[] {
+  if (!spec) return [];
+  return isBaseUrlsByCapability(spec) ? declaredBaseUrlTools(spec) : [undefined];
+}
+
+/**
+ * Whether a declaration splits its base URLs by capability. The single-object
+ * shorthand answers `false`; a split declaration answers `true` even when it
+ * gives only one capability a URL.
+ *
+ * @param spec - The provider's declaration.
+ * @returns True for the per-capability form.
+ */
+export function isBaseUrlsByCapability(spec: BaseUrlSpec): spec is BaseUrlsByCapability {
+  return !("required" in spec);
+}
+
+/** What `baseUrls.<name>` holds: one URL, or one per capability. */
+export type ConfiguredBaseUrl = NonNullable<WebToolsConfig["baseUrls"]>[string];
+
+/**
+ * Reads one provider's `baseUrls` entry, own property only: a name like
+ * `constructor` must resolve from the file, not from `Object.prototype`.
+ *
+ * @param config - The parsed config.
+ * @param name - The provider name.
+ * @returns The stored entry, or `undefined`.
+ */
+export function configuredBaseUrlEntry(
+  config: WebToolsConfig,
+  name: string,
+): ConfiguredBaseUrl | undefined {
+  const map = config.baseUrls;
+  if (!map || !Object.hasOwn(map, name)) return undefined;
+  return map[name];
+}
+
+/**
+ * Reads the base URL a provider's config entry gives one scope. A string is the
+ * shorthand: it answers for whichever capability asks. A per-capability object
+ * is read only for a split declaration — the form is written for one, so
+ * honouring it for the other would make two surfaces disagree about one file.
+ *
+ * @param config - The parsed config.
+ * @param name - The provider name.
+ * @param scope - The capability being resolved for, or `undefined` for the provider's own.
+ * @param split - Whether the provider declares one URL per capability.
+ * @returns The configured URL, or `undefined`.
+ */
+function ownBaseUrl(
+  config: WebToolsConfig,
+  name: string,
+  scope: ProviderTool | undefined,
+  split: boolean,
+): string | undefined {
+  const entry = configuredBaseUrlEntry(config, name);
+  if (typeof entry === "string") return entry;
+  if (!entry || typeof entry !== "object" || !split || scope === undefined) return undefined;
+  return Object.hasOwn(entry, scope) ? entry[scope] : undefined;
+}
+
+/**
  * Resolves a provider's API key and names the tier that supplied it.
  *
  * A provider that declares no API key never resolves one: nothing is injected
@@ -111,27 +219,32 @@ export function resolveApiKey(
 }
 
 /**
- * Resolves a provider's base URL and names the tier that supplied it: the
- * declared env vars, then `baseUrls[name]`, then the declared default. A
- * provider that declares no base URL resolves to `unset`.
+ * Resolves a provider's base URL for one scope and names the tier that
+ * supplied it: the declared env vars, then `baseUrls[name]`, then the declared
+ * default. A provider — or a single capability of a split provider — that
+ * declares no base URL at all resolves to `unset`.
  *
  * @param catalog - The providers this session loaded.
  * @param providerName - The provider to resolve for.
  * @param config - The parsed config.
+ * @param scope - The capability to resolve for, or `undefined` for the provider's own.
  * @returns The URL and its source.
  */
 export function resolveBaseUrl(
   catalog: ProviderCatalog,
   providerName: string,
   config: WebToolsConfig,
+  scope: ProviderTool | undefined,
 ): ResolvedValue {
-  const declared = findProvider(catalog, providerName)?.connection?.baseUrl;
+  const spec = findProvider(catalog, providerName)?.connection?.baseUrl;
+  const declared = baseUrlDeclarationFor(spec, scope);
   if (!declared) return { source: "unset" };
 
   const envUrl = envValue(declared.env);
   if (envUrl) return describeUrl(envUrl.value, "env", envUrl.envVar);
 
-  const configUrl = ownValue(config.baseUrls, providerName)?.trim();
+  const split = spec !== undefined && isBaseUrlsByCapability(spec);
+  const configUrl = ownBaseUrl(config, providerName, scope, split)?.trim();
   if (configUrl) return describeUrl(configUrl, "config");
 
   if (declared.default) return describeUrl(declared.default, "default");
@@ -163,56 +276,96 @@ export interface ResolvedConnection {
 }
 
 /**
- * Resolves both declared fields for one provider, once. Every consumer that
- * needs more than one of them — the adapter, readiness, `/webbox status` — reads this
- * snapshot instead of re-resolving, so they cannot disagree.
+ * Resolves both declared fields for one provider and one scope, once.
+ * Every consumer that needs more than one of them — the adapter, readiness,
+ * `/webbox status` — reads this snapshot instead of re-resolving, so they cannot
+ * disagree.
  *
  * @param catalog - The providers this session loaded.
  * @param providerName - The provider to resolve for.
  * @param config - The parsed config.
+ * @param scope - The capability being resolved for, or `undefined` for the provider's own.
  * @returns The resolved key and base URL, each with its source.
  */
 export function resolveConnection(
   catalog: ProviderCatalog,
   providerName: string,
   config: WebToolsConfig,
+  scope: ProviderTool | undefined,
 ): ResolvedConnection {
   return {
     apiKey: resolveApiKey(catalog, providerName, config),
-    baseUrl: resolveBaseUrl(catalog, providerName, config),
+    baseUrl: resolveBaseUrl(catalog, providerName, config, scope),
   };
 }
 
 /**
- * Whether a provider has everything its declaration requires. A declared
- * default satisfies a required base URL — "the user has not typed a URL" is not
- * the same as "unusable".
+ * Whether a provider is ready to serve one capability. A declared default
+ * satisfies a required base URL — "the user has not typed a URL" is not the same
+ * as "unusable".
  *
  * @param catalog - The providers this session loaded.
  * @param meta - The provider metadata.
  * @param config - The parsed config.
- * @returns Whether it is ready, and the requirements nothing satisfies.
+ * @param scope - The capability it would serve, or `undefined` for the provider's own declarations.
+ * @returns Whether it is ready for that scope, and what nothing satisfies.
  */
 export function providerReadiness(
   catalog: ProviderCatalog,
   meta: ProviderMeta,
   config: WebToolsConfig,
+  scope: ProviderTool | undefined,
 ): ProviderReadiness {
-  return readinessFromResolved(meta, resolveConnection(catalog, meta.name, config));
+  return readinessFromResolved(meta, resolveConnection(catalog, meta.name, config, scope), scope);
 }
 
 /**
- * Whether a provider is ready, given a connection that was already resolved.
- * The one implementation of readiness: callers holding a snapshot (a tool call,
- * `/webbox status`) use it directly instead of resolving the same fields again.
+ * Whether a provider is ready for every capability it declares. The overview
+ * surfaces (`/webbox status`, `/webbox providers`) report a provider once, not
+ * once per tool, so they ask this instead of picking a capability at random.
+ *
+ * @param catalog - The providers this session loaded.
+ * @param meta - The provider metadata.
+ * @param config - The parsed config.
+ * @returns Whether it is ready everywhere, and every unsatisfied requirement.
+ */
+export function providerReadinessForAll(
+  catalog: ProviderCatalog,
+  meta: ProviderMeta,
+  config: WebToolsConfig,
+): ProviderReadiness {
+  const missing: ProviderRequirement[] = [];
+  // The key is declared once, so it is checked once: no capability owns it.
+  const keyOnly = providerReadiness(catalog, meta, config, undefined);
+  missing.push(...keyOnly.missing.filter((requirement) => requirement.field === "apiKey"));
+  // One pass per declared URL: the shorthand is one URL for the provider, a
+  // split declaration is one URL per capability it names.
+  for (const scope of baseUrlScopes(meta.connection?.baseUrl)) {
+    missing.push(
+      ...providerReadiness(catalog, meta, config, scope).missing.filter(
+        (requirement) => requirement.field === "baseUrl",
+      ),
+    );
+  }
+  return { ready: missing.length === 0, missing };
+}
+
+/**
+ * Whether a provider is ready, given a connection that was already resolved for
+ * one capability. The one implementation of readiness: callers holding a
+ * snapshot (a tool call, `/webbox status`) use it directly instead of resolving
+ * the same fields again.
  *
  * @param meta - The provider metadata.
  * @param connection - Its resolved key and base URL.
+ * @param scope - The capability the snapshot was resolved for, or `undefined` for the provider's
+ *   own.
  * @returns Whether it is ready, and the requirements nothing satisfies.
  */
 export function readinessFromResolved(
   meta: ProviderMeta,
   connection: ResolvedConnection,
+  scope: ProviderTool | undefined,
 ): ProviderReadiness {
   const missing: ProviderRequirement[] = [];
   const declaredKey = meta.connection?.apiKey;
@@ -222,13 +375,25 @@ export function readinessFromResolved(
   // A base URL that is set but unusable blocks the provider whether or not the
   // field is required: `required` decides whether it may be absent, not whether
   // a broken value is acceptable.
-  const declaredUrl = meta.connection?.baseUrl;
+  const declaredSpec = meta.connection?.baseUrl;
+  const declaredUrl = baseUrlDeclarationFor(declaredSpec, scope);
   if (declaredUrl) {
+    // The capability rides along only where a provider splits its URLs: the
+    // requirement for a single-object declaration is the provider's own.
+    const scoped =
+      scope !== undefined && declaredSpec !== undefined && isBaseUrlsByCapability(declaredSpec)
+        ? { tool: scope }
+        : {};
     const resolvedUrl = connection.baseUrl;
     if (resolvedUrl.problem) {
-      missing.push({ field: "baseUrl", env: declaredUrl.env ?? [], problem: resolvedUrl.problem });
+      missing.push({
+        field: "baseUrl",
+        ...scoped,
+        env: declaredUrl.env ?? [],
+        problem: resolvedUrl.problem,
+      });
     } else if (!resolvedUrl.value && declaredUrl.required) {
-      missing.push({ field: "baseUrl", env: declaredUrl.env ?? [] });
+      missing.push({ field: "baseUrl", ...scoped, env: declaredUrl.env ?? [] });
     }
   }
   return { ready: missing.length === 0, missing };
@@ -243,8 +408,11 @@ export function readinessFromResolved(
  * @returns The noun for the missing field.
  */
 export function requirementNoun(requirement: ProviderRequirement): string {
-  if (requirement.problem) return "valid base URL";
-  return requirement.field === "apiKey" ? "API key" : "base URL";
+  // A split declaration gives a capability its own URL, and a list of two
+  // missing base URLs is only readable when each names the one it belongs to.
+  const scope = requirement.tool ? `${requirement.tool} ` : "";
+  if (requirement.problem) return `${scope}valid base URL`;
+  return requirement.field === "apiKey" ? "API key" : `${scope}base URL`;
 }
 
 /**
@@ -260,8 +428,9 @@ export function missingRequirementMessage(
   missing: readonly ProviderRequirement[],
 ): string {
   const describe = (requirement: ProviderRequirement) => {
-    if (requirement.problem) return "a valid http(s) base URL";
-    const what = requirement.field === "apiKey" ? "an API key" : "a base URL";
+    const scope = requirement.tool ? `${requirement.tool} ` : "";
+    if (requirement.problem) return `a ${scope}valid http(s) base URL`;
+    const what = requirement.field === "apiKey" ? "an API key" : `a ${scope}base URL`;
     const where = requirement.env.length > 0 ? ` (set ${requirement.env.join(" or ")})` : "";
     return `${what}${where}`;
   };
