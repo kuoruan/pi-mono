@@ -8,6 +8,7 @@ import type {
 } from "#src/catalog/types.ts";
 import { stripTrailingSlashes } from "#src/support/base-url.ts";
 import { createVendorRequest, parseJsonBody } from "#src/support/http.ts";
+import { toSearchResults } from "#src/support/search-result.ts";
 
 export const SEARXNG_DEFAULT_URL = "http://localhost:8080";
 const SEARXNG_API_KEY_ENV_VAR = "SEARXNG_API_KEY";
@@ -53,11 +54,8 @@ interface SearxngRawResponse {
  * @returns The results the tool reports.
  */
 function normalizeSearxngResults(raw: SearxngRawResponse, maxResults: number): SearchResult[] {
-  return (raw.results ?? []).slice(0, maxResults).map((r) => ({
-    title: r.title ?? "",
-    url: r.url ?? "",
-    snippet: r.content ?? "",
-  }));
+  const rows = (raw.results ?? []).slice(0, maxResults);
+  return toSearchResults(rows, (r) => ({ title: r.title, url: r.url, snippet: r.content }));
 }
 
 function hintForSearchStatus(status: number): string {

@@ -7,6 +7,7 @@
  * in tests without a Pi context.
  */
 
+import type { ProviderTool } from "#src/catalog/types.ts";
 import { getConfigPath } from "#src/config/config.ts";
 import {
   providerReadinessForAll,
@@ -24,8 +25,10 @@ import {
   type ToolScope,
 } from "#src/config/slots.ts";
 import { providerStatus } from "#src/config/status.ts";
-import { GITHUB_TOKEN_ENV_VAR } from "#src/fetch/interceptors/index.ts";
+import { GITHUB_TOKEN_ENV_VAR, PROVIDER_TOOLS } from "#src/constants.ts";
 import { sessionChange, type WebboxSession } from "#src/session.ts";
+
+import { SUBCOMMANDS } from "./subcommands.ts";
 
 const CONFIG_PATH = getConfigPath();
 
@@ -86,9 +89,7 @@ function describeRequirement(requirement: ProviderRequirement): string {
  * @returns The lines for both tools and, when it applies, the pending note.
  */
 function slotLines(session: WebboxSession, scope: ToolScope): string[] {
-  const lines = (["search", "fetch"] as const).map(
-    (tool) => `  ${tool} provider: ${describeSlot(scope[tool])}`,
-  );
+  const lines = PROVIDER_TOOLS.map((tool) => `  ${tool} provider: ${describeSlot(scope[tool])}`);
   const change = sessionChange(session, scope);
   if (change.toolsChanged || change.bindingsChanged) {
     lines.push(
@@ -177,13 +178,6 @@ export function formatStatusReport(current: WebToolsConfig, session: WebboxSessi
   return lines.join("\n");
 }
 
-/** The commands this handler answers, in the order the overview lists them. */
-export const SUBCOMMANDS = ["status", "config", "providers", "help"] as const;
-
-/** What an unrecognised or incomplete invocation prints. */
-export const USAGE =
-  "Usage: /webbox, /webbox status, /webbox config, /webbox providers, /webbox help";
-
 /**
  * Renders the bare `/webbox` output: what each tool currently resolves to, and
  * where the settings live. Read-only, so it is the safe thing to type first.
@@ -198,7 +192,7 @@ export function formatOverview(current: WebToolsConfig, session: WebboxSession):
     "Web tools:",
     ...slotLines(session, scope),
     `  config file: ${CONFIG_PATH}`,
-    `  /webbox ${SUBCOMMANDS.join(" · ")}`,
+    `  /webbox ${SUBCOMMANDS.map((command) => command.name).join(" · ")}`,
   ].join("\n");
 }
 
@@ -214,7 +208,7 @@ export function formatOverview(current: WebToolsConfig, session: WebboxSession):
 export function formatProviders(current: WebToolsConfig, session: WebboxSession): string {
   const lines = ["Providers:"];
   for (const meta of session.catalog.metas) {
-    const can = (["search", "fetch"] as const).filter((tool) => meta.capabilities[tool]);
+    const can = PROVIDER_TOOLS.filter((tool) => meta.capabilities[tool]);
     const parts = [can.join(", ")];
     const readiness = providerReadinessForAll(session.catalog, meta, current);
     if (!readiness.ready) {
@@ -255,7 +249,7 @@ function describeSlot(slot: SlotResolution): string {
  * @returns One slot per tool, or `(not registered)` for an absent tool.
  */
 function describeApplied(scope: ToolScope, bindings: { search?: string; fetch?: string }): string {
-  const slot = (tool: "search" | "fetch") =>
+  const slot = (tool: ProviderTool) =>
     `${tool} = ${
       isSlotEnabled(scope[tool]) ? (bindings[tool] ?? "(unbound)") : "(not registered)"
     }`;

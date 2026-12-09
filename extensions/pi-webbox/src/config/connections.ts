@@ -12,7 +12,6 @@
 
 import { findProvider } from "#src/catalog/registry.ts";
 import {
-  PROVIDER_TOOLS as TOOLS,
   type BaseUrlDeclaration,
   type BaseUrlsByCapability,
   type BaseUrlSpec,
@@ -20,6 +19,7 @@ import {
   type ProviderMeta,
   type ProviderTool,
 } from "#src/catalog/types.ts";
+import { PROVIDER_TOOLS } from "#src/constants.ts";
 import { isHttpUrl } from "#src/support/base-url.ts";
 
 import type { WebToolsConfig } from "./schema.ts";
@@ -117,7 +117,7 @@ export function baseUrlDeclarationFor(
  * @returns The tools that declare a URL; both for the single-object shorthand.
  */
 export function declaredBaseUrlTools(spec: BaseUrlSpec | undefined): ProviderTool[] {
-  return TOOLS.filter((tool) => baseUrlDeclarationFor(spec, tool) !== undefined);
+  return PROVIDER_TOOLS.filter((tool) => baseUrlDeclarationFor(spec, tool) !== undefined);
 }
 
 /**

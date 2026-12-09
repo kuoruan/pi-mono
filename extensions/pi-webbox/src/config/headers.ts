@@ -10,7 +10,8 @@
  */
 
 import type { ProviderHeaders } from "#src/catalog/types.ts";
-import { isValidHeader, WILDCARD_ORIGIN } from "#src/support/headers.ts";
+import { WILDCARD_ORIGIN } from "#src/constants.ts";
+import { isValidHeader } from "#src/support/headers.ts";
 
 import type { WebToolsConfig } from "./schema.ts";
 

@@ -10,6 +10,7 @@ import type {
   SearchResult,
 } from "#src/catalog/types.ts";
 import { createVendorRequest, emptyContentError, readApiJson } from "#src/support/http.ts";
+import { toSearchResults } from "#src/support/search-result.ts";
 
 const KAGI_API_URL = "https://kagi.com/api/v1";
 const KAGI_API_KEY_ENV_VAR = "KAGI_API_KEY";
@@ -53,11 +54,7 @@ interface KagiExtractResponse {
  * @returns The results the tool reports.
  */
 function normalizeKagiResults(rows: KagiSearchRow[]): SearchResult[] {
-  return rows.map((row) => ({
-    title: row.title ?? "",
-    url: row.url ?? "",
-    snippet: row.snippet ?? "",
-  }));
+  return toSearchResults(rows, (row) => ({ title: row.title, url: row.url, snippet: row.snippet }));
 }
 
 export class KagiProvider implements FullProvider {

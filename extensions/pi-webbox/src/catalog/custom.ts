@@ -18,16 +18,16 @@ import { join } from "node:path";
 import { createJiti } from "jiti";
 
 import { getExtensionDir } from "#src/config/config.ts";
+import { PROVIDER_TOOLS } from "#src/constants.ts";
 import { systemPageFetcher } from "#src/fetch/page.ts";
 import { isHttpUrl } from "#src/support/base-url.ts";
 import {
-  headersForOrigin,
+  targetHeadersFor,
   isValidHeader,
   mergeHeaders,
   originOfUrl,
 } from "#src/support/headers.ts";
 
-import { PROVIDER_TOOLS } from "./types.ts";
 import type {
   BaseUrlDeclaration,
   BaseUrlsByCapability,
@@ -74,7 +74,7 @@ export function providerModulesDir(): string {
  * @returns True for `.ts`/`.mts`/`.js`, ignoring declarations, dotfiles and `_`-prefixed files.
  */
 function isProviderModule(name: string): boolean {
-  if (name === "" || name.startsWith(".") || name.startsWith("_")) return false;
+  if (name.startsWith(".") || name.startsWith("_")) return false;
   if (name.endsWith(".d.ts")) return false;
   return MODULE_EXTENSIONS.some((extension) => name.endsWith(extension));
 }
@@ -114,13 +114,19 @@ type ModuleFetch = (
   context: CustomFetchContext,
 ) => Promise<FetchResponse>;
 
-interface LoadedProvider {
+// Which capabilities a snapshot has, as a union rather than two optional
+// fields: "a module implements at least one" is then a fact the type carries,
+// and building the adapter needs no unreachable fallback.
+type LoadedCapabilities =
+  | { kind: "search"; search: ModuleSearch }
+  | { kind: "fetch"; fetch: ModuleFetch }
+  | { kind: "both"; search: ModuleSearch; fetch: ModuleFetch };
+
+type LoadedProvider = {
   name: string;
   label: string;
   connection?: ProviderConnection;
-  search?: ModuleSearch;
-  fetch?: ModuleFetch;
-}
+} & LoadedCapabilities;
 
 // A field read that either yields a value or the reason it cannot be used.
 type Read<T> = { ok: true; value: T } | { ok: false; reason: string };
@@ -226,7 +232,12 @@ function readConnection(value: unknown): Read<ProviderConnection | undefined> {
     // The capability keys tell the two forms apart: one declaration covering
     // both tools, or one per capability. Keying on them rather than on
     // `required` keeps a missing `required` reported as exactly that.
-    const perCapability = PROVIDER_TOOLS.filter((tool) => spec[tool] !== undefined);
+    const perCapability = PROVIDER_TOOLS.flatMap((tool) => {
+      // Read once: a module object may define a getter, and validating one value
+      // while reading another is how a declaration becomes two.
+      const entry = spec[tool];
+      return entry === undefined ? [] : [{ tool, entry }];
+    });
     if (perCapability.length === 0) {
       const single = readBaseUrlDeclaration("connection.baseUrl", spec);
       if (!single.ok) return single;
@@ -239,9 +250,7 @@ function readConnection(value: unknown): Read<ProviderConnection | undefined> {
         };
       }
       const split: BaseUrlsByCapability = {};
-      for (const tool of perCapability) {
-        const entry = spec[tool];
-        if (entry === undefined) continue;
+      for (const { tool, entry } of perCapability) {
         if (typeof entry !== "object" || entry === null || Array.isArray(entry)) {
           return { ok: false, reason: `connection.baseUrl.${tool} must be an object when set` };
         }
@@ -293,13 +302,23 @@ function validateProviderModule(value: unknown): LoadedProvider | string {
     return "a provider must implement search, fetch, or both";
   }
 
-  return {
+  const meta = {
     name: name.trim(),
     label: label.trim(),
     ...(connection ? { connection } : {}),
-    ...(searchEntry === undefined ? {} : { search: (searchEntry as ModuleSearch).bind(value) }),
-    ...(fetchEntry === undefined ? {} : { fetch: (fetchEntry as ModuleFetch).bind(value) }),
   };
+  if (searchEntry !== undefined && fetchEntry !== undefined) {
+    return {
+      ...meta,
+      kind: "both",
+      search: (searchEntry as ModuleSearch).bind(value),
+      fetch: (fetchEntry as ModuleFetch).bind(value),
+    };
+  }
+  if (searchEntry !== undefined) {
+    return { ...meta, kind: "search", search: (searchEntry as ModuleSearch).bind(value) };
+  }
+  return { ...meta, kind: "fetch", fetch: (fetchEntry as ModuleFetch).bind(value) };
 }
 
 /**
@@ -314,8 +333,9 @@ function providerMetaFor(custom: LoadedProvider): ProviderMeta {
     name: custom.name,
     label: custom.label,
     // Read from the snapshot, not from a built adapter: choosing a provider must
-    // not depend on credentials resolving.
-    capabilities: { search: custom.search !== undefined, fetch: custom.fetch !== undefined },
+    // not depend on credentials resolving. `kind` names what is there, so each
+    // flag is "everything except the other capability".
+    capabilities: { search: custom.kind !== "fetch", fetch: custom.kind !== "search" },
     ...(custom.connection ? { connection: custom.connection } : {}),
     create: (creds, pageFetcher) => adaptProvider(custom, creds, pageFetcher),
   };
@@ -344,7 +364,7 @@ function fetchPageFor(
   headers?: ProviderHeaders,
 ) {
   const fetcher = pageFetcher ?? systemPageFetcher;
-  const configured = headersForOrigin(headers);
+  const configuredFor = (origin: string) => targetHeadersFor(headers, origin);
   return (options?: FetchPageOptions) => {
     // A module is loaded as code, not type-checked: the old string argument
     // would otherwise be read as `options` and silently lose its format.
@@ -366,7 +386,7 @@ function fetchPageFor(
     return fetcher.fetch(target, options?.format ?? format, {
       signal,
       headersFor: (origin) =>
-        mergeHeaders(configured(origin), origin === asked ? extra : undefined),
+        mergeHeaders(configuredFor(origin), origin === asked ? extra : undefined),
     });
   };
 }
@@ -388,7 +408,6 @@ function adaptProvider(
   pageFetcher: PageFetcher | undefined,
 ): ProviderAdapter {
   const base = { name: custom.name, label: custom.label };
-  const { search: runSearch, fetch: runFetch } = custom;
   const resolved = {
     ...creds,
     apiKey: creds.apiKey || undefined,
@@ -398,28 +417,24 @@ function adaptProvider(
   // The callbacks are the snapshot's bound methods; the context is the call's
   // own, extended with what the host owes the module — credentials and, for
   // fetch, `fetchPage` bound to this call's URL, format and signal (ADR 0002).
-  const search = runSearch
-    ? async (query: string, context: SearchContext) =>
-        checkSearchResponse(custom.name, await runSearch(query, { ...context, creds: resolved }))
-    : undefined;
-  const fetch = runFetch
-    ? async (url: string, format: FetchFormat, context: FetchContext) =>
-        checkFetchResponse(
-          custom.name,
-          await runFetch(url, format, {
-            ...context,
-            creds: resolved,
-            fetchPage: fetchPageFor(pageFetcher, url, format, context.signal, resolved.headers),
-          }),
-        )
-    : undefined;
+  const wrapSearch = (run: ModuleSearch) => async (query: string, context: SearchContext) =>
+    checkSearchResponse(custom.name, await run(query, { ...context, creds: resolved }));
+  const wrapFetch =
+    (run: ModuleFetch) => async (url: string, format: FetchFormat, context: FetchContext) =>
+      checkFetchResponse(
+        custom.name,
+        await run(url, format, {
+          ...context,
+          creds: resolved,
+          fetchPage: fetchPageFor(pageFetcher, url, format, context.signal, resolved.headers),
+        }),
+      );
 
-  if (search && fetch) return { ...base, search, fetch };
-  if (search) return { ...base, search };
-  if (fetch) return { ...base, fetch };
-  // Exhaustive branch TypeScript needs, not a state the loader produces:
-  // validation rejects a module with neither capability.
-  throw new Error(`Provider "${custom.name}" implements neither search nor fetch`);
+  if (custom.kind === "both") {
+    return { ...base, search: wrapSearch(custom.search), fetch: wrapFetch(custom.fetch) };
+  }
+  if (custom.kind === "search") return { ...base, search: wrapSearch(custom.search) };
+  return { ...base, fetch: wrapFetch(custom.fetch) };
 }
 
 /**

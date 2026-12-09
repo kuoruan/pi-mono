@@ -21,14 +21,11 @@ export interface FetchResponse {
 // missing requirement before it runs.
 export interface ProviderCredentials {
   apiKey?: string;
-  /** The base URL resolved for the capability being built. */
-  baseUrl?: string;
   /**
-   * Every base URL the provider declares, keyed by capability. Present for a
-   * provider that splits its declaration, whose adapter serves both tools from
-   * one instance and so needs both endpoints, not just this call's.
+   * The base URL resolved for the capability being built. An adapter instance
+   * serves one call of one capability, so this is the only endpoint it needs.
    */
-  baseUrls?: Partial<Record<ProviderTool, string>>;
+  baseUrl?: string;
   headers?: ProviderHeaders;
 }
 
@@ -58,9 +55,6 @@ export interface ApiKeyDeclaration {
 
 /** The two tools a provider can serve, and the keys a base URL can be split by. */
 export type ProviderTool = "search" | "fetch";
-
-/** Every capability, in the order they are reported and prompted for. */
-export const PROVIDER_TOOLS = ["search", "fetch"] as const satisfies readonly ProviderTool[];
 
 export interface BaseUrlDeclaration {
   /** Whether the provider cannot work without a base URL. */
@@ -307,9 +301,15 @@ export interface ProviderCapability {
 export interface ProviderMeta extends ProviderModuleMeta {
   readonly capabilities: ProviderCapability;
   /**
-   * Builds the adapter.
+   * Builds the adapter for one call of one capability.
    *
-   * @param creds - The API key and base URL resolved for this provider.
+   * `creds.baseUrl` is the endpoint of *that* capability, so the returned
+   * adapter is only ever called for it — a provider whose two capabilities use
+   * different hosts is built twice, once per tool. Nothing may cache one
+   * instance and call both methods on it.
+   *
+   * @param creds - The API key and base URL resolved for this provider, for the
+   *   capability being built.
    * @param pageFetcher - The page fetcher this load lends the provider, if it
    *   fetches pages.
    * @returns The adapter, typed by the capability it implements.

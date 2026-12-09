@@ -19,16 +19,12 @@ import type {
   PageFetcher,
   PageRequestOptions,
 } from "#src/catalog/types.ts";
+import { MAX_REDIRECTS, REDIRECT_STATUSES } from "#src/constants.ts";
 import { mergeHeaders } from "#src/support/headers.ts";
 
 import { htmlToMarkdownBody } from "./markdown.ts";
 import { requestTransport, type FetchTransportInit, type TransportResponse } from "./transport.ts";
-import {
-  assertFetchableUrl,
-  MAX_REDIRECTS,
-  type ResolveHost,
-  systemResolveHost,
-} from "./url-guard.ts";
+import { assertFetchableUrl, type ResolveHost, systemResolveHost } from "./url-guard.ts";
 
 const USER_AGENT = "Mozilla/5.0 (compatible; pi-webbox/0.1.0)";
 const FETCH_ACCEPT_HEADER =
@@ -76,7 +72,6 @@ const TEXTUAL_APPLICATION_SUBTYPES = new Set([
   "application/toml",
   "application/graphql",
 ]);
-const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 const SCRIPT_BLOCK_REGEX = /<script[\s\S]*?<\/script>/gi;
 const STYLE_BLOCK_REGEX = /<style[\s\S]*?<\/style>/gi;
 const NOSCRIPT_BLOCK_REGEX = /<noscript[\s\S]*?<\/noscript>/gi;
@@ -195,13 +190,6 @@ function isTextualContentType(contentType: string): boolean {
   return TEXTUAL_APPLICATION_SUBTYPES.has(type);
 }
 
-function assertTextContentType(contentType: string): void {
-  if (!isTextualContentType(contentType)) {
-    throw new Error(
-      `Unsupported content type: ${contentType}. web_fetch supports text pages only.`,
-    );
-  }
-}
 const REQUEST_HEADERS: Record<string, string> = {
   "User-Agent": USER_AGENT,
   Accept: FETCH_ACCEPT_HEADER,
@@ -378,7 +366,11 @@ export function createPageFetcher(ports: PageNetworkPorts): PageFetcher {
       const { response } = served;
       try {
         const contentType = response.headers.get("content-type") ?? "";
-        assertTextContentType(contentType);
+        if (!isTextualContentType(contentType)) {
+          throw new Error(
+            `Unsupported content type: ${contentType}. web_fetch supports text pages only.`,
+          );
+        }
         const { text, title } = await extractBodyAsText(response, contentType, format, url);
         // `contentLength` stays what the header said, compressed bytes included:
         // it is a reported fact about the transfer, not the amount extracted.

@@ -18,7 +18,7 @@ import type {
   ProviderHeaders,
 } from "#src/catalog/types.ts";
 import { systemPageFetcher } from "#src/fetch/page.ts";
-import { headersForOrigin } from "#src/support/headers.ts";
+import { targetHeadersFor } from "#src/support/headers.ts";
 
 const HTTP_FETCH_PROVIDER_NAME = "http";
 
@@ -61,7 +61,7 @@ export class HttpFetchProvider implements FetchProvider {
     const { signal } = context;
     return this.#fetcher.fetch(url, format, {
       signal,
-      headersFor: headersForOrigin(this.headers),
+      headersFor: (origin) => targetHeadersFor(this.headers, origin),
     });
   }
 }

@@ -10,6 +10,7 @@ import type {
   SearchResult,
 } from "#src/catalog/types.ts";
 import { createVendorRequest, emptyContentError, readApiJson } from "#src/support/http.ts";
+import { toSearchResults } from "#src/support/search-result.ts";
 
 const PARALLEL_API_URL = "https://api.parallel.ai";
 const PARALLEL_API_KEY_ENV_VAR = "PARALLEL_API_KEY";
@@ -47,9 +48,9 @@ interface ParallelExtractResponse {
  * @returns The results the tool reports.
  */
 function normalizeParallelResults(rows: ParallelResult[]): SearchResult[] {
-  return rows.map((row) => ({
-    title: row.title ?? "",
-    url: row.url ?? "",
+  return toSearchResults(rows, (row) => ({
+    title: row.title,
+    url: row.url,
     snippet: (row.excerpts ?? []).join(" ").trim(),
   }));
 }

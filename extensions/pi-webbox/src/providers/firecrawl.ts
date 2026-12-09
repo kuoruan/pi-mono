@@ -10,6 +10,7 @@ import type {
 } from "#src/catalog/types.ts";
 import { stripTrailingSlashes } from "#src/support/base-url.ts";
 import { createVendorRequest, emptyContentError, readApiJson } from "#src/support/http.ts";
+import { toSearchResults } from "#src/support/search-result.ts";
 
 export const FIRECRAWL_DEFAULT_URL = "https://api.firecrawl.dev";
 const FIRECRAWL_API_KEY_ENV_VAR = "FIRECRAWL_API_KEY";
@@ -72,10 +73,10 @@ function scrapeWantsHtml(format: FetchFormat): boolean {
 }
 
 function normalizeFirecrawlResults(results: FirecrawlSearchResult[]): SearchResult[] {
-  return results.map((r) => ({
-    title: r.title ?? "",
-    url: r.url ?? "",
-    snippet: r.description ?? "",
+  return toSearchResults(results, (r) => ({
+    title: r.title,
+    url: r.url,
+    snippet: r.description,
   }));
 }
 

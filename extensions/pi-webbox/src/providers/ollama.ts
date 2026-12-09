@@ -11,6 +11,7 @@ import type {
 } from "#src/catalog/types.ts";
 import { stripTrailingSlashes } from "#src/support/base-url.ts";
 import { createVendorRequest, emptyContentError, parseJsonBody } from "#src/support/http.ts";
+import { toSearchResults } from "#src/support/search-result.ts";
 
 export const OLLAMA_DEFAULT_URL = "http://localhost:11434";
 const OLLAMA_API_KEY_ENV_VAR = "OLLAMA_API_KEY";
@@ -87,10 +88,10 @@ interface OllamaFetchResponse {
 }
 
 function normalizeOllamaResults(raw: OllamaSearchResponse): SearchResult[] {
-  return (raw.results ?? []).map((r) => ({
-    title: r.title ?? "",
-    url: r.url ?? "",
-    snippet: r.content ?? "",
+  return toSearchResults(raw.results ?? [], (r) => ({
+    title: r.title,
+    url: r.url,
+    snippet: r.content,
   }));
 }
 /**

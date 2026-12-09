@@ -11,6 +11,7 @@ import type {
 } from "#src/catalog/types.ts";
 import { stripTrailingSlashes } from "#src/support/base-url.ts";
 import { createVendorRequest, emptyContentError, readApiJson } from "#src/support/http.ts";
+import { toSearchResults } from "#src/support/search-result.ts";
 
 export const FASTCRW_DEFAULT_URL = "https://api.fastcrw.com";
 const FASTCRW_API_KEY_ENV_VAR = "FASTCRW_API_KEY";
@@ -104,10 +105,10 @@ function searchRows(data: FastcrwSearchResponse["data"]): FastcrwSearchRow[] {
  * @returns The results the tool reports.
  */
 function normalizeFastcrwResults(rows: FastcrwSearchRow[]): SearchResult[] {
-  return rows.map((row) => ({
-    title: row.title ?? "",
-    url: row.url ?? "",
-    snippet: row.snippet ?? row.description ?? "",
+  return toSearchResults(rows, (row) => ({
+    title: row.title,
+    url: row.url,
+    snippet: row.snippet ?? row.description,
   }));
 }
 

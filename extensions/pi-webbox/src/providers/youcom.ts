@@ -9,6 +9,7 @@ import type {
   SearchResult,
 } from "#src/catalog/types.ts";
 import { createVendorRequest, emptyContentError, readApiJson } from "#src/support/http.ts";
+import { toSearchResults } from "#src/support/search-result.ts";
 
 const YOUCOM_SEARCH_URL = "https://ydc-index.io/v1/search";
 const YOUCOM_CONTENTS_URL = "https://ydc-index.io/v1/contents";
@@ -43,10 +44,10 @@ interface YouComContentsResponseItem {
 }
 
 function normalizeYouComResults(results: YouComWebResult[]): SearchResult[] {
-  return results.map((r) => ({
-    title: r.title ?? "",
-    url: r.url ?? "",
-    snippet: r.snippets?.[0] ?? r.description ?? "",
+  return toSearchResults(results, (r) => ({
+    title: r.title,
+    url: r.url,
+    snippet: r.snippets?.[0] ?? r.description,
   }));
 }
 

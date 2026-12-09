@@ -15,6 +15,7 @@ import {
   emptyContentError,
   readApiJson,
 } from "#src/support/http.ts";
+import { toSearchResults } from "#src/support/search-result.ts";
 
 export const JINA_DEFAULT_SEARCH_URL = "https://s.jina.ai";
 export const JINA_DEFAULT_READER_URL = "https://r.jina.ai";
@@ -42,11 +43,13 @@ export const JINA_PROVIDER_META = {
       },
     },
   },
+  // Each half of Jina is a separate service, so the declaration is the
+  // per-capability form: `creds.baseUrl` is the endpoint of the capability
+  // being built — the search host for a search call, the reader for a fetch.
   create: (creds: ProviderCredentials) =>
     new JinaProvider({
       apiKey: creds.apiKey ?? "",
-      searchUrl: creds.baseUrls?.search ?? JINA_DEFAULT_SEARCH_URL,
-      readerUrl: creds.baseUrls?.fetch ?? JINA_DEFAULT_READER_URL,
+      baseUrl: creds.baseUrl ?? "",
       headers: creds.headers?.api,
     }),
 } as const;
@@ -70,34 +73,37 @@ interface JinaSearchResponse {
 }
 
 function normalizeJinaResults(results: JinaSearchResult[]): SearchResult[] {
-  return results.map((r) => ({
-    title: r.title ?? "",
-    url: r.url ?? "",
-    snippet: r.description ?? "",
+  return toSearchResults(results, (r) => ({
+    title: r.title,
+    url: r.url,
+    snippet: r.description,
   }));
 }
 
-/** What this provider was built with: the key, and the endpoint each half talks to. */
+/** What this provider was built with: the key, and this call's endpoint. */
 interface JinaOptions {
   apiKey: string;
-  searchUrl: string;
-  readerUrl: string;
+  baseUrl: string;
   headers?: Readonly<Record<string, string>>;
 }
 
+/**
+ * Jina's two services are separate hosts, so one instance is built per call for
+ * the capability being called: `baseUrl` is the search host for a `web_search`
+ * call and the reader host for a `web_fetch` one. Each method talks to that one
+ * host, which is why a single instance is never reused across the two tools.
+ */
 export class JinaProvider implements FullProvider {
   readonly name = JINA_PROVIDER_META.name;
   readonly label = JINA_PROVIDER_META.label;
 
   private readonly request;
-  private readonly searchUrl: string;
-  private readonly readerUrl: string;
+  private readonly baseUrl: string;
 
-  /** @param options - The resolved key, the two endpoints and configured headers. */
+  /** @param options - The resolved key, this call's endpoint and configured headers. */
   constructor(private readonly options: JinaOptions) {
     this.request = createVendorRequest(options.headers);
-    this.searchUrl = stripTrailingSlashes(options.searchUrl);
-    this.readerUrl = stripTrailingSlashes(options.readerUrl);
+    this.baseUrl = stripTrailingSlashes(options.baseUrl);
   }
 
   async search(query: string, context: SearchContext): Promise<SearchResponse> {
@@ -106,7 +112,7 @@ export class JinaProvider implements FullProvider {
     // is not documented as supported — pass it for forward-compat, then
     // slice client-side so we always honor maxResults regardless of vendor
     // behavior.
-    const url = new URL(`${this.searchUrl}/${encodeURIComponent(query)}`);
+    const url = new URL(`${this.baseUrl}/${encodeURIComponent(query)}`);
     url.searchParams.set("num", String(maxResults));
 
     const res = await this.request(url.toString(), {
@@ -130,7 +136,7 @@ export class JinaProvider implements FullProvider {
     // No Accept header = Reader returns markdown by default. Setting
     // Accept: text/plain would strip formatting and contradict the
     // contentType: "text/markdown" we report below.
-    const res = await this.request(`${this.readerUrl}/${url}`, {
+    const res = await this.request(`${this.baseUrl}/${url}`, {
       method: "GET",
       headers: {
         Authorization: `Bearer ${this.options.apiKey}`,

@@ -6,6 +6,7 @@ import type {
   SearchResult,
 } from "#src/catalog/types.ts";
 import { createVendorRequest, readApiJson } from "#src/support/http.ts";
+import { toSearchResults } from "#src/support/search-result.ts";
 
 const PERPLEXITY_API_URL = "https://api.perplexity.ai/search";
 const PERPLEXITY_API_KEY_ENV_VAR = "PERPLEXITY_API_KEY";
@@ -33,11 +34,7 @@ interface PerplexityRawResponse {
 }
 
 function normalizePerplexityResults(results: PerplexityRawResult[]): SearchResult[] {
-  return results.map((r) => ({
-    title: r.title ?? "",
-    url: r.url ?? "",
-    snippet: r.snippet ?? "",
-  }));
+  return toSearchResults(results, (r) => ({ title: r.title, url: r.url, snippet: r.snippet }));
 }
 
 export class PerplexityProvider implements SearchProvider {

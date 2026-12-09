@@ -32,6 +32,7 @@ import { join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { GITHUB_TOKEN_ENV_VAR } from "#src/constants.ts";
 import { DEFAULTS, resolveGitHubOptions } from "#src/fetch/interceptors/github/options.ts";
 import { parseGitHubUrl } from "#src/fetch/interceptors/github/url.ts";
 
@@ -88,8 +89,7 @@ function versionProbes(): number {
 // is only assigned below, so a static import would evaluate the module first.
 // ---------------------------------------------------------------------------
 
-const { GitHubInterceptor, GITHUB_TOKEN_ENV_VAR } =
-  await import("#src/fetch/interceptors/github.ts");
+const { GitHubInterceptor } = await import("#src/fetch/interceptors/github.ts");
 
 /**
  * Per-test clone root. Without one, every clone test would write into the
@@ -114,7 +114,7 @@ function make(
     clonePath?: string;
   } = {},
 ): InstanceType<typeof GitHubInterceptor> {
-  return new GitHubInterceptor({ clonePath: defaultCloneRoot, ...opts });
+  return new GitHubInterceptor({ ...DEFAULTS, clonePath: defaultCloneRoot, ...opts });
 }
 
 // ---------------------------------------------------------------------------

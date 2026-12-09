@@ -9,6 +9,7 @@
  */
 
 import type { ProviderHeaders } from "#src/catalog/types.ts";
+import { WILDCARD_ORIGIN } from "#src/constants.ts";
 
 /**
  * Names the transport owns. A configured value here would not be "an extra
@@ -69,9 +70,6 @@ export function mergeHeaders(
   return Object.fromEntries([...merged.values()].map(({ name, value }) => [name, value]));
 }
 
-/** The wildcard target: headers under it apply to every origin. */
-export const WILDCARD_ORIGIN = "*";
-
 /**
  * The headers one origin receives: the wildcard entry, then that origin's own
  * entry over it.
@@ -85,18 +83,6 @@ export function targetHeadersFor(
   origin: string,
 ): Readonly<Record<string, string>> {
   return mergeHeaders(headers?.target[WILDCARD_ORIGIN] ?? {}, headers?.target[origin] ?? {});
-}
-
-/**
- * Binds a provider's resolved headers to a page fetcher's per-hop lookup.
- *
- * @param headers - The provider's resolved headers.
- * @returns The lookup the page fetcher calls with each hop's origin.
- */
-export function headersForOrigin(
-  headers: ProviderHeaders | undefined,
-): (origin: string) => Readonly<Record<string, string>> {
-  return (origin) => targetHeadersFor(headers, origin);
 }
 
 /**

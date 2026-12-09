@@ -3,6 +3,8 @@
  * empty-body message. Vendor-specific status hints stay in the adapters
  * (SearXNG and Ollama keep their own builders).
  */
+import { MAX_REDIRECTS, REDIRECT_STATUSES } from "#src/constants.ts";
+
 export type ApiKind = "Search" | "Fetch";
 
 export async function apiError(label: string, kind: ApiKind, res: Response): Promise<Error> {
@@ -32,11 +34,6 @@ export async function readApiJson<T>(res: Response, label: string, kind: ApiKind
   return parseJsonBody<T>(res, label, kind);
 }
 
-// A vendor call that carries configured headers follows its redirects here
-// rather than in `fetch`: the runtime only strips a fixed list of credential
-// headers, and a configured one may be named anything.
-const VENDOR_REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
-const MAX_VENDOR_REDIRECTS = 5;
 /**
  * What may still be sent once a redirect leaves the endpoint's origin: the ones
  * that describe the request, never the ones that authorize it. A blocklist is
@@ -113,7 +110,7 @@ async function requestVendor(
   let method = init.method;
   let body = init.body;
 
-  for (let hop = 0; hop <= MAX_VENDOR_REDIRECTS; hop++) {
+  for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
     const response = await fetch(current, {
       ...init,
       method,
@@ -121,7 +118,7 @@ async function requestVendor(
       headers,
       redirect: "manual",
     });
-    if (!VENDOR_REDIRECT_STATUSES.has(response.status)) return response;
+    if (!REDIRECT_STATUSES.has(response.status)) return response;
 
     const location = response.headers.get("location");
     if (!location) return response;
@@ -143,5 +140,5 @@ async function requestVendor(
     }
     current = next.toString();
   }
-  throw new Error(`Too many redirects (more than ${MAX_VENDOR_REDIRECTS}) fetching ${url}`);
+  throw new Error(`Too many redirects (more than ${MAX_REDIRECTS}) fetching ${url}`);
 }

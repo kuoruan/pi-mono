@@ -37,26 +37,12 @@ import { bindSession, sessionChange } from "#src/session.ts";
 import { isHttpUrl } from "#src/support/base-url.ts";
 import { registerWebSearchTool } from "#src/tools/web-search.ts";
 
-import { formatOverview, formatProviders, formatStatusReport, SUBCOMMANDS, USAGE } from "./show.ts";
+import { formatOverview, formatProviders, formatStatusReport } from "./show.ts";
+import { HELP_TEXT, SUBCOMMANDS, type SubcommandName, USAGE } from "./subcommands.ts";
 
 const CONFIG_PATH = getConfigPath();
 const WEB_TOOLS_COMMAND_NAME = "webbox";
 const DISABLED_CHOICE = "(disabled)";
-const SUBCOMMAND_HINTS: Record<(typeof SUBCOMMANDS)[number], string> = {
-  status: "What the config resolves to, and what this session registered",
-  config: "Pick a provider for each tool and enter its fields",
-  providers: "Every provider this load can offer, with what each needs",
-  help: "These commands, and when a saved change takes effect",
-};
-const HELP_TEXT = [
-  "Commands:",
-  "  /webbox            current providers (read-only)",
-  "  /webbox status     full report: sources, credentials, modules, interceptors",
-  "  /webbox config     pick a provider per tool and enter its fields",
-  "  /webbox providers  every provider, its capabilities and what it needs",
-  "  /webbox help       this text",
-  "A save that keeps the tool set applies immediately; one that adds or drops a tool takes effect at the next load.",
-].join("\n");
 
 /**
  * Prints the usage line for a malformed invocation, and never falls back to the
@@ -68,6 +54,32 @@ function warnUsage(ctx: ExtensionCommandContext): void {
   ctx.ui.notify(USAGE, "warning");
 }
 const UNCHANGED_MESSAGE = "Web search config unchanged";
+
+/**
+ * The subcommands that only read and print, by the word that selects them.
+ *
+ * Typed against the table, so adding a read-only subcommand without a renderer
+ * is a compile error rather than a command that advertises itself and then
+ * prints the usage line.
+ */
+const REPORTS = {
+  status: formatStatusReport,
+  providers: formatProviders,
+  help: () => HELP_TEXT,
+} satisfies Record<
+  Exclude<SubcommandName, "config">,
+  (c: WebToolsConfig, s: WebboxSession) => string
+>;
+
+/**
+ * The renderer for a word, when it is one of the read-only subcommands.
+ *
+ * @param action - The word typed after `/webbox`.
+ * @returns Its renderer, or `undefined` when it is `config` or not a subcommand.
+ */
+function reportFor(action: string): ((c: WebToolsConfig, s: WebboxSession) => string) | undefined {
+  return action in REPORTS ? REPORTS[action as keyof typeof REPORTS] : undefined;
+}
 
 /**
  * What the user picked for one slot: a provider name, nothing (disabled), or
@@ -96,10 +108,10 @@ export function registerWebSearchConfigCommand(pi: ExtensionAPI, session: Webbox
       // no subcommand takes an argument: suggest nothing.
       const [first, ...rest] = prefix.trimStart().split(/\s+/);
       if (rest.length > 0) return null;
-      return SUBCOMMANDS.filter((name) => name.startsWith(first ?? "")).map((name) => ({
-        value: name,
-        label: name,
-        description: SUBCOMMAND_HINTS[name],
+      return SUBCOMMANDS.filter((command) => command.name.startsWith(first)).map((command) => ({
+        value: command.name,
+        label: command.name,
+        description: command.description,
       }));
     },
     handler: async (args, ctx) => {
@@ -114,19 +126,10 @@ export function registerWebSearchConfigCommand(pi: ExtensionAPI, session: Webbox
         ctx.ui.notify(formatOverview(current, session), "info");
         return;
       }
-      if (action === "status") {
+      const report = reportFor(action);
+      if (report) {
         if (rest.length > 0) return warnUsage(ctx);
-        ctx.ui.notify(formatStatusReport(current, session), "info");
-        return;
-      }
-      if (action === "providers") {
-        if (rest.length > 0) return warnUsage(ctx);
-        ctx.ui.notify(formatProviders(current, session), "info");
-        return;
-      }
-      if (action === "help") {
-        if (rest.length > 0) return warnUsage(ctx);
-        ctx.ui.notify(HELP_TEXT, "info");
+        ctx.ui.notify(report(current, session), "info");
         return;
       }
       if (action !== "config" || rest.length > 0) return warnUsage(ctx);

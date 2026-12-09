@@ -14,10 +14,11 @@ import { DEFAULT_MAX_LINES } from "@earendil-works/pi-coding-agent";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { FetchProvider, FetchResponse } from "#src/catalog/types.ts";
+import { MAX_REDIRECTS } from "#src/constants.ts";
 import { fetchUrlContent } from "#src/fetch/content.ts";
 import type { UrlInterceptor } from "#src/fetch/interceptors/types.ts";
 import { createPageFetcher } from "#src/fetch/page.ts";
-import { MAX_REDIRECTS, parseAndAssertHttpUrl, type ResolveHost } from "#src/fetch/url-guard.ts";
+import { parseAndAssertHttpUrl, type ResolveHost } from "#src/fetch/url-guard.ts";
 import { HttpFetchProvider } from "#src/providers/http.ts";
 
 import { resetVolume } from "./support/memfs.ts";

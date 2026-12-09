@@ -9,6 +9,7 @@ import type {
   SearchResult,
 } from "#src/catalog/types.ts";
 import { createVendorRequest, emptyContentError, readApiJson } from "#src/support/http.ts";
+import { toSearchResults } from "#src/support/search-result.ts";
 
 const TAVILY_API_URL = "https://api.tavily.com/search";
 const TAVILY_EXTRACT_API_URL = "https://api.tavily.com/extract";
@@ -51,11 +52,7 @@ interface TavilyExtractResponse {
 }
 
 function normalizeTavilyResults(results: TavilyRawResult[]): SearchResult[] {
-  return results.map((r) => ({
-    title: r.title ?? "",
-    url: r.url ?? "",
-    snippet: r.content ?? "",
-  }));
+  return toSearchResults(results, (r) => ({ title: r.title, url: r.url, snippet: r.content }));
 }
 
 export class TavilyProvider implements FullProvider {

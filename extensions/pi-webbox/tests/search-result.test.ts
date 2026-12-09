@@ -1,0 +1,43 @@
+/**
+ * The one rule every search adapter shares: a vendor row becomes a result whose
+ * three fields are strings. The interesting cases are what a vendor omits or
+ * nulls — each becomes an empty string, never `undefined` or the literal
+ * `"null"`.
+ */
+
+import { describe, expect, it } from "vitest";
+
+import { toSearchResults } from "#src/support/search-result.ts";
+
+describe("toSearchResults", () => {
+  it("reads the fields a vendor offers, in vendor vocabulary", () => {
+    const rows = [{ name: "One", link: "https://one.test", blurb: "first" }];
+
+    expect(
+      toSearchResults(rows, (row) => ({ title: row.name, url: row.link, snippet: row.blurb })),
+    ).toEqual([{ title: "One", url: "https://one.test", snippet: "first" }]);
+  });
+
+  it("fills each omitted or null field with an empty string, keeping an empty one as given", () => {
+    const rows = [{ title: "T" }, { title: null, url: null, snippet: null }, { snippet: "" }];
+
+    expect(toSearchResults(rows, (row) => row)).toEqual([
+      { title: "T", url: "", snippet: "" },
+      { title: "", url: "", snippet: "" },
+      { title: "", url: "", snippet: "" },
+    ]);
+  });
+
+  it("keeps one result per row, in order", () => {
+    const rows = ["b", "a"];
+
+    expect(toSearchResults(rows, (row) => ({ title: row }))).toEqual([
+      { title: "b", url: "", snippet: "" },
+      { title: "a", url: "", snippet: "" },
+    ]);
+  });
+
+  it("returns an empty list for an empty list", () => {
+    expect(toSearchResults([], (row: { title?: string }) => row)).toEqual([]);
+  });
+});

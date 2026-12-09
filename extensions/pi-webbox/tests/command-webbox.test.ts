@@ -197,7 +197,9 @@ describe("/webbox command", () => {
     expect(await names("c")).toEqual(["config"]);
     expect(await items("status ")).toBeNull();
     expect(await items("status second")).toBeNull();
-    expect((await items("status"))?.[0]?.description).toContain("resolves to");
+    expect((await items("status"))?.[0]?.description).toBe(
+      "full report: sources, credentials, modules, interceptors",
+    );
   });
 
   it("two-step: a provider for each slot, then the key that provider declares", async () => {

@@ -6,6 +6,7 @@ import type {
   SearchResult,
 } from "#src/catalog/types.ts";
 import { createVendorRequest, readApiJson } from "#src/support/http.ts";
+import { toSearchResults } from "#src/support/search-result.ts";
 
 const BRAVE_SEARCH_API_URL = "https://api.search.brave.com/res/v1/web/search";
 const BRAVE_API_KEY_ENV_VAR = "BRAVE_SEARCH_API_KEY";
@@ -28,10 +29,10 @@ interface BraveRawResponse {
 }
 
 function normalizeBraveResults(raw: BraveRawResponse): SearchResult[] {
-  return (raw.web?.results ?? []).map((r) => ({
-    title: r.title ?? "",
-    url: r.url ?? "",
-    snippet: r.description ?? "",
+  return toSearchResults(raw.web?.results ?? [], (r) => ({
+    title: r.title,
+    url: r.url,
+    snippet: r.description,
   }));
 }
 

@@ -29,6 +29,17 @@ export const MAX_INLINE_FILE_CHARS = 100_000;
 const MAX_README_CHARS = 8192;
 
 /**
+ * A cap as a note spells it ("100K"), so a note cannot quote a limit the code
+ * no longer applies.
+ *
+ * @param chars - The cap in characters.
+ * @returns The short form, rounded to the nearest thousand.
+ */
+function limitLabel(chars: number): string {
+  return `${Math.round(chars / 1000)}K`;
+}
+
+/**
  * The one line every clone-derived rendering ends with: it tells the model the
  * real next step (the clone is on disk) instead of a second network fetch.
  */
@@ -46,9 +57,10 @@ const EXPLORE_HINT = "Use `read` and `bash` tools at the path above to explore f
  */
 export function truncateInlineFile(content: string, fullPath?: string): string {
   if (content.length <= MAX_INLINE_FILE_CHARS) return content;
+  const at = limitLabel(MAX_INLINE_FILE_CHARS);
   const note = fullPath
-    ? `[File truncated at 100K chars. Full file: ${fullPath}]`
-    : "[File truncated at 100K chars]";
+    ? `[File truncated at ${at} chars. Full file: ${fullPath}]`
+    : `[File truncated at ${at} chars]`;
   return `${content.slice(0, MAX_INLINE_FILE_CHARS)}\n\n${note}`;
 }
 
@@ -142,7 +154,7 @@ const NOISE_DIRS = new Set([
  */
 export function truncateReadme(content: string): string {
   return content.length > MAX_README_CHARS
-    ? `${content.slice(0, MAX_README_CHARS)}\n\n[README truncated at 8K chars]`
+    ? `${content.slice(0, MAX_README_CHARS)}\n\n[README truncated at ${limitLabel(MAX_README_CHARS)} chars]`
     : content;
 }
 

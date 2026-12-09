@@ -9,6 +9,7 @@ import type {
   SearchResult,
 } from "#src/catalog/types.ts";
 import { createVendorRequest, emptyContentError, readApiJson } from "#src/support/http.ts";
+import { toSearchResults } from "#src/support/search-result.ts";
 
 const EXA_API_URL = "https://api.exa.ai/search";
 const EXA_CONTENTS_API_URL = "https://api.exa.ai/contents";
@@ -42,11 +43,7 @@ interface ExaRawResponse {
 }
 
 function normalizeExaResults(results: ExaRawResult[]): SearchResult[] {
-  return results.map((r) => ({
-    title: r.title ?? "",
-    url: r.url ?? "",
-    snippet: r.text ?? "",
-  }));
+  return toSearchResults(results, (r) => ({ title: r.title, url: r.url, snippet: r.text }));
 }
 
 export class ExaProvider implements FullProvider {

@@ -21,11 +21,7 @@ import {
   type CachedClone,
   type OwnedClone,
 } from "./github/cache.ts";
-import {
-  resolveGitHubOptions,
-  type GitHubInterceptorOptions,
-  type ResolvedGitHubOptions,
-} from "./github/options.ts";
+import type { ResolvedGitHubOptions } from "./github/options.ts";
 import { needsRepoSize, planRoute } from "./github/route.ts";
 import { parseGitHubUrl, type GitHubUrlInfo } from "./github/url.ts";
 import {
@@ -36,13 +32,8 @@ import {
 } from "./github/views.ts";
 import type { InterceptorOpts, UrlInterceptor } from "./types.ts";
 
-export const GITHUB_TOKEN_ENV_VAR = "GITHUB_TOKEN";
-
 const MAX_TREE_OUTPUT_BYTES = 5 * 1024 * 1024;
 const MAX_FILE_API_OUTPUT_BYTES = 2 * 1024 * 1024;
-
-/** Constructor input: the options this load resolved for the interceptor. */
-export type GitHubInterceptorInit = Omit<GitHubInterceptorOptions, "enabled">;
 
 /** Timeout and output cap for one `gh api` read. */
 interface GhApiOptions {
@@ -62,8 +53,9 @@ export class GitHubInterceptor implements UrlInterceptor {
   /** Bumped by `reset()` so waiters can tell their clone predates it. */
   private generation = 0;
 
-  constructor(opts: GitHubInterceptorInit = {}) {
-    this.options = resolveGitHubOptions(opts, undefined);
+  /** @param options - The options this load already resolved (`resolveGitHubOptions`). */
+  constructor(options: ResolvedGitHubOptions) {
+    this.options = options;
   }
 
   /**
@@ -92,7 +84,10 @@ export class GitHubInterceptor implements UrlInterceptor {
    * @param opts - The timeout, and an optional stdout buffer ceiling.
    * @returns The trimmed stdout, or `null` on any failure.
    */
-  private ghApi(args: string[], opts: GhApiOptions): Promise<string | null> {
+  private async ghApi(args: string[], opts: GhApiOptions): Promise<string | null> {
+    // `gh` missing makes every route here unavailable: one probe answers for
+    // all of them, cached, instead of a failed spawn per call.
+    if (!(await this.checkGhAvailable())) return null;
     return new Promise((resolve) => {
       execFile(
         "gh",
@@ -116,7 +111,6 @@ export class GitHubInterceptor implements UrlInterceptor {
   }
 
   async checkRepoSize(owner: string, repo: string): Promise<number | null> {
-    if (!(await this.checkGhAvailable())) return null;
     const stdout = await this.ghApi([`repos/${owner}/${repo}`, "--jq", ".size"], {
       timeoutMs: 10_000,
     });
@@ -238,7 +232,6 @@ export class GitHubInterceptor implements UrlInterceptor {
   }
 
   private async getDefaultBranch(owner: string, repo: string): Promise<string | null> {
-    if (!(await this.checkGhAvailable())) return null;
     return (
       (await this.ghApi([`repos/${owner}/${repo}`, "--jq", ".default_branch"], {
         timeoutMs: 10_000,
@@ -247,7 +240,6 @@ export class GitHubInterceptor implements UrlInterceptor {
   }
 
   private async fetchTreeViaApi(owner: string, repo: string, ref: string): Promise<string | null> {
-    if (!(await this.checkGhAvailable())) return null;
     const stdout = await this.ghApi(
       [`repos/${owner}/${repo}/git/trees/${ref}?recursive=1`, "--jq", ".tree[].path"],
       { timeoutMs: 15_000, maxBuffer: MAX_TREE_OUTPUT_BYTES },
@@ -266,7 +258,6 @@ export class GitHubInterceptor implements UrlInterceptor {
     repo: string,
     ref: string,
   ): Promise<string | null> {
-    if (!(await this.checkGhAvailable())) return null;
     const stdout = await this.ghApi(
       [`repos/${owner}/${repo}/readme?ref=${ref}`, "--jq", ".content"],
       {
@@ -283,7 +274,6 @@ export class GitHubInterceptor implements UrlInterceptor {
     path: string,
     ref: string,
   ): Promise<string | null> {
-    if (!(await this.checkGhAvailable())) return null;
     const stdout = await this.ghApi(
       [`repos/${owner}/${repo}/contents/${path}?ref=${ref}`, "--jq", ".content"],
       { timeoutMs: 10_000, maxBuffer: MAX_FILE_API_OUTPUT_BYTES },
@@ -295,7 +285,6 @@ export class GitHubInterceptor implements UrlInterceptor {
   /**
    * Renders the requested view from the API instead of a clone.
    *
-   * @param _url - The original URL; kept for symmetry with the clone path.
    * @param owner - Repository owner.
    * @param repo - Repository name.
    * @param info - The parsed GitHub URL.
@@ -303,7 +292,6 @@ export class GitHubInterceptor implements UrlInterceptor {
    * @returns The view, or `null` when the API cannot answer.
    */
   private async fetchViaApi(
-    _url: string,
     owner: string,
     repo: string,
     info: GitHubUrlInfo,
@@ -488,7 +476,7 @@ export class GitHubInterceptor implements UrlInterceptor {
     if (this.generation !== generation) return null;
     if (signal?.aborted) return null;
     if (result) return this.cloneResponse(result, owner, repo, info);
-    return this.fetchViaApi(url, owner, repo, info);
+    return this.fetchViaApi(owner, repo, info);
   }
 
   /**
@@ -542,7 +530,7 @@ export class GitHubInterceptor implements UrlInterceptor {
       case "cache":
         return this.awaitCachedClone(route.entry, url, owner, repo, info, signal);
       case "api":
-        return this.fetchViaApi(url, owner, repo, info, route.sizeNote);
+        return this.fetchViaApi(owner, repo, info, route.sizeNote);
       case "clone":
         break;
     }
@@ -555,7 +543,7 @@ export class GitHubInterceptor implements UrlInterceptor {
     }
 
     const record = this.createOwnedClone();
-    if (!record) return this.fetchViaApi(url, owner, repo, info);
+    if (!record) return this.fetchViaApi(owner, repo, info);
     const localPath = record.dir;
     const generation = this.generation;
     const clonePromise = this.cloneRepo(record, owner, repo, info.ref, signal);
@@ -578,7 +566,7 @@ export class GitHubInterceptor implements UrlInterceptor {
     if (!result) {
       // Only evict our own entry: a reset() plus a new clone may own the key now.
       if (this.cloneCache.get(key) === entry) this.cloneCache.delete(key);
-      return this.fetchViaApi(url, owner, repo, info);
+      return this.fetchViaApi(owner, repo, info);
     }
 
     return this.cloneResponse(result, owner, repo, info);

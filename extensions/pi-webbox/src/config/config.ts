@@ -53,9 +53,9 @@ export function getConfigPath(): string {
  * @returns The loaded config, salvage-checked per field.
  */
 export function readConfig(): WebToolsConfig {
-  const raw = loadJsonFile<unknown>(CONFIG_PATH);
+  const raw = loadJsonFile<Record<string, unknown>>(CONFIG_PATH);
   if (Value.Check(WebToolsConfigSchema, raw)) return raw as WebToolsConfig;
-  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return {} as WebToolsConfig;
+  // Field-level salvage: one broken field must not cost the others.
   return salvageConfig(raw) ?? ({} as WebToolsConfig);
 }
 

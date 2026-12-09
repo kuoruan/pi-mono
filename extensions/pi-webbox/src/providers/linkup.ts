@@ -10,6 +10,7 @@ import type {
   SearchResult,
 } from "#src/catalog/types.ts";
 import { createVendorRequest, emptyContentError, readApiJson } from "#src/support/http.ts";
+import { toSearchResults } from "#src/support/search-result.ts";
 
 const LINKUP_API_URL = "https://api.linkup.so/v1";
 const LINKUP_API_KEY_ENV_VAR = "LINKUP_API_KEY";
@@ -50,13 +51,8 @@ interface LinkupFetchResponse {
  * @returns The results the tool reports.
  */
 function normalizeLinkupResults(rows: LinkupSearchRow[]): SearchResult[] {
-  return rows
-    .filter((row) => row.type !== "image" && row.url)
-    .map((row) => ({
-      title: row.name ?? "",
-      url: row.url ?? "",
-      snippet: row.content ?? "",
-    }));
+  const pages = rows.filter((row) => row.type !== "image" && row.url);
+  return toSearchResults(pages, (row) => ({ title: row.name, url: row.url, snippet: row.content }));
 }
 
 export class LinkupProvider implements FullProvider {

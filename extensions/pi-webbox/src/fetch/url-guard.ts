@@ -22,9 +22,6 @@ import { isIP } from "node:net";
 
 const SUPPORTED_HTTP_PROTOCOLS = new Set(["http:", "https:"]);
 
-/** Redirect hops a single `web_fetch` may follow before giving up. */
-export const MAX_REDIRECTS = 5;
-
 /** Resolves a hostname to its addresses; injectable so tests stay offline. */
 export type ResolveHost = (hostname: string) => Promise<string[]>;
 

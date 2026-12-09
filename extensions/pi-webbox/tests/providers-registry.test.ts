@@ -149,7 +149,7 @@ describe("buildProvider — the public construction seam", () => {
   // name wired to the wrong adapter (or an endpoint that moved) fails here
   // without naming a class. The self-hosted pair answering the base URL the
   // credentials supplied is also what "the base URL reaches the adapter" means
-  // observably, so those two rows replace a baseUrl field probe.
+  // observably, so those rows replace a baseUrl field probe.
   const SEARCH_WIRE: Record<string, { target: string; reply: unknown }> = {
     brave: {
       target: "https://api.search.brave.com/res/v1/web/search",
@@ -159,7 +159,8 @@ describe("buildProvider — the public construction seam", () => {
     serper: { target: "https://google.serper.dev/search", reply: { organic: [] } },
     exa: { target: "https://api.exa.ai/search", reply: { results: [] } },
     youcom: { target: "https://ydc-index.io/v1/search", reply: { results: { web: [] } } },
-    jina: { target: "https://s.jina.ai/q", reply: { data: [] } },
+    // jina's search host is this call's base URL: the credentials reach it.
+    jina: { target: "http://selfhosted.test:9999/q", reply: { data: [] } },
     firecrawl: {
       // Like fastcrw, it builds its endpoint from the credentials' base URL.
       target: "http://selfhosted.test:9999/v2/search",

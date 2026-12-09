@@ -9,6 +9,7 @@ import type {
   SearchResult,
 } from "#src/catalog/types.ts";
 import { createVendorRequest, emptyContentError, readApiJson } from "#src/support/http.ts";
+import { toSearchResults } from "#src/support/search-result.ts";
 
 const SERPER_API_URL = "https://google.serper.dev/search";
 /** The scrape API answers at its host root — there is no path after it. */
@@ -61,11 +62,7 @@ const SCRAPE_FORMATS: Record<FetchFormat, ScrapeFormat> = {
 };
 
 function normalizeSerperResults(results: SerperOrganicResult[]): SearchResult[] {
-  return results.map((r) => ({
-    title: r.title ?? "",
-    url: r.link ?? "",
-    snippet: r.snippet ?? "",
-  }));
+  return toSearchResults(results, (r) => ({ title: r.title, url: r.link, snippet: r.snippet }));
 }
 
 export class SerperProvider implements FullProvider {

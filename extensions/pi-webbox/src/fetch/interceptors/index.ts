@@ -9,11 +9,9 @@
  * loads, so releasing a chain's clones is its owner's call (`chain.reset()`).
  */
 
-import { GITHUB_TOKEN_ENV_VAR, GitHubInterceptor } from "./github.ts";
+import { GitHubInterceptor } from "./github.ts";
 import { readUserGitHubConfig, resolveGitHubOptions } from "./github/options.ts";
 import type { UrlInterceptor } from "./types.ts";
-
-export { GITHUB_TOKEN_ENV_VAR };
 
 /** What a load hands its tools: the chain to consult, and the way to release it. */
 export interface InterceptorChain {
