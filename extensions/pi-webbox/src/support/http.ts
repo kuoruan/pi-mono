@@ -4,6 +4,8 @@
  * (SearXNG and Ollama keep their own builders).
  */
 import { MAX_REDIRECTS, REDIRECT_STATUSES } from "#src/constants.ts";
+import { fetchViaRoute } from "#src/support/proxy-agents.ts";
+import { routeFor, type ProxySetting } from "#src/support/proxy.ts";
 
 export type ApiKind = "Search" | "Fetch";
 
@@ -80,6 +82,18 @@ function forwardedHeaders(original: RequestInit["headers"]): Headers {
 /** One provider's outbound call: `fetch`, plus the headers configured for it. */
 type VendorRequest = (url: string, init: RequestInit) => Promise<Response>;
 
+/** What one hop of that call carries. */
+interface VendorRequestInit {
+  method?: string;
+  body?: RequestInit["body"];
+  headers: Headers;
+  signal?: AbortSignal;
+  redirect: "manual";
+}
+
+/** How one hop travels: the host's `fetch`, or a routed request. */
+type Send = (url: string, request: VendorRequestInit) => Promise<Response>;
+
 /**
  * Binds a provider's configured `api` headers to a request function.
  *
@@ -93,10 +107,14 @@ type VendorRequest = (url: string, init: RequestInit) => Promise<Response>;
  */
 export function createVendorRequest(
   custom: Readonly<Record<string, string>> | undefined,
+  proxy?: ProxySetting,
 ): VendorRequest {
   const entries = Object.entries(custom ?? {});
-  if (entries.length === 0) return fetch;
-  return (url, init) => requestVendor(url, init, entries);
+  // Without a proxy this stays the host's `fetch`: nothing about the request
+  // changes, and a process-level proxy the host enabled keeps applying.
+  const routed = proxy !== undefined && proxy.kind !== "direct" ? proxy : undefined;
+  if (entries.length === 0 && !routed) return fetch;
+  return (url, init) => requestVendor(url, init, entries, routed);
 }
 
 /**
@@ -105,6 +123,7 @@ export function createVendorRequest(
  * @param url - The endpoint to call.
  * @param init - The request the adapter built.
  * @param custom - The provider's configured `api` headers, as name/value pairs.
+ * @param proxy - The `api` proxy setting this call runs with. Absent means `direct`.
  * @returns The final response, its body still unread.
  * @throws Error for a redirect to another protocol, or a chain longer than the limit.
  */
@@ -112,6 +131,7 @@ async function requestVendor(
   url: string,
   init: RequestInit,
   custom: ReadonlyArray<readonly [string, string]>,
+  proxy: ProxySetting | undefined,
 ): Promise<Response> {
   const origin = new URL(url).origin;
   // One header set, replaced as the chain moves: a hop that leaves the origin
@@ -121,16 +141,24 @@ async function requestVendor(
 
   let current = url;
   let method = init.method;
-  let body = init.body;
+  let body: RequestInit["body"] = init.body;
+
+  // The loop moves one hop; how that hop travels is decided once. Routed sends
+  // resolve per hop through `routeFor`, because `NO_PROXY` can exempt this one
+  // and not the next.
+  const send: Send = proxy
+    ? (target, request) => fetchViaRoute(routeFor(proxy, new URL(target)), target, request)
+    : (target, request) => fetch(target, { ...init, ...request });
 
   for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
-    const response = await fetch(current, {
-      ...init,
+    const request: VendorRequestInit = {
       method,
       body,
       headers,
+      signal: init.signal ?? undefined,
       redirect: "manual",
-    });
+    };
+    const response = await send(current, request);
     if (!REDIRECT_STATUSES.has(response.status)) return response;
 
     const location = response.headers.get("location");

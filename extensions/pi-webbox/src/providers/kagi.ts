@@ -5,11 +5,13 @@ import type {
   FullProvider,
   ProviderCredentials,
   ProviderMeta,
+  ProviderRuntime,
   SearchContext,
   SearchResponse,
   SearchResult,
 } from "#src/catalog/types.ts";
 import { createVendorRequest, emptyContentError, readApiJson } from "#src/support/http.ts";
+import type { ProxySetting } from "#src/support/proxy.ts";
 import { toSearchResults } from "#src/support/search-result.ts";
 
 const KAGI_API_URL = "https://kagi.com/api/v1";
@@ -20,7 +22,8 @@ export const KAGI_PROVIDER_META: ProviderMeta = {
   label: "Kagi",
   capabilities: { search: true, fetch: true },
   connection: { apiKey: { required: true, env: [KAGI_API_KEY_ENV_VAR] } },
-  create: (creds: ProviderCredentials) => new KagiProvider(creds.apiKey ?? "", creds.headers?.api),
+  create: (creds: ProviderCredentials, runtime?: ProviderRuntime) =>
+    new KagiProvider(creds.apiKey ?? "", creds.headers?.api, runtime?.proxy),
 };
 
 interface KagiSearchRow {
@@ -66,8 +69,9 @@ export class KagiProvider implements FullProvider {
   constructor(
     private readonly apiKey: string,
     headers?: Readonly<Record<string, string>>,
+    proxy?: ProxySetting,
   ) {
-    this.request = createVendorRequest(headers);
+    this.request = createVendorRequest(headers, proxy);
   }
 
   async search(query: string, context: SearchContext): Promise<SearchResponse> {

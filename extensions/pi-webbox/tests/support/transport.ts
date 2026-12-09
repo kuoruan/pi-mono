@@ -55,7 +55,7 @@ export async function requestTransport(
   const call: TransportCall = {
     url: target.toString(),
     headers: init.headers,
-    addresses: [...init.addresses],
+    addresses: [...(init.addresses ?? [])],
     signal: init.signal,
   };
   transportCalls.push(call);

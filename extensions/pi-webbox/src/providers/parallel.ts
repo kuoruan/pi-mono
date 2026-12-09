@@ -5,11 +5,13 @@ import type {
   FullProvider,
   ProviderCredentials,
   ProviderMeta,
+  ProviderRuntime,
   SearchContext,
   SearchResponse,
   SearchResult,
 } from "#src/catalog/types.ts";
 import { createVendorRequest, emptyContentError, readApiJson } from "#src/support/http.ts";
+import type { ProxySetting } from "#src/support/proxy.ts";
 import { toSearchResults } from "#src/support/search-result.ts";
 
 const PARALLEL_API_URL = "https://api.parallel.ai";
@@ -20,8 +22,8 @@ export const PARALLEL_PROVIDER_META: ProviderMeta = {
   label: "Parallel",
   capabilities: { search: true, fetch: true },
   connection: { apiKey: { required: true, env: [PARALLEL_API_KEY_ENV_VAR] } },
-  create: (creds: ProviderCredentials) =>
-    new ParallelProvider(creds.apiKey ?? "", creds.headers?.api),
+  create: (creds: ProviderCredentials, runtime?: ProviderRuntime) =>
+    new ParallelProvider(creds.apiKey ?? "", creds.headers?.api, runtime?.proxy),
 };
 
 interface ParallelResult {
@@ -64,8 +66,9 @@ export class ParallelProvider implements FullProvider {
   constructor(
     private readonly apiKey: string,
     headers?: Readonly<Record<string, string>>,
+    proxy?: ProxySetting,
   ) {
-    this.request = createVendorRequest(headers);
+    this.request = createVendorRequest(headers, proxy);
   }
 
   /**

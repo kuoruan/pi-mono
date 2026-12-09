@@ -26,7 +26,7 @@ Restart the Pi session afterwards, then run `/webbox config` to pick a provider 
 - [Custom providers](docs/custom-providers.md) — provider modules in `~/.pi/agent/webbox/providers/`: the contract, its connection declaration, and diagnostics.
 - [Self-hosted backends](docs/self-hosted.md) — SearXNG, Ollama, Firecrawl, FastCRW and Jina setup, including a Docker recipe.
 - [Configuration](docs/configuration.md) — every config key, custom request headers, failure behavior, guidance overrides, `/webbox status`.
-- [ADRs](docs/adr/) — why the provider model looks the way it does: [0001](docs/adr/0001-custom-providers-from-a-user-directory.md) custom providers, [0002](docs/adr/0002-provider-selection-and-dispatch.md) slots, selection and dispatch, [0003](docs/adr/0003-providers-declare-their-connection.md) connection declarations, [0004](docs/adr/0004-custom-request-headers.md) custom request headers.
+- [ADRs](docs/adr/) — why the provider model looks the way it does: [0001](docs/adr/0001-custom-providers-from-a-user-directory.md) custom providers, [0002](docs/adr/0002-provider-selection-and-dispatch.md) slots, selection and dispatch, [0003](docs/adr/0003-providers-declare-their-connection.md) connection declarations, [0004](docs/adr/0004-custom-request-headers.md) custom request headers, [0005](docs/adr/0005-proxy-support.md) proxies.
 - [GitHub URL interceptor](docs/github-interceptor.md) — opt-in: a `github.com` URL returns repository content instead of the rendered page.
 
 ## Requirements

@@ -4,11 +4,13 @@ import type {
   FetchResponse,
   FullProvider,
   ProviderCredentials,
+  ProviderRuntime,
   SearchContext,
   SearchResponse,
   SearchResult,
 } from "#src/catalog/types.ts";
 import { createVendorRequest, emptyContentError, readApiJson } from "#src/support/http.ts";
+import type { ProxySetting } from "#src/support/proxy.ts";
 import { toSearchResults } from "#src/support/search-result.ts";
 
 const YOUCOM_SEARCH_URL = "https://ydc-index.io/v1/search";
@@ -20,8 +22,8 @@ export const YOUCOM_PROVIDER_META = {
   label: "You.com",
   capabilities: { search: true, fetch: true },
   connection: { apiKey: { required: true, env: [YOUCOM_API_KEY_ENV_VAR, YDC_API_KEY_ENV_VAR] } },
-  create: (creds: ProviderCredentials) =>
-    new YouComProvider(creds.apiKey ?? "", creds.headers?.api),
+  create: (creds: ProviderCredentials, runtime?: ProviderRuntime) =>
+    new YouComProvider(creds.apiKey ?? "", creds.headers?.api, runtime?.proxy),
 } as const;
 
 interface YouComWebResult {
@@ -60,8 +62,9 @@ export class YouComProvider implements FullProvider {
   constructor(
     private readonly apiKey: string,
     headers?: Readonly<Record<string, string>>,
+    proxy?: ProxySetting,
   ) {
-    this.request = createVendorRequest(headers);
+    this.request = createVendorRequest(headers, proxy);
   }
 
   async search(query: string, context: SearchContext): Promise<SearchResponse> {

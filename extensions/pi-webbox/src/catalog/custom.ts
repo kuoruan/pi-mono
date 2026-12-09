@@ -337,7 +337,7 @@ function providerMetaFor(custom: LoadedProvider): ProviderMeta {
     // flag is "everything except the other capability".
     capabilities: { search: custom.kind !== "fetch", fetch: custom.kind !== "search" },
     ...(custom.connection ? { connection: custom.connection } : {}),
-    create: (creds, pageFetcher) => adaptProvider(custom, creds, pageFetcher),
+    create: (creds, runtime) => adaptProvider(custom, creds, runtime?.pageFetcher),
   };
 }
 

@@ -34,6 +34,7 @@ Failed to save web search config to ~/.pi/agent/webbox/config.json — disk writ
 | `guidance.fetch.promptSnippet`     | string                                          | `"Fetch and read content from a specific URL"` | One-line description the model sees for `web_fetch`                                                                                                                                                                                                                         |
 | `guidance.fetch.promptGuidelines`  | string[]                                        | 4 built-in lines                               | Usage rules the model sees for `web_fetch`                                                                                                                                                                                                                                  |
 | `guidance.<slot>.description`      | string                                          | one built-in line per tool                     | The tool's `description` — the paragraph the model reads before the parameters                                                                                                                                                                                              |
+| `proxy`                            | `string \| { api?, fetch? }`                    | `"direct"` for both paths                      | Where outbound requests go: `"direct"`, `"env"` for the standard proxy variables, or a proxy URL — see [Network and proxies](#network-and-proxies)                                                                                                                          |
 | `interceptors.github`              | `boolean \| object`                             | absent → disabled                              | GitHub URL interceptor opt-in — see [github-interceptor.md](github-interceptor.md)                                                                                                                                                                                          |
 
 Every key is optional, and unknown keys round-trip untouched — the file is never rewritten to drop fields it does not recognise.
@@ -68,6 +69,45 @@ Headers are merged over what the client builds for itself, matching names case-i
 A configured entry is validated when it is read and dropped when it cannot be sent: a name must be an RFC 9110 field name, a value may not contain CR or LF, and both must be Latin-1 so the value can be serialized — a non-Latin-1 value would otherwise fail at the socket. A name may not be one the transport owns (`host`, `content-length`, `connection`, `transfer-encoding`), and one name may not appear twice in different case. Dropped entries never invalidate the rest; `/webbox status` reports how many are in effect and how many were dropped, and never a value.
 
 Vendor requests that carry `api` headers follow their redirects here, and the headers stop applying at the first hop that leaves the endpoint's origin. Page fetches re-resolve `target` headers per hop, so a redirect only receives what is configured for the origin it lands on.
+
+## Network and proxies
+
+`proxy` decides where each path's requests go. The two paths are configured separately:
+
+- `api` — a provider's own endpoint: the request that searches or scrapes.
+- `fetch` — the built-in page pipeline: `web_fetch` through the `http` provider, and whatever `fetchPage()` a provider module calls.
+
+Each takes one of three values:
+
+| Value                 | Meaning                                                                                                                                                                      |
+| --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `"direct"` (default)  | No proxy.                                                                                                                                                                    |
+| `"env"`               | The standard variables: `HTTPS_PROXY`/`https_proxy`, `HTTP_PROXY`/`http_proxy` and `NO_PROXY`/`no_proxy`. An HTTPS request uses `HTTPS_PROXY`, falling back to `HTTP_PROXY`. |
+| `"http://proxy:8080"` | That proxy, with credentials in the URL's userinfo. `https://` is accepted too.                                                                                              |
+
+A string applies to both paths:
+
+```json
+{ "proxy": "env" }
+```
+
+An object decides them separately, where an omitted field is `direct` and never the other path's choice:
+
+```json
+{ "proxy": { "api": "direct", "fetch": "http://proxy.corp:8080" } }
+```
+
+`NO_PROXY` applies in both proxying modes: an entry (`*`, a host, a `.suffix` or `*.suffix`, each optionally with a port) sends that request direct. A trailing dot is the same host, and an IPv6 literal goes in brackets (`[::1]`, `[::1]:8080`). CIDR entries and entries carrying a scheme (`http://example.com`) are not supported. Routing is decided per request and per redirect hop, so a redirect to an exempted host is fetched directly.
+
+**What a proxied fetch gives up.** The page pipeline resolves a URL's addresses and pins the socket to the ones it validated. Through a proxy the proxy resolves the name, so that check would describe a request nobody makes: a proxied hop is still checked for protocol, credentials and private _literals_, but a name that resolves to a private address reaches whatever the proxy can reach. `/webbox status` reports this, and `fetch` stays `direct` unless you configure otherwise.
+
+**Misconfiguration fails closed.** A value that is not `direct`, `env` or an http(s) URL makes that path's requests fail with `Proxy is misconfigured: …` — it is never quietly treated as `direct`. That includes a value of the wrong type and an object with a key other than `api` or `fetch`: `proxy` is the one key the config schema does not type, so a typo reaches the resolver and fails instead of being dropped as a schema violation would be. A proxy URL is never part of the message, since it can carry credentials. A proxy that cannot be reached fails the request rather than falling back to a direct connection.
+
+**Not supported**: operating-system proxy settings (Windows registry, macOS network settings, GNOME), PAC files, `ALL_PROXY`, and SOCKS proxies.
+
+**Not routed here**: the extension never installs a global `fetch` dispatcher. `git` and `gh`, which the GitHub interceptor runs, keep their own proxy configuration, and a provider module's own requests are its own. A `direct` api path runs on the host's `fetch` and therefore inherits a proxy the host process enabled for it (Node started with `NODE_USE_ENV_PROXY=1`, for instance); with `api: "env"` the extension decides instead.
+
+`fetch` is read when the extension loads, so a change to it takes effect on the next load. `api` is read per call, together with the provider's credentials, so a change applies to the next request.
 
 ## Failure behaviour
 
@@ -149,6 +189,7 @@ Prints the resolved configuration without changing anything:
 - one line per provider that declares a connection: its API key and base URL as resolved, each with the tier that supplied it (`env`, `config`, `default` or `unset`), plus the fields it is still missing. A key is shown as its first four characters, `...`, last four; 12 characters or fewer are masked whole as `***`. A base URL is reported as a state — `set`, `unset` or `invalid` — never as the value, which can carry credentials in its userinfo or query string
 - for a provider with configured [custom request headers](#custom-request-headers): `headers <n> api, <n> target origin(s)`, plus `<n> dropped` for entries that failed validation — counts only, never a name or a value. A provider that declares no connection still gets this line when it has headers, so `headers.http.target` is visible
 - a `URL interceptors:` block reporting the GitHub interceptor's state
+- a `network:` block giving each path's proxy setting: the source it came from (`direct`, the environment variable names, or `config`) and, for a path that can proxy, that proxied hops skip the address checks. A proxy URL is never printed — it can carry credentials
 
 ## Environment variables
 

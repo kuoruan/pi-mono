@@ -15,14 +15,25 @@ import type { LookupFunction } from "node:net";
 
 import { Agent, fetch as undiciFetch } from "undici";
 
+import { fetchViaRoute } from "#src/support/proxy-agents.ts";
+
 import { normalizeHostname } from "./url-guard.ts";
 
-/** One request: a URL already cleared by the guard, plus its validated addresses. */
+/**
+ * One request: a URL already cleared by the guard, plus either the addresses its
+ * socket may connect to or the proxy that carries it.
+ */
 export interface FetchTransportInit {
   signal?: AbortSignal;
   headers: Record<string, string>;
-  /** The only addresses the socket may connect to. */
-  addresses: string[];
+  /** The only addresses the socket may connect to. Not used when `proxy` is set. */
+  addresses?: string[];
+  /**
+   * The proxy that carries the request. Set only for a hop the guard could not
+   * bind to an address: the proxy resolves the name, so the socket's target is
+   * the proxy and pinning would be a claim we cannot keep.
+   */
+  proxy?: string;
 }
 
 /**
@@ -76,15 +87,31 @@ export async function requestTransport(
   // Refuse a request the guard did not clear: no addresses, or a literal host
   // that is not one of them. `lookup` is never consulted for an IP literal, so
   // this is the only place that can hold the line for those.
+  if (init.proxy) {
+    if (init.addresses !== undefined) {
+      throw new Error(`Refusing to pin and proxy ${target.hostname} in one request`);
+    }
+    // The shared proxy agent lives as long as the process, so this response has
+    // nothing of its own to release.
+    const response = await fetchViaRoute({ kind: "proxy", url: init.proxy }, target.toString(), {
+      method: "GET",
+      headers: init.headers,
+      signal: init.signal,
+      redirect: "manual",
+    });
+    return { response, dispose: () => {} };
+  }
+
   const host = normalizeHostname(target.hostname);
-  if (init.addresses.length === 0) {
+  const addresses = init.addresses ?? [];
+  if (addresses.length === 0) {
     throw new Error(`No validated address for ${target.hostname}`);
   }
-  if (isIP(host) !== 0 && !init.addresses.includes(host)) {
+  if (isIP(host) !== 0 && !addresses.includes(host)) {
     throw new Error(`Refusing to connect ${target.hostname}: not a validated address`);
   }
 
-  const dispatcher = new Agent({ connect: { lookup: pinnedLookup(init.addresses) } });
+  const dispatcher = new Agent({ connect: { lookup: pinnedLookup(addresses) } });
   let released = false;
   const dispose = (): void => {
     if (released) return;

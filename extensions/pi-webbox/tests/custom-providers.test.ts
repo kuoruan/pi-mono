@@ -660,7 +660,7 @@ function loadFetchProvider(
     importModule: importFrom({
       "fetching.ts": { default: { name: "fetching", label: "Fetching", fetch: fetchImpl } },
     }),
-  }).metas[0]?.create({}, createTestPageFetcher());
+  }).metas[0]?.create({}, { pageFetcher: createTestPageFetcher() });
   if (!adapter || !("fetch" in adapter)) throw new Error("expected a fetch adapter");
   return adapter;
 }

@@ -4,12 +4,14 @@ import type {
   FetchResponse,
   FullProvider,
   ProviderCredentials,
+  ProviderRuntime,
   SearchContext,
   SearchResponse,
   SearchResult,
 } from "#src/catalog/types.ts";
 import { stripTrailingSlashes } from "#src/support/base-url.ts";
 import { createVendorRequest, emptyContentError, readApiJson } from "#src/support/http.ts";
+import type { ProxySetting } from "#src/support/proxy.ts";
 import { toSearchResults } from "#src/support/search-result.ts";
 
 export const FIRECRAWL_DEFAULT_URL = "https://api.firecrawl.dev";
@@ -25,11 +27,12 @@ export const FIRECRAWL_PROVIDER_META = {
     apiKey: { required: true, env: [FIRECRAWL_API_KEY_ENV_VAR] },
     baseUrl: { required: true, env: [FIRECRAWL_URL_ENV_VAR], default: FIRECRAWL_DEFAULT_URL },
   },
-  create: (creds: ProviderCredentials) =>
+  create: (creds: ProviderCredentials, runtime?: ProviderRuntime) =>
     new FirecrawlProvider({
       apiKey: creds.apiKey ?? "",
       baseUrl: creds.baseUrl ?? "",
       headers: creds.headers?.api,
+      proxy: runtime?.proxy,
     }),
 } as const;
 
@@ -84,6 +87,7 @@ export interface FirecrawlOptions {
   apiKey: string;
   baseUrl: string;
   headers?: Readonly<Record<string, string>>;
+  proxy?: ProxySetting;
 }
 
 export class FirecrawlProvider implements FullProvider {
@@ -94,7 +98,7 @@ export class FirecrawlProvider implements FullProvider {
   private readonly baseUrl: string;
 
   constructor(private readonly options: FirecrawlOptions) {
-    this.request = createVendorRequest(options.headers);
+    this.request = createVendorRequest(options.headers, options.proxy);
     this.baseUrl = stripTrailingSlashes(options.baseUrl.trim());
   }
 

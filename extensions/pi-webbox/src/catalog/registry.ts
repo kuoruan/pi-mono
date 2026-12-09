@@ -28,6 +28,7 @@ import { YOUCOM_PROVIDER_META } from "#src/providers/youcom.ts";
 import type {
   ProviderAdapter,
   ProviderCatalog,
+  ProviderRuntime,
   ProviderCredentials,
   PageFetcher,
   ProviderMeta,
@@ -89,9 +90,9 @@ export function buildProvider(
   catalog: ProviderCatalog,
   name: string,
   creds: ProviderCredentials,
-  pageFetcher?: PageFetcher,
+  runtime?: ProviderRuntime,
 ): ProviderAdapter {
   const meta = findProvider(catalog, name);
   if (!meta) throw new Error(`Unknown search provider: "${name}"`);
-  return meta.create(creds, pageFetcher);
+  return meta.create(creds, runtime);
 }

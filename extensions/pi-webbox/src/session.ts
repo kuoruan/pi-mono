@@ -10,11 +10,12 @@
  */
 
 import type { PageFetcher, ProviderCatalog, ProviderTool } from "#src/catalog/types.ts";
+import { proxySettingsFor } from "#src/config/proxy.ts";
 import type { WebToolsConfig } from "#src/config/schema.ts";
 import type { ActiveProvider, ToolScope } from "#src/config/slots.ts";
 import { activeProviderOf, isSlotEnabled, resolveToolScope } from "#src/config/slots.ts";
 import type { InterceptorChain } from "#src/fetch/interceptors/index.ts";
-import { systemPageFetcher } from "#src/fetch/page.ts";
+import { createSystemPageFetcher } from "#src/fetch/page.ts";
 
 /** The provider each registered tool uses, with the tier that decided it. */
 export interface SessionProviders {
@@ -110,7 +111,7 @@ export function createSession(
   const scope = resolveToolScope(catalog, config);
   return {
     catalog,
-    pageFetcher: options.pageFetcher ?? systemPageFetcher,
+    pageFetcher: options.pageFetcher ?? createSystemPageFetcher(proxySettingsFor(config).fetch),
     interceptors: options.interceptors,
     scope,
     providers: bindingsOf(scope),

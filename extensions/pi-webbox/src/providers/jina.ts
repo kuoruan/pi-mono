@@ -4,6 +4,7 @@ import type {
   FetchResponse,
   FullProvider,
   ProviderCredentials,
+  ProviderRuntime,
   SearchContext,
   SearchResponse,
   SearchResult,
@@ -15,6 +16,7 @@ import {
   emptyContentError,
   readApiJson,
 } from "#src/support/http.ts";
+import type { ProxySetting } from "#src/support/proxy.ts";
 import { toSearchResults } from "#src/support/search-result.ts";
 
 export const JINA_DEFAULT_SEARCH_URL = "https://s.jina.ai";
@@ -43,11 +45,12 @@ export const JINA_PROVIDER_META = {
       },
     },
   },
-  create: (creds: ProviderCredentials) =>
+  create: (creds: ProviderCredentials, runtime?: ProviderRuntime) =>
     new JinaProvider({
       apiKey: creds.apiKey ?? "",
       baseUrl: creds.baseUrl ?? "",
       headers: creds.headers?.api,
+      proxy: runtime?.proxy,
     }),
 } as const;
 
@@ -82,6 +85,7 @@ interface JinaOptions {
   apiKey: string;
   baseUrl: string;
   headers?: Readonly<Record<string, string>>;
+  proxy?: ProxySetting;
 }
 
 /**
@@ -99,7 +103,7 @@ export class JinaProvider implements FullProvider {
 
   /** @param options - The resolved key, this call's endpoint and configured headers. */
   constructor(private readonly options: JinaOptions) {
-    this.request = createVendorRequest(options.headers);
+    this.request = createVendorRequest(options.headers, options.proxy);
     this.baseUrl = stripTrailingSlashes(options.baseUrl);
   }
 

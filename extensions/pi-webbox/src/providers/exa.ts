@@ -4,11 +4,13 @@ import type {
   FetchResponse,
   FullProvider,
   ProviderCredentials,
+  ProviderRuntime,
   SearchContext,
   SearchResponse,
   SearchResult,
 } from "#src/catalog/types.ts";
 import { createVendorRequest, emptyContentError, readApiJson } from "#src/support/http.ts";
+import type { ProxySetting } from "#src/support/proxy.ts";
 import { toSearchResults } from "#src/support/search-result.ts";
 
 const EXA_API_URL = "https://api.exa.ai/search";
@@ -19,7 +21,8 @@ export const EXA_PROVIDER_META = {
   label: "Exa",
   capabilities: { search: true, fetch: true },
   connection: { apiKey: { required: true, env: [EXA_API_KEY_ENV_VAR] } },
-  create: (creds: ProviderCredentials) => new ExaProvider(creds.apiKey ?? "", creds.headers?.api),
+  create: (creds: ProviderCredentials, runtime?: ProviderRuntime) =>
+    new ExaProvider(creds.apiKey ?? "", creds.headers?.api, runtime?.proxy),
 } as const;
 const EXA_MAX_SNIPPET_CHARACTERS = 300;
 
@@ -54,8 +57,9 @@ export class ExaProvider implements FullProvider {
   constructor(
     private readonly apiKey: string,
     headers?: Readonly<Record<string, string>>,
+    proxy?: ProxySetting,
   ) {
-    this.request = createVendorRequest(headers);
+    this.request = createVendorRequest(headers, proxy);
   }
 
   async search(query: string, context: SearchContext): Promise<SearchResponse> {

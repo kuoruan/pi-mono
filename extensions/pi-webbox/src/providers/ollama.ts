@@ -5,6 +5,7 @@ import type {
   FullProvider,
   ProviderCredentials,
   ProviderMeta,
+  ProviderRuntime,
   SearchContext,
   SearchResponse,
   SearchResult,
@@ -16,6 +17,7 @@ import {
   emptyContentError,
   parseJsonBody,
 } from "#src/support/http.ts";
+import type { ProxySetting } from "#src/support/proxy.ts";
 import { toSearchResults } from "#src/support/search-result.ts";
 
 export const OLLAMA_DEFAULT_URL = "http://localhost:11434";
@@ -58,11 +60,12 @@ export const OLLAMA_PROVIDER_META: ProviderMeta = {
     apiKey: { required: false, env: [OLLAMA_API_KEY_ENV_VAR] },
     baseUrl: { required: true, env: [OLLAMA_HOST_ENV_VAR], default: OLLAMA_DEFAULT_URL },
   },
-  create: (creds: ProviderCredentials) =>
+  create: (creds: ProviderCredentials, runtime?: ProviderRuntime) =>
     new OllamaProvider({
       apiKey: creds.apiKey,
       baseUrl: creds.baseUrl ?? "",
       headers: creds.headers?.api,
+      proxy: runtime?.proxy,
     }),
 };
 
@@ -129,6 +132,7 @@ interface OllamaProviderOptions {
   apiKey?: string;
   baseUrl: string;
   headers?: Readonly<Record<string, string>>;
+  proxy?: ProxySetting;
 }
 
 export class OllamaProvider implements FullProvider {
@@ -144,7 +148,7 @@ export class OllamaProvider implements FullProvider {
     const trimmed = stripTrailingSlashes(options.baseUrl?.trim() ?? "");
     this.baseUrl = trimmed;
     this.local = isLocalHost(trimmed);
-    this.request = createVendorRequest(options.headers);
+    this.request = createVendorRequest(options.headers, options.proxy);
   }
 
   async search(query: string, context: SearchContext): Promise<SearchResponse> {

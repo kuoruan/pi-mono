@@ -1,3 +1,5 @@
+import type { ProxySetting } from "#src/support/proxy.ts";
+
 export interface SearchResult {
   title: string;
   url: string;
@@ -294,6 +296,14 @@ export interface ProviderCapability {
   readonly fetch: boolean;
 }
 
+/** What one load lends every adapter it builds; nothing here is provider-specific. */
+export interface ProviderRuntime {
+  /** The page fetcher this load lends a provider that fetches pages. */
+  pageFetcher?: PageFetcher;
+  /** How this load reaches a provider's own endpoint. Absent means `direct`. */
+  proxy?: ProxySetting;
+}
+
 // Declared alongside each provider's class. `capabilities` is what slot
 // resolution reads — choosing a provider must not depend on building one or on
 // whether its credentials happen to resolve. `create` is the only thing that
@@ -310,9 +320,9 @@ export interface ProviderMeta extends ProviderModuleMeta {
    *
    * @param creds - The API key and base URL resolved for this provider, for the
    *   capability being built.
-   * @param pageFetcher - The page fetcher this load lends the provider, if it
-   *   fetches pages.
+   * @param runtime - What the load lends the adapter: the page fetcher, if it
+   *   fetches pages, and the `proxy.api` setting it reaches its endpoint with.
    * @returns The adapter, typed by the capability it implements.
    */
-  create(creds: ProviderCredentials, pageFetcher?: PageFetcher): ProviderAdapter;
+  create(creds: ProviderCredentials, runtime?: ProviderRuntime): ProviderAdapter;
 }

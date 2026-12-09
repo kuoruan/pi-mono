@@ -16,6 +16,7 @@ import type {
   PageFetcher,
   ProviderCredentials,
   ProviderHeaders,
+  ProviderRuntime,
 } from "#src/catalog/types.ts";
 import { systemPageFetcher } from "#src/fetch/page.ts";
 import { targetHeadersFor } from "#src/support/headers.ts";
@@ -27,8 +28,8 @@ export const HTTP_FETCH_PROVIDER_META = {
   label: "Built-in HTTP",
   // Nothing to declare: no key, no base URL, nothing that can be missing.
   capabilities: { search: false, fetch: true },
-  create: (creds: ProviderCredentials, pageFetcher?: PageFetcher) =>
-    new HttpFetchProvider(creds.headers, pageFetcher),
+  create: (creds: ProviderCredentials, runtime?: ProviderRuntime) =>
+    new HttpFetchProvider(creds.headers, runtime?.pageFetcher),
 } as const;
 
 /** The provider adapter: it has no endpoint of its own, only the host's fetcher. */

@@ -5,11 +5,13 @@ import type {
   FullProvider,
   ProviderCredentials,
   ProviderMeta,
+  ProviderRuntime,
   SearchContext,
   SearchResponse,
   SearchResult,
 } from "#src/catalog/types.ts";
 import { createVendorRequest, emptyContentError, readApiJson } from "#src/support/http.ts";
+import type { ProxySetting } from "#src/support/proxy.ts";
 import { toSearchResults } from "#src/support/search-result.ts";
 
 const LINKUP_API_URL = "https://api.linkup.so/v1";
@@ -20,8 +22,8 @@ export const LINKUP_PROVIDER_META: ProviderMeta = {
   label: "Linkup",
   capabilities: { search: true, fetch: true },
   connection: { apiKey: { required: true, env: [LINKUP_API_KEY_ENV_VAR] } },
-  create: (creds: ProviderCredentials) =>
-    new LinkupProvider(creds.apiKey ?? "", creds.headers?.api),
+  create: (creds: ProviderCredentials, runtime?: ProviderRuntime) =>
+    new LinkupProvider(creds.apiKey ?? "", creds.headers?.api, runtime?.proxy),
 };
 
 interface LinkupSearchRow {
@@ -64,8 +66,9 @@ export class LinkupProvider implements FullProvider {
   constructor(
     private readonly apiKey: string,
     headers?: Readonly<Record<string, string>>,
+    proxy?: ProxySetting,
   ) {
-    this.request = createVendorRequest(headers);
+    this.request = createVendorRequest(headers, proxy);
   }
 
   async search(query: string, context: SearchContext): Promise<SearchResponse> {

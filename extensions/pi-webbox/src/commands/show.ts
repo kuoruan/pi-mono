@@ -17,6 +17,7 @@ import {
 } from "#src/config/connections.ts";
 import { resolveProviderHeaders } from "#src/config/headers.ts";
 import { maskApiKey } from "#src/config/mask.ts";
+import { proxySettingsFor } from "#src/config/proxy.ts";
 import type { WebToolsConfig } from "#src/config/schema.ts";
 import {
   activeProviderOf,
@@ -27,6 +28,10 @@ import {
 import { providerStatus, type ProviderStatusRow } from "#src/config/status.ts";
 import { GITHUB_TOKEN_ENV_VAR, PROVIDER_TOOLS } from "#src/constants.ts";
 import { sessionChange, type WebboxSession } from "#src/session.ts";
+import type { ProxySetting } from "#src/support/proxy.ts";
+
+/** The two config paths, which are not the two tool names. */
+type ProxyPath = "api" | "fetch";
 
 import { SUBCOMMANDS } from "./subcommands.ts";
 
@@ -129,6 +134,7 @@ export function formatStatusReport(current: WebToolsConfig, session: WebboxSessi
   // order here is the only place the report's shape is stated.
   const sections = [
     describeProviders(providers, current),
+    describeNetwork(current),
     describeSkippedModules(session),
     describeInterceptors(session),
   ];
@@ -136,6 +142,40 @@ export function formatStatusReport(current: WebToolsConfig, session: WebboxSessi
     if (section.length > 0) lines.push("", ...section);
   }
   return lines.join("\n");
+}
+
+/**
+ * How each path reaches the network, and what a proxied fetch gives up.
+ *
+ * The proxy URL is never printed: it can carry credentials in its userinfo.
+ *
+ * @param current - The config as loaded.
+ * @returns The section's lines.
+ */
+function describeNetwork(current: WebToolsConfig): string[] {
+  const settings = proxySettingsFor(current);
+  return [
+    "network:",
+    `  api: ${describeProxySetting(settings.api, "api")}`,
+    `  fetch: ${describeProxySetting(settings.fetch, "fetch")}`,
+  ];
+}
+
+/**
+ * One path's proxy setting, in the words `/webbox status` uses.
+ *
+ * @param setting - The setting as resolved.
+ * @param path - Which path this line describes: only `fetch` has address checks to skip.
+ * @returns The line's value, naming the source rather than the address.
+ */
+function describeProxySetting(setting: ProxySetting, path: ProxyPath): string {
+  if (setting.kind === "invalid") return `invalid (${setting.reason}) — requests fail`;
+  if (setting.kind === "direct") return "direct";
+
+  const source =
+    setting.kind === "env" ? "env (HTTPS_PROXY / HTTP_PROXY, NO_PROXY exempts)" : "proxy (config)";
+  // The api path never resolves or pins, so the clause would be a lie there.
+  return path === "fetch" ? `${source} — address checks skipped for proxied hops` : source;
 }
 
 /**

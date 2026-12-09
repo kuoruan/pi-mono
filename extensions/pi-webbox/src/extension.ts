@@ -46,7 +46,8 @@ export interface RegisterOptions {
    * The page fetcher this load uses instead of the production one. It is the
    * only way to keep the *page pipeline* off the real network: that pipeline
    * pins its own undici dispatcher, so nothing else can intercept it. Provider
-   * adapters are a separate matter — they call the global `fetch`.
+   * adapters are a separate matter — they are built per call and reach their
+   * endpoint through `fetch` (or, under a proxy, their own dispatcher).
    */
   pageFetcher?: PageFetcher;
   /**

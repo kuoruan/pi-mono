@@ -1,11 +1,13 @@
 import type {
   ProviderCredentials,
+  ProviderRuntime,
   SearchContext,
   SearchProvider,
   SearchResponse,
   SearchResult,
 } from "#src/catalog/types.ts";
 import { createVendorRequest, readApiJson } from "#src/support/http.ts";
+import type { ProxySetting } from "#src/support/proxy.ts";
 import { toSearchResults } from "#src/support/search-result.ts";
 
 const BRAVE_SEARCH_API_URL = "https://api.search.brave.com/res/v1/web/search";
@@ -15,7 +17,8 @@ export const BRAVE_PROVIDER_META = {
   label: "Brave",
   capabilities: { search: true, fetch: false },
   connection: { apiKey: { required: true, env: [BRAVE_API_KEY_ENV_VAR] } },
-  create: (creds: ProviderCredentials) => new BraveProvider(creds.apiKey ?? "", creds.headers?.api),
+  create: (creds: ProviderCredentials, runtime?: ProviderRuntime) =>
+    new BraveProvider(creds.apiKey ?? "", creds.headers?.api, runtime?.proxy),
 } as const;
 
 interface BraveWebResult {
@@ -45,8 +48,9 @@ export class BraveProvider implements SearchProvider {
   constructor(
     private readonly apiKey: string,
     headers?: Readonly<Record<string, string>>,
+    proxy?: ProxySetting,
   ) {
-    this.request = createVendorRequest(headers);
+    this.request = createVendorRequest(headers, proxy);
   }
 
   async search(query: string, context: SearchContext): Promise<SearchResponse> {

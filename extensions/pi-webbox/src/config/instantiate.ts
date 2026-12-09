@@ -25,6 +25,7 @@ import {
   resolveConnection,
 } from "./connections.ts";
 import { hasConfiguredHeaders, resolveProviderHeaders } from "./headers.ts";
+import { proxySettingsFor } from "./proxy.ts";
 import type { WebToolsConfig } from "./schema.ts";
 import type { ActiveProvider } from "./slots.ts";
 
@@ -196,7 +197,12 @@ export function instantiateProvider(
       baseUrl: connection.baseUrl.problem ? undefined : connection.baseUrl.value,
       headers,
     },
-    pageFetcher,
+    {
+      pageFetcher,
+      // The provider's own endpoint, not the pages it reads: the two paths can
+      // leave through different proxies.
+      proxy: proxySettingsFor(config).api,
+    },
   );
   return { providerName, provider };
 }

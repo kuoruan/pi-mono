@@ -1296,3 +1296,37 @@ describe("/webbox command — user modules", () => {
     }
   });
 });
+
+describe("/webbox status — the network section", () => {
+  it("reports both paths as direct by default", async () => {
+    const { captured } = registerAndCapture();
+    const report = await showReport(captured);
+
+    expect(report).toContain("network:\n  api: direct\n  fetch: direct");
+  });
+
+  it("names the source, not the address, and says what a proxied fetch gives up", async () => {
+    writeConfig({ provider: "brave", proxy: { fetch: "http://proxy.corp:8080" } });
+    process.env.BRAVE_SEARCH_API_KEY = "k";
+    const { captured } = registerAndCapture();
+    const report = await showReport(captured);
+
+    expect(report).toContain("  fetch: proxy (config) — address checks skipped for proxied hops");
+    expect(report).toContain("  api: direct");
+    expect(report).not.toContain("proxy.corp");
+    delete process.env.BRAVE_SEARCH_API_KEY;
+  });
+
+  it("shows env mode and a misconfiguration as they are", async () => {
+    writeConfig({ provider: "brave", proxy: { api: "env", fetch: "socks5://proxy.corp:1080" } });
+    process.env.BRAVE_SEARCH_API_KEY = "k";
+    const { captured } = registerAndCapture();
+    const report = await showReport(captured);
+
+    expect(report).toContain("  api: env (HTTPS_PROXY / HTTP_PROXY, NO_PROXY exempts)");
+    expect(report).toContain(
+      "  fetch: invalid (unsupported proxy protocol: socks5:) — requests fail",
+    );
+    delete process.env.BRAVE_SEARCH_API_KEY;
+  });
+});

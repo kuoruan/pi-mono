@@ -21,12 +21,18 @@ import type {
 } from "#src/catalog/types.ts";
 import { MAX_REDIRECTS, REDIRECT_STATUSES } from "#src/constants.ts";
 import { mergeHeaders } from "#src/support/headers.ts";
+import { routeFor, type ProxyRoute, type ProxySetting } from "#src/support/proxy.ts";
 
 import { classify, type ContentKind } from "./content-type.ts";
 import { extractTitle, htmlToText } from "./html-text.ts";
 import { htmlToMarkdownBody } from "./markdown.ts";
 import { requestTransport, type FetchTransportInit, type TransportResponse } from "./transport.ts";
-import { assertFetchableUrl, type ResolveHost, systemResolveHost } from "./url-guard.ts";
+import {
+  assertFetchableUrl,
+  parseAndAssertHttpUrl,
+  type ResolveHost,
+  systemResolveHost,
+} from "./url-guard.ts";
 
 const USER_AGENT = "Mozilla/5.0 (compatible; pi-webbox/0.1.0)";
 const FETCH_ACCEPT_HEADER =
@@ -146,6 +152,12 @@ export interface PageNetworkPorts {
   request: (target: URL, init: FetchTransportInit) => Promise<TransportResponse>;
   /** Turns a hostname into every address it resolves to. */
   resolveHost: ResolveHost;
+  /**
+   * How this fetcher reaches the network for the page path. Absent or `direct`
+   * keeps the address guard; a proxy route skips resolution, because the proxy
+   * resolves the name and pinning the socket would no longer mean anything.
+   */
+  proxy?: ProxySetting;
 }
 
 /**
@@ -180,7 +192,15 @@ export function createPageFetcher(ports: PageNetworkPorts): PageFetcher {
       // Cancellation stops the chain here, before the next resolution: an aborted
       // call must not keep resolving names or opening sockets out of politeness.
       signal?.throwIfAborted();
-      const target = await assertFetchableUrl(current, ports.resolveHost);
+      // A proxied hop is checked statically only: the proxy resolves the name,
+      // so the address guard's answer would describe a request nobody made.
+      const route: ProxyRoute = ports.proxy
+        ? routeFor(ports.proxy, new URL(current))
+        : { kind: "direct" };
+      const target =
+        route.kind === "proxy"
+          ? { url: parseAndAssertHttpUrl(current), addresses: undefined, proxy: route.url }
+          : { ...(await assertFetchableUrl(current, ports.resolveHost)), proxy: undefined };
       // Resolution can take a while; a cancel that arrived during it must stop
       // the request before it goes out, not after.
       signal?.throwIfAborted();
@@ -190,6 +210,7 @@ export function createPageFetcher(ports: PageNetworkPorts): PageFetcher {
         signal,
         headers: mergeHeaders(REQUEST_HEADERS, options?.headersFor?.(target.url.origin)),
         addresses: target.addresses,
+        proxy: target.proxy,
       });
       const { response } = hop;
       if (!REDIRECT_STATUSES.has(response.status)) return hop;
@@ -269,7 +290,15 @@ export function createPageFetcher(ports: PageNetworkPorts): PageFetcher {
 }
 
 /** The fetcher bound to the real transport and resolver — the production one. */
-export const systemPageFetcher: PageFetcher = createPageFetcher({
-  request: requestTransport,
-  resolveHost: systemResolveHost,
-});
+/**
+ * The fetcher a load uses for the page path.
+ *
+ * @param proxy - The `proxy.fetch` setting; `direct` (the default) keeps the guard.
+ * @returns A fetcher over the real transport and resolver.
+ */
+export function createSystemPageFetcher(proxy: ProxySetting = { kind: "direct" }): PageFetcher {
+  return createPageFetcher({ request: requestTransport, resolveHost: systemResolveHost, proxy });
+}
+
+/** The direct fetcher: no proxy, so every hop is bound to a validated address. */
+export const systemPageFetcher: PageFetcher = createSystemPageFetcher();

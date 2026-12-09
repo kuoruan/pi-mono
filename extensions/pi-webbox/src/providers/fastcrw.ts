@@ -5,12 +5,14 @@ import type {
   FullProvider,
   ProviderCredentials,
   ProviderMeta,
+  ProviderRuntime,
   SearchContext,
   SearchResponse,
   SearchResult,
 } from "#src/catalog/types.ts";
 import { stripTrailingSlashes } from "#src/support/base-url.ts";
 import { createVendorRequest, emptyContentError, readApiJson } from "#src/support/http.ts";
+import type { ProxySetting } from "#src/support/proxy.ts";
 import { toSearchResults } from "#src/support/search-result.ts";
 
 export const FASTCRW_DEFAULT_URL = "https://api.fastcrw.com";
@@ -35,11 +37,12 @@ export const FASTCRW_PROVIDER_META: ProviderMeta = {
     apiKey: { required: true, env: [FASTCRW_API_KEY_ENV_VAR, CRW_API_KEY_ENV_VAR] },
     baseUrl: { required: true, env: [FASTCRW_URL_ENV_VAR], default: FASTCRW_DEFAULT_URL },
   },
-  create: (creds: ProviderCredentials) =>
+  create: (creds: ProviderCredentials, runtime?: ProviderRuntime) =>
     new FastcrwProvider({
       apiKey: creds.apiKey,
       baseUrl: creds.baseUrl ?? "",
       headers: creds.headers?.api,
+      proxy: runtime?.proxy,
     }),
 };
 
@@ -118,6 +121,7 @@ interface FastcrwOptions {
   apiKey?: string;
   baseUrl: string;
   headers?: Readonly<Record<string, string>>;
+  proxy?: ProxySetting;
 }
 
 export class FastcrwProvider implements FullProvider {
@@ -130,7 +134,7 @@ export class FastcrwProvider implements FullProvider {
   /** @param options - The resolved base URL, key and configured headers. */
   constructor(private readonly options: FastcrwOptions) {
     this.baseUrl = stripTrailingSlashes(options.baseUrl);
-    this.request = createVendorRequest(options.headers);
+    this.request = createVendorRequest(options.headers, options.proxy);
   }
 
   /**
