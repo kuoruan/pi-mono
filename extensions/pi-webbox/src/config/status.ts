@@ -11,10 +11,10 @@ import type { ProviderCatalog, ProviderTool } from "#src/catalog/types.ts";
 
 import {
   baseUrlScopes,
+  missingRequirementsForScopes,
   readinessFromResolved,
   resolveConnection,
   type ProviderReadiness,
-  type ProviderRequirement,
   type ResolvedValue,
 } from "./connections.ts";
 import type { WebToolsConfig } from "./schema.ts";
@@ -66,18 +66,15 @@ export function providerStatus(catalog: ProviderCatalog, config: WebToolsConfig)
       connection:
         capability === undefined ? own : resolveConnection(catalog, meta.name, config, capability),
     }));
-    // The key leads: no capability owns it. Then one base URL per declared scope,
-    // in tool order, each naming the capability it belongs to.
-    const missing: ProviderRequirement[] = [
-      ...readinessFromResolved(meta, own, undefined).missing.filter(
-        (requirement) => requirement.field === "apiKey",
-      ),
-      ...declared.flatMap(({ capability, connection }) =>
-        readinessFromResolved(meta, connection, capability).missing.filter(
-          (requirement) => requirement.field === "baseUrl",
-        ),
-      ),
-    ];
+    // The aggregate rule is shared with the picker; what this row adds is the
+    // snapshot it already resolved, so nothing is resolved twice.
+    // The key phase asks for the provider's own scope, which `declared` holds
+    // only for a shorthand declaration: `own` answers it either way.
+    const connectionFor = (capability: ProviderTool | undefined) =>
+      declared.find((entry) => entry.capability === capability)?.connection ?? own;
+    const missing = missingRequirementsForScopes(meta, (capability) =>
+      readinessFromResolved(meta, connectionFor(capability), capability),
+    );
     return [
       {
         name: meta.name,

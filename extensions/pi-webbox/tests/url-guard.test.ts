@@ -8,10 +8,12 @@
 
 import { describe, expect, it, vi } from "vitest";
 
+import type { ResolveHost } from "#src/fetch/url-guard.ts";
 import {
   assertFetchableUrl,
   isBlockedHost,
   isIpLiteral,
+  normalizeHostname,
   parseAndAssertHttpUrl,
 } from "#src/fetch/url-guard.ts";
 
@@ -101,6 +103,16 @@ describe("isBlockedHost — names", () => {
   );
 });
 
+describe("normalizeHostname", () => {
+  it("removes one layer of brackets and lowercases, and keeps a trailing dot", () => {
+    expect(normalizeHostname("[::1]")).toBe("::1");
+    expect(normalizeHostname("EXAMPLE.com")).toBe("example.com");
+    // Dropping the trailing dot is each caller's own decision: the address path
+    // must resolve the name exactly as written, so it survives here.
+    expect(normalizeHostname("example.com.")).toBe("example.com.");
+  });
+});
+
 describe("isIpLiteral", () => {
   it.each(["127.0.0.1", "::1", "::ffff:8.8.8.8"])("recognises %s", (host) => {
     expect(isIpLiteral(host)).toBe(true);
@@ -151,6 +163,15 @@ describe("assertFetchableUrl", () => {
     const target = await assertFetchableUrl("https://example.com/x", resolveTo("93.184.216.34"));
     expect(target.url.hostname).toBe("example.com");
     expect(target.addresses).toEqual(["93.184.216.34"]);
+  });
+
+  it("resolves the name exactly as written, trailing dot included", async () => {
+    const resolveHost = vi.fn<ResolveHost>(async () => ["93.184.216.34"]);
+
+    await assertFetchableUrl("https://example.com./x", resolveHost);
+
+    // Dropping the dot here would resolve a name the guard never classified.
+    expect(resolveHost).toHaveBeenCalledWith("example.com.");
   });
 
   it.each([

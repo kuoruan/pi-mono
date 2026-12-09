@@ -355,9 +355,49 @@ export function providerReadiness(
 }
 
 /**
- * Whether a provider is ready for every capability it declares. The overview
- * surfaces (`/webbox status`, `/webbox providers`) report a provider once, not
- * once per tool, so they ask this instead of picking a capability at random.
+ * Every requirement blocking a provider, read from a caller's own view of one
+ * scope: the one aggregate rule, in one place.
+ *
+ * The key is declared once, so it is checked once; a base URL is declared per
+ * scope, so it is checked once per scope, in tool order. Callers differ only in
+ * where a scope's readiness comes from — the snapshot `/webbox status` keeps for
+ * display, or the live resolution `/webbox providers` and `/webbox config` use —
+ * never in the rule itself.
+ *
+ * @param meta - The provider metadata.
+ * @param readinessFor - That caller's readiness for one scope; called at most
+ *   once per scope.
+ * @returns The unsatisfied requirements: the key first, then base URLs in tool
+ * order.
+ */
+export function missingRequirementsForScopes(
+  meta: ProviderMeta,
+  readinessFor: (scope: ProviderTool | undefined) => ProviderReadiness,
+): ProviderRequirement[] {
+  const resolved = new Map<ProviderTool | undefined, ProviderReadiness>();
+  const readiness = (scope: ProviderTool | undefined): ProviderReadiness => {
+    const cached = resolved.get(scope);
+    if (cached !== undefined) return cached;
+    const value = readinessFor(scope);
+    resolved.set(scope, value);
+    return value;
+  };
+
+  const missing: ProviderRequirement[] = readiness(undefined).missing.filter(
+    (requirement) => requirement.field === "apiKey",
+  );
+  for (const scope of baseUrlScopes(meta.connection?.baseUrl)) {
+    missing.push(
+      ...readiness(scope).missing.filter((requirement) => requirement.field === "baseUrl"),
+    );
+  }
+  return missing;
+}
+
+/**
+ * Whether a provider is ready for every capability it declares. `/webbox
+ * providers` lists a provider once and `/webbox config` marks it once, so both
+ * ask this instead of picking a capability at random.
  *
  * @param catalog - The providers this session loaded.
  * @param meta - The provider metadata.
@@ -369,19 +409,9 @@ export function providerReadinessForAll(
   meta: ProviderMeta,
   config: WebToolsConfig,
 ): ProviderReadiness {
-  const missing: ProviderRequirement[] = [];
-  // The key is declared once, so it is checked once: no capability owns it.
-  const keyOnly = providerReadiness(catalog, meta, config, undefined);
-  missing.push(...keyOnly.missing.filter((requirement) => requirement.field === "apiKey"));
-  // One pass per declared URL: the shorthand is one URL for the provider, a
-  // split declaration is one URL per capability it names.
-  for (const scope of baseUrlScopes(meta.connection?.baseUrl)) {
-    missing.push(
-      ...providerReadiness(catalog, meta, config, scope).missing.filter(
-        (requirement) => requirement.field === "baseUrl",
-      ),
-    );
-  }
+  const missing = missingRequirementsForScopes(meta, (scope) =>
+    providerReadiness(catalog, meta, config, scope),
+  );
   return { ready: missing.length === 0, missing };
 }
 

@@ -15,6 +15,8 @@ import type { LookupFunction } from "node:net";
 
 import { Agent, fetch as undiciFetch } from "undici";
 
+import { normalizeHostname } from "./url-guard.ts";
+
 /** One request: a URL already cleared by the guard, plus its validated addresses. */
 export interface FetchTransportInit {
   signal?: AbortSignal;
@@ -74,7 +76,7 @@ export async function requestTransport(
   // Refuse a request the guard did not clear: no addresses, or a literal host
   // that is not one of them. `lookup` is never consulted for an IP literal, so
   // this is the only place that can hold the line for those.
-  const host = target.hostname.replace(/^\[|\]$/g, "").toLowerCase();
+  const host = normalizeHostname(target.hostname);
   if (init.addresses.length === 0) {
     throw new Error(`No validated address for ${target.hostname}`);
   }

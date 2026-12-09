@@ -25,6 +25,22 @@ const SUPPORTED_HTTP_PROTOCOLS = new Set(["http:", "https:"]);
 /** Resolves a hostname to its addresses; injectable so tests stay offline. */
 export type ResolveHost = (hostname: string) => Promise<string[]>;
 
+/**
+ * A hostname as this module classifies it: `URL` keeps the brackets around an
+ * IPv6 literal, so they come off, and case never reaches a comparison.
+ *
+ * Trailing dots are *not* removed here: dropping them is a decision each caller
+ * makes for its own question — `isBlockedHost` treats `example.com.` as the same
+ * name, while the address path keeps the name exactly as written so the socket
+ * cannot be sent to a different one.
+ *
+ * @param hostname - The hostname as `URL` reports it.
+ * @returns The unbracketed, lowercased hostname.
+ */
+export function normalizeHostname(hostname: string): string {
+  return hostname.replace(/^\[|\]$/g, "").toLowerCase();
+}
+
 function parseIpv4(hostname: string): [number, number, number, number] | null {
   const match = hostname.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
   if (!match) return null;
@@ -126,14 +142,11 @@ function isBlockedIpv6(groups: number[]): boolean {
  * (mDNS). Whether a name resolves to a private address is
  * `assertFetchableUrl`'s job.
  *
- * @param hostname - The unbracketed, lowercased hostname.
+ * @param hostname - The hostname as `URL` reports it; normalization happens here.
  * @returns Whether the hostname is refused on sight.
  */
 export function isBlockedHost(hostname: string): boolean {
-  const host = hostname
-    .toLowerCase()
-    .replace(/^\[|\]$/g, "")
-    .replace(/\.+$/, "");
+  const host = normalizeHostname(hostname).replace(/\.+$/, "");
   if (!host) return true;
   if (host === "localhost" || host.endsWith(".localhost")) return true;
   if (host.endsWith(".local")) return true;
@@ -220,7 +233,7 @@ export async function assertFetchableUrl(
   const parsed = parseAndAssertHttpUrl(raw);
   // Resolve the name exactly as it was written (trailing dot included): the
   // connection must not silently target a different name than the one checked.
-  const literal = parsed.hostname.replace(/^\[|\]$/g, "").toLowerCase();
+  const literal = normalizeHostname(parsed.hostname);
   if (isIpLiteral(literal.replace(/\.+$/, ""))) {
     return { url: parsed, addresses: [literal] };
   }

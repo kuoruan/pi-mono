@@ -415,6 +415,20 @@ describe("resolveBaseUrl", () => {
     expect(providerReadinessForAll(catalog, JINA_PROVIDER_META, config).ready).toBe(false);
   });
 
+  it("reports a split provider's missing fields in declaration order", () => {
+    const config: WebToolsConfig = {
+      baseUrls: { jina: { search: "not a url", fetch: "not a url" } },
+    };
+    // The aggregate `/webbox providers` lists and `/webbox config` marks: the key
+    // is declared once, so it leads; each capability then contributes its own
+    // base URL, in tool order.
+    expect(providerReadinessForAll(catalog, JINA_PROVIDER_META, config).missing).toEqual([
+      { field: "apiKey", env: ["JINA_API_KEY"] },
+      { field: "baseUrl", tool: "search", env: ["JINA_SEARCH_URL"], problem: "invalidUrl" },
+      { field: "baseUrl", tool: "fetch", env: ["JINA_READER_URL"], problem: "invalidUrl" },
+    ]);
+  });
+
   it("reports a shared URL's problem once, not once per tool", () => {
     // The shorthand is one URL for the provider, so the overview surfaces show
     // one line for it: `missing valid base URL, missing valid base URL` is what
