@@ -10,7 +10,12 @@ import type {
   SearchResult,
 } from "#src/catalog/types.ts";
 import { stripTrailingSlashes } from "#src/support/base-url.ts";
-import { createVendorRequest, emptyContentError, parseJsonBody } from "#src/support/http.ts";
+import {
+  capErrorBody,
+  createVendorRequest,
+  emptyContentError,
+  parseJsonBody,
+} from "#src/support/http.ts";
 import { toSearchResults } from "#src/support/search-result.ts";
 
 export const OLLAMA_DEFAULT_URL = "http://localhost:11434";
@@ -202,7 +207,9 @@ export class OllamaProvider implements FullProvider {
   private async formatError(label: string, res: Response): Promise<Error> {
     const body = await res.text();
     const hint = hintForStatus(res.status);
-    return new Error(`${this.label} ${label} API error (${res.status})${hint}: ${body}`);
+    return new Error(
+      `${this.label} ${label} API error (${res.status})${hint}: ${capErrorBody(body)}`,
+    );
   }
 }
 

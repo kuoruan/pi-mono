@@ -7,7 +7,7 @@ import type {
   SearchResult,
 } from "#src/catalog/types.ts";
 import { stripTrailingSlashes } from "#src/support/base-url.ts";
-import { createVendorRequest, parseJsonBody } from "#src/support/http.ts";
+import { capErrorBody, createVendorRequest, parseJsonBody } from "#src/support/http.ts";
 import { toSearchResults } from "#src/support/search-result.ts";
 
 export const SEARXNG_DEFAULT_URL = "http://localhost:8080";
@@ -117,7 +117,7 @@ export class SearxngProvider implements SearchProvider {
   private async searchApiError(res: Response): Promise<Error> {
     const body = await res.text();
     return new Error(
-      `${this.label} Search API error (${res.status})${hintForSearchStatus(res.status)}: ${body}`,
+      `${this.label} Search API error (${res.status})${hintForSearchStatus(res.status)}: ${capErrorBody(body)}`,
     );
   }
 }

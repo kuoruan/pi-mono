@@ -7,9 +7,22 @@ import { MAX_REDIRECTS, REDIRECT_STATUSES } from "#src/constants.ts";
 
 export type ApiKind = "Search" | "Fetch";
 
+/** How much of a failure body a message carries: enough to diagnose, not a page. */
+const MAX_ERROR_BODY_CHARS = 300;
+
+/**
+ * Caps a failure body so the message stays readable and the transcript stays bounded.
+ *
+ * @param body - The response body, already read as text.
+ * @returns The body itself, or as much of it as fits and an ellipsis.
+ */
+export function capErrorBody(body: string): string {
+  return body.length <= MAX_ERROR_BODY_CHARS ? body : `${body.slice(0, MAX_ERROR_BODY_CHARS)}…`;
+}
+
 export async function apiError(label: string, kind: ApiKind, res: Response): Promise<Error> {
   const body = await res.text();
-  return new Error(`${label} ${kind} API error (${res.status}): ${body}`);
+  return new Error(`${label} ${kind} API error (${res.status}): ${capErrorBody(body)}`);
 }
 
 export function emptyContentError(label: string, url: string): Error {

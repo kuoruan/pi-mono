@@ -8,10 +8,41 @@
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { createVendorRequest, parseJsonBody } from "#src/support/http.ts";
+import { apiError, capErrorBody, createVendorRequest, parseJsonBody } from "#src/support/http.ts";
 
 const LABEL = "Acme";
 const KIND = "Search";
+
+describe("apiError", () => {
+  it("carries the body when it is short enough to read", async () => {
+    const res = new Response('{"error":"Invalid request: DNS resolution failed"}', {
+      status: 400,
+    });
+
+    await expect(apiError(LABEL, KIND, res)).resolves.toEqual(
+      new Error('Acme Search API error (400): {"error":"Invalid request: DNS resolution failed"}'),
+    );
+  });
+
+  it("carries only the first 300 characters of a longer body", async () => {
+    const body = `${"x".repeat(300)}TAIL-MARKER`;
+    const res = new Response(body, { status: 500 });
+
+    await expect(apiError(LABEL, KIND, res)).resolves.toEqual(
+      new Error(`Acme Search API error (500): ${"x".repeat(300)}…`),
+    );
+  });
+});
+
+describe("capErrorBody", () => {
+  it("leaves a body at the cap untouched", () => {
+    expect(capErrorBody("x".repeat(300))).toBe("x".repeat(300));
+  });
+
+  it("replaces the rest with an ellipsis one character past the cap", () => {
+    expect(capErrorBody("x".repeat(301))).toBe(`${"x".repeat(300)}…`);
+  });
+});
 
 describe("parseJsonBody", () => {
   it("names the provider, the operation and the status when the body is not JSON", async () => {
