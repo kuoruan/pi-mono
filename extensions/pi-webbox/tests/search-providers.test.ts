@@ -7,8 +7,7 @@
 import { readFileSync, rmSync } from "node:fs";
 
 import { HttpResponse } from "msw";
-import { setupServer } from "msw/node";
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { getConfigPath } from "#src/config/config.ts";
 import { SEARXNG_DEFAULT_URL, SEARXNG_PROVIDER_META } from "#src/providers/searxng.ts";
@@ -19,7 +18,7 @@ import {
   createMockCtx,
   registerAndCapture,
   type Sent,
-  stubProviderOn,
+  useProviderServer,
   writeConfig,
 } from "./support/index.ts";
 import { resetTransport } from "./support/transport.ts";
@@ -27,22 +26,10 @@ import { resetTransport } from "./support/transport.ts";
 // Provider adapters call the global `fetch`, which msw intercepts. The direct
 // `web_fetch` fetch runs on its own undici dispatcher (src/fetch/transport.ts)
 // that msw cannot see, so this load gets a page fetcher over stub ports.
-const server = setupServer();
-
-beforeAll(() => server.listen({ onUnhandledFrame: "error" }));
-afterEach(() => server.resetHandlers());
-afterAll(() => server.close());
+const { stub: stubOn } = useProviderServer();
 
 const CONFIG_PATH = getConfigPath();
 
-/**
- * Answers every provider request whose URL satisfies `match`, recording what
- * was sent so a test can assert the credential, the query string or the body.
- *
- * @param match - URL predicate, mirroring the old stub's `match` field.
- * @param reply - The response to hand back.
- * @returns The requests recorded so far, appended to as they arrive.
- */
 /**
  * Answers every provider request whose URL satisfies `match`.
  *
@@ -51,7 +38,7 @@ const CONFIG_PATH = getConfigPath();
  * @returns The recorded requests.
  */
 function stubProvider(match: (url: string) => boolean, reply: () => Response): Sent[] {
-  return stubProviderOn(server, match, reply);
+  return stubOn(match, reply);
 }
 
 const youcomSearchKey = async () => {

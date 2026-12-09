@@ -4,7 +4,7 @@
  * here spawns a subprocess.
  */
 
-import { mkdirSync, realpathSync } from "node:fs";
+import { mkdirSync, realpathSync, type Stats } from "node:fs";
 import { resolve as resolvePath, sep as pathSep } from "node:path";
 
 // The filesystem identity a clone directory had at creation.
@@ -15,7 +15,6 @@ export interface DirectoryIdentity {
 }
 
 export interface CachedClone {
-  localPath: string;
   clonePromise: Promise<string | null>;
 }
 
@@ -31,8 +30,8 @@ export interface OwnedClone {
    * Best available evidence that the path still names the directory created
    * here. `dev`/`ino` alone are not enough — filesystems reuse inode numbers, so
    * `birthtimeMs` is an extra check against exactly that reuse. Neither is proof
-   * across filesystems; the recorded root and the non-symlink check below remain
-   * the load-bearing parts.
+   * across filesystems; the recorded root and the non-symlink check remain the
+   * load-bearing parts (see `canDelete`, which `deleteOwned` runs first).
    */
   identity: DirectoryIdentity | null;
   settled: boolean;
@@ -69,6 +68,33 @@ export function isInsideRoot(root: string, candidate: string): boolean {
   } catch {
     return false; // cannot prove containment (missing, or a broken link)
   }
+}
+
+/**
+ * Whether `record`'s directory may be deleted. The order of the checks is the
+ * contract: a symlink is refused before identity is consulted, and identity
+ * before containment, so a path swapped for a link is never judged on numbers
+ * that describe the link's target.
+ *
+ * A `null` identity refuses the delete (nothing vouches for the path), and a
+ * `null` `birthtimeMs` skips only that axis: the filesystem reported no birth
+ * time, which is missing evidence rather than a mismatch.
+ *
+ * @param record - The record that vouches for the directory.
+ * @param stats - The directory's current `lstat` result.
+ * @returns Whether deleting the directory is safe.
+ */
+export function canDelete(record: OwnedClone, stats: Stats): boolean {
+  if (stats.isSymbolicLink()) return false;
+  if (
+    !record.identity ||
+    stats.dev !== record.identity.dev ||
+    stats.ino !== record.identity.ino ||
+    (record.identity.birthtimeMs !== null && stats.birthtimeMs !== record.identity.birthtimeMs)
+  ) {
+    return false;
+  }
+  return isInsideRoot(record.root, record.dir);
 }
 
 /**

@@ -863,6 +863,20 @@ describe("formatShowConfigMessage — provider report", () => {
     }
   });
 
+  it("reports only the dropped count when every configured header is unusable", async () => {
+    writeConfig({ headers: { brave: { api: { Host: "elsewhere.test", "bad name": "x" } } } });
+    const { captured } = registerAndCapture();
+    const msg = await showReport(captured);
+    const braveLine = msg
+      .split("\n")
+      .map((line) => line.trim())
+      .find((line) => line.startsWith("brave: "));
+    // Nothing was kept, so the line names no map — only what was thrown away.
+    expect(braveLine).toBe(
+      "brave: api key unset, missing API key (BRAVE_SEARCH_API_KEY), headers 2 dropped",
+    );
+  });
+
   it("reports source: config for both slots of a string config", async () => {
     writeConfig({ provider: "brave" });
     const { captured } = registerAndCapture();

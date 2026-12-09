@@ -127,8 +127,8 @@ interface OllamaProviderOptions {
 }
 
 export class OllamaProvider implements FullProvider {
-  readonly name = "ollama";
-  readonly label = "Ollama";
+  readonly name = OLLAMA_PROVIDER_META.name;
+  readonly label = OLLAMA_PROVIDER_META.label;
   private readonly apiKey?: string;
   private readonly baseUrl: string;
   private readonly request;

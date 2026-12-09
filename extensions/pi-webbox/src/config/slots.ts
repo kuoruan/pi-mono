@@ -38,9 +38,9 @@ export interface ActiveProvider {
  * silently replaced, and never fatal to the other slot or to `/webbox`.
  */
 export type SlotResolution =
-  | { tool: ProviderTool; kind: "disabled" }
-  | { tool: ProviderTool; kind: "provider"; provider: ActiveProvider }
-  | { tool: ProviderTool; kind: "invalid"; problem: string };
+  | { kind: "disabled" }
+  | { kind: "provider"; provider: ActiveProvider }
+  | { kind: "invalid"; problem: string };
 
 /** A slot that resolved a provider: the one kind that registers its tool. */
 export type ProviderSlot = Extract<SlotResolution, { kind: "provider" }>;
@@ -104,28 +104,6 @@ export function storedSlotValue(
 }
 
 /**
- * Builds a slot that resolved a provider.
- *
- * @param tool - The slot being built.
- * @param provider - The provider serving it, with its source.
- * @returns The resolved slot.
- */
-function providerSlot(tool: ProviderTool, provider: ActiveProvider): SlotResolution {
-  return { tool, kind: "provider", provider };
-}
-
-/**
- * Builds a slot that cannot use its configured provider.
- *
- * @param tool - The slot being built.
- * @param problem - What is wrong, without echoing the stored value.
- * @returns The invalid slot.
- */
-function invalidSlot(tool: ProviderTool, problem: string): SlotResolution {
-  return { tool, kind: "invalid", problem };
-}
-
-/**
  * Resolves one slot (ADR 0002).
  *
  * A string config is a shared choice: both slots take the name, and the fetch
@@ -145,38 +123,43 @@ export function resolveSlot(
   config: WebToolsConfig,
   tool: ProviderTool,
 ): SlotResolution {
-  const defaultSlot = (): SlotResolution =>
-    providerSlot(tool, { name: DEFAULT_PROVIDER_NAMES[tool], source: "default" });
+  const defaultSlot = (): SlotResolution => ({
+    kind: "provider",
+    provider: { name: DEFAULT_PROVIDER_NAMES[tool], source: "default" },
+  });
 
   const input = slotInput(config, tool);
   if (input.form === "shared") {
     const shared = input.name;
     if (!shared) return defaultSlot();
     const meta = findProvider(catalog, shared);
-    if (!meta) return invalidSlot(tool, `Unknown provider: "${shared}"`);
+    if (!meta) return { kind: "invalid", problem: `Unknown provider: "${shared}"` };
     if (meta.capabilities[tool]) {
-      return providerSlot(tool, { name: shared, source: "config" });
+      return { kind: "provider", provider: { name: shared, source: "config" } };
     }
     if (tool === "fetch") {
-      return providerSlot(tool, {
-        name: DEFAULT_PROVIDER_NAMES.fetch,
-        source: "fallback",
-        fallbackFrom: shared,
-      });
+      return {
+        kind: "provider",
+        provider: {
+          name: DEFAULT_PROVIDER_NAMES.fetch,
+          source: "fallback",
+          fallbackFrom: shared,
+        },
+      };
     }
-    return invalidSlot(tool, `Provider "${shared}" cannot search`);
+    return { kind: "invalid", problem: `Provider "${shared}" cannot search` };
   }
 
   const value = input.value;
-  if (value === null) return { tool, kind: "disabled" };
+  if (value === null) return { kind: "disabled" };
   if (value === undefined) return defaultSlot();
 
   const meta = findProvider(catalog, value);
-  if (!meta) return invalidSlot(tool, `Unknown provider: "${value}"`);
+  if (!meta) return { kind: "invalid", problem: `Unknown provider: "${value}"` };
   if (!meta.capabilities[tool]) {
-    return invalidSlot(tool, `Provider "${value}" cannot ${tool}`);
+    return { kind: "invalid", problem: `Provider "${value}" cannot ${tool}` };
   }
-  return providerSlot(tool, { name: value, source: "config" });
+  return { kind: "provider", provider: { name: value, source: "config" } };
 }
 
 /**

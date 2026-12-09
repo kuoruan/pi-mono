@@ -11,10 +11,10 @@ import type { ProviderCatalog, ProviderTool } from "#src/catalog/types.ts";
 
 import {
   baseUrlScopes,
-  providerReadinessForAll,
-  resolveBaseUrl,
-  resolveApiKey,
+  readinessFromResolved,
+  resolveConnection,
   type ProviderReadiness,
+  type ProviderRequirement,
   type ResolvedValue,
 } from "./connections.ts";
 import type { WebToolsConfig } from "./schema.ts";
@@ -55,23 +55,45 @@ export function providerStatus(catalog: ProviderCatalog, config: WebToolsConfig)
   // what a load would, instead of asking the same question twice.
   const scope = resolveToolScope(catalog, config);
 
-  // Only providers that declare a connection have anything to report, and each
-  // row resolves both fields once — the same snapshot the tool path takes, so
+  // Only providers that declare a connection have anything to report. Each row
+  // resolves one snapshot per scope — the provider's own, which carries the key
+  // because it is declared once, plus one per URL a split declaration names — so
   // the report cannot disagree with the credentials the next call would use.
   const providers = catalog.metas.flatMap((meta) => {
     if (!meta.connection) return [];
-    // One row per declared URL: the shorthand declares one for the provider
-    // itself, a split declaration one per capability, each naming its own.
-    const baseUrls = baseUrlScopes(meta.connection.baseUrl).map((capability) => {
-      const value = resolveBaseUrl(catalog, meta.name, config, capability);
-      return capability ? { tool: capability, value } : { value };
-    });
+    const own = resolveConnection(catalog, meta.name, config, undefined);
+    const declared = baseUrlScopes(meta.connection.baseUrl).map((capability) => ({
+      capability,
+      connection:
+        capability === undefined ? own : resolveConnection(catalog, meta.name, config, capability),
+    }));
+    // The key leads: no capability owns it. Then one base URL per declared scope,
+    // in tool order, each naming the capability it belongs to.
+    const missing: ProviderRequirement[] = [
+      ...readinessFromResolved(meta, own, undefined).missing.filter(
+        (requirement) => requirement.field === "apiKey",
+      ),
+      ...declared.flatMap(({ capability, connection }) =>
+        readinessFromResolved(meta, connection, capability).missing.filter(
+          (requirement) => requirement.field === "baseUrl",
+        ),
+      ),
+    ];
     return [
       {
         name: meta.name,
-        ...providerReadinessForAll(catalog, meta, config),
-        ...(meta.connection.apiKey ? { apiKey: resolveApiKey(catalog, meta.name, config) } : {}),
-        ...(meta.connection.baseUrl ? { baseUrls } : {}),
+        ready: missing.length === 0,
+        missing,
+        ...(meta.connection.apiKey ? { apiKey: own.apiKey } : {}),
+        ...(meta.connection.baseUrl
+          ? {
+              baseUrls: declared.map(({ capability, connection }) =>
+                capability
+                  ? { tool: capability, value: connection.baseUrl }
+                  : { value: connection.baseUrl },
+              ),
+            }
+          : {}),
       },
     ];
   });

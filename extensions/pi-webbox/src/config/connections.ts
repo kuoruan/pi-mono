@@ -1,9 +1,10 @@
 /**
- * The connections: what a provider's declared `connection` resolves to, and
- * whether that is enough to run it.
+ * The connections: what a provider's declared `connection` resolves to, whether
+ * that is enough to run it, and what a setup answer writes back.
  *
  * Key = the declared env vars, in order → `apiKeys[name]`
  * Url = the declared env vars, in order → `baseUrls[name]` → its declared default
+ * Written Url = `baseUrls[name]`, in the shape its declaration asks for
  *
  * One declaration (`ProviderMeta.connection`) feeds the resolver, `/webbox`'s
  * prompts, the picker's readiness marker, `/webbox status` and the pre-call check, so
@@ -116,7 +117,7 @@ export function baseUrlDeclarationFor(
  * @param spec - The provider's declaration.
  * @returns The tools that declare a URL; both for the single-object shorthand.
  */
-export function declaredBaseUrlTools(spec: BaseUrlSpec | undefined): ProviderTool[] {
+function declaredBaseUrlTools(spec: BaseUrlSpec | undefined): ProviderTool[] {
   return PROVIDER_TOOLS.filter((tool) => baseUrlDeclarationFor(spec, tool) !== undefined);
 }
 
@@ -188,6 +189,40 @@ function ownBaseUrl(
   if (typeof entry === "string") return entry;
   if (!entry || typeof entry !== "object" || !split || scope === undefined) return undefined;
   return Object.hasOwn(entry, scope) ? entry[scope] : undefined;
+}
+
+/**
+ * Writes one answer to a provider's `baseUrls` entry, in the shape its
+ * declaration asks for: a split declaration stores an object keyed by
+ * capability, the shorthand stores the plain string.
+ *
+ * A string already stored for a split declaration answers for every capability
+ * the provider declares, so it is broadcast first and the other capabilities
+ * keep the URL they were using. `undefined` deletes, and an entry left with no
+ * URL is dropped rather than kept as `{}`.
+ *
+ * @param entry - The provider's stored entry, as the file holds it.
+ * @param spec - The provider's declaration.
+ * @param tool - The capability being written for, or `undefined` for the provider's own URL.
+ * @param value - The URL to store, or `undefined` to remove it.
+ * @returns The entry to store, or `undefined` to remove the provider's entry.
+ */
+export function applyBaseUrlEdit(
+  entry: ConfiguredBaseUrl | undefined,
+  spec: BaseUrlSpec | undefined,
+  tool: ProviderTool | undefined,
+  value: string | undefined,
+): ConfiguredBaseUrl | undefined {
+  if (!spec || !isBaseUrlsByCapability(spec) || tool === undefined) return value;
+  const perCapability: Record<string, string> =
+    typeof entry === "string"
+      ? Object.fromEntries(declaredBaseUrlTools(spec).map((declared) => [declared, entry]))
+      : entry
+        ? { ...entry }
+        : {};
+  if (value === undefined) delete perCapability[tool];
+  else perCapability[tool] = value;
+  return Object.keys(perCapability).length > 0 ? perCapability : undefined;
 }
 
 /**

@@ -9,8 +9,7 @@
  * instead of being blessed by iterating the same list twice.
  */
 
-import { setupServer } from "msw/node";
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 
 import { loadProviderModules } from "#src/catalog/custom.ts";
 import { BUILTIN_PROVIDERS, buildProvider } from "#src/catalog/registry.ts";
@@ -20,16 +19,12 @@ import { FIRECRAWL_DEFAULT_URL } from "#src/providers/firecrawl.ts";
 import { JINA_DEFAULT_READER_URL, JINA_DEFAULT_SEARCH_URL } from "#src/providers/jina.ts";
 import { OLLAMA_DEFAULT_URL } from "#src/providers/ollama.ts";
 import { SEARXNG_DEFAULT_URL } from "#src/providers/searxng.ts";
-import { stubProviderOn } from "#test/support/msw.ts";
+import { useProviderServer } from "#test/support/msw.ts";
 
 const CATALOG = loadProviderModules({ builtin: BUILTIN_PROVIDERS });
 
 // Provider adapters call the global `fetch`, which msw intercepts here.
-const server = setupServer();
-
-beforeAll(() => server.listen({ onUnhandledFrame: "error" }));
-afterEach(() => server.resetHandlers());
-afterAll(() => server.close());
+const { stub } = useProviderServer();
 
 const EXPECTED_ORDER = [
   "brave",
@@ -183,8 +178,7 @@ describe("buildProvider — the public construction seam", () => {
   it.each(Object.entries(SEARCH_WIRE))(
     "builds a %s adapter that searches its own endpoint",
     async (name, { target, reply }) => {
-      const sent = stubProviderOn(
-        server,
+      const sent = stub(
         () => true,
         () => new Response(JSON.stringify(reply), { status: 200 }),
       );

@@ -9,15 +9,15 @@
  */
 
 import { execFile } from "node:child_process";
-import { lstatSync, mkdtempSync, rmSync } from "node:fs";
+import { lstatSync, mkdtempSync, rmSync, type Stats } from "node:fs";
 import { join } from "node:path";
 
 import type { FetchResponse } from "#src/catalog/types.ts";
 
 import {
   cacheKey,
+  canDelete,
   cloneRoot,
-  isInsideRoot,
   type CachedClone,
   type OwnedClone,
 } from "./github/cache.ts";
@@ -124,7 +124,7 @@ export class GitHubInterceptor implements UrlInterceptor {
    *
    * @param owner - Repository owner.
    * @param repo - Repository name.
-   * @param entry - The local path and the promise that settles it.
+   * @param entry - The promise that settles the clone.
    * @param ref - Optional pinned ref.
    */
   seedCloneCache(owner: string, repo: string, entry: CachedClone, ref?: string): void {
@@ -192,29 +192,20 @@ export class GitHubInterceptor implements UrlInterceptor {
   }
 
   /**
-   * Deletes a recorded directory after proving it is still the same object: same
-   * root, same filesystem identity, not a symlink. Anything else is left alone.
+   * Deletes a recorded directory once `canDelete` proves it is still the same
+   * object; anything else is left alone.
    *
    * @param record - The clone to delete.
    */
   private deleteOwned(record: OwnedClone): void {
     this.owned.delete(record);
-    let stats: ReturnType<typeof lstatSync>;
+    let stats: Stats;
     try {
       stats = lstatSync(record.dir);
     } catch {
       return; // already gone
     }
-    if (stats.isSymbolicLink()) return;
-    if (
-      !record.identity ||
-      stats.dev !== record.identity.dev ||
-      stats.ino !== record.identity.ino ||
-      (record.identity.birthtimeMs !== null && stats.birthtimeMs !== record.identity.birthtimeMs)
-    ) {
-      return; // replaced by something that is not ours
-    }
-    if (!isInsideRoot(record.root, record.dir)) return;
+    if (!canDelete(record, stats)) return;
     try {
       rmSync(record.dir, { recursive: true, force: true });
     } catch {
@@ -544,10 +535,9 @@ export class GitHubInterceptor implements UrlInterceptor {
 
     const record = this.createOwnedClone();
     if (!record) return this.fetchViaApi(owner, repo, info);
-    const localPath = record.dir;
     const generation = this.generation;
     const clonePromise = this.cloneRepo(record, owner, repo, info.ref, signal);
-    const entry = { localPath, clonePromise };
+    const entry = { clonePromise };
     this.cloneCache.set(key, entry);
 
     const result = await clonePromise;

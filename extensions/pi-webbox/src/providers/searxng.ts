@@ -75,8 +75,8 @@ interface SearxngProviderOptions {
 }
 
 export class SearxngProvider implements SearchProvider {
-  readonly name = "searxng";
-  readonly label = "SearXNG";
+  readonly name = SEARXNG_PROVIDER_META.name;
+  readonly label = SEARXNG_PROVIDER_META.label;
   private readonly apiKey?: string;
   private readonly baseUrl: string;
   private readonly request;

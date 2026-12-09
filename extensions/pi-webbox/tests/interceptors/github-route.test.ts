@@ -25,7 +25,7 @@ import {
  * @returns The entry.
  */
 function cachedClone(): CachedClone {
-  return { localPath: "/tmp/clone-abc", clonePromise: new Promise(() => {}) };
+  return { clonePromise: new Promise(() => {}) };
 }
 
 /**

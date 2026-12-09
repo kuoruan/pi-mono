@@ -7,7 +7,8 @@
  * - ParseGitHubUrl (all branches)
  * - ResolveGitHubOptions (resolution matrix)
  * - GitHubInterceptor.intercept null-return paths (NON_CODE_SEGMENTS, aborted, SHA, clone fails)
- * - GenerateCloneContent (root/tree/blob/binary via temp dir + seedCloneCache)
+ * - GenerateCloneContent (root/tree/blob/binary) called directly on temp dir fixtures, plus the
+ *   interceptor-added title/contentType via seedCloneCache
  * - FetchViaApi paths via mocked gh
  *
  * ExecFile is mocked so no real network or gh CLI calls occur.
@@ -34,7 +35,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { GITHUB_TOKEN_ENV_VAR } from "#src/constants.ts";
 import { DEFAULTS, resolveGitHubOptions } from "#src/fetch/interceptors/github/options.ts";
-import { parseGitHubUrl } from "#src/fetch/interceptors/github/url.ts";
+import { parseGitHubUrl, type GitHubUrlInfo } from "#src/fetch/interceptors/github/url.ts";
+import { generateCloneContent } from "#src/fetch/interceptors/github/views.ts";
 
 import { createExecFileFake, type FakeExecFile } from "./github-fake.ts";
 
@@ -368,7 +370,8 @@ describe("reset()", () => {
 });
 
 // ---------------------------------------------------------------------------
-// generateCloneContent — via seedCloneCache + temp directory fixtures
+// generateCloneContent — via clone cache injection, for what only the
+// interceptor adds (title, contentType, the null-clone fallback)
 // ---------------------------------------------------------------------------
 
 describe("generateCloneContent — via clone cache injection", () => {
@@ -391,7 +394,6 @@ describe("generateCloneContent — via clone cache injection", () => {
 
     const i = make();
     i.seedCloneCache("owner", "repo", {
-      localPath: tempDir,
       clonePromise: Promise.resolve(tempDir),
     });
 
@@ -407,132 +409,6 @@ describe("generateCloneContent — via clone cache injection", () => {
     expect(r!.contentType).toBe("text/plain");
   });
 
-  it("root: works without a README", async () => {
-    writeFileSync(join(tempDir, "index.ts"), "");
-    const i = make();
-    i.seedCloneCache("owner", "repo", {
-      localPath: tempDir,
-      clonePromise: Promise.resolve(tempDir),
-    });
-
-    const r = await i.intercept("https://github.com/owner/repo", { format: "text" });
-    expect(r).not.toBeNull();
-    expect(r!.text).toContain("## Structure");
-    expect(r!.text).not.toContain("## README.md");
-  });
-
-  it("root: truncates README at 8K chars", async () => {
-    writeFileSync(join(tempDir, "README.md"), "x".repeat(9000));
-    const i = make();
-    i.seedCloneCache(
-      "owner",
-      "repo",
-      {
-        localPath: tempDir,
-        clonePromise: Promise.resolve(tempDir),
-      },
-      undefined,
-    );
-
-    const r = await i.intercept("https://github.com/owner/repo", { format: "text" });
-    expect(r!.text).toContain("[README truncated at 8K chars]");
-  });
-
-  it("blob: handles unreadable file (readFileSync catch path) via chmod 000", async () => {
-    writeFileSync(join(tempDir, "unreadable.ts"), "const x = 1;");
-    chmodSync(join(tempDir, "unreadable.ts"), 0o000);
-    const i = make();
-    i.seedCloneCache(
-      "owner",
-      "repo",
-      { localPath: tempDir, clonePromise: Promise.resolve(tempDir) },
-      "main",
-    );
-    try {
-      const r = await i.intercept("https://github.com/owner/repo/blob/main/unreadable.ts", {
-        format: "text",
-      });
-      expect(r).not.toBeNull();
-      expect(typeof r!.text).toBe("string");
-    } finally {
-      try {
-        chmodSync(join(tempDir, "unreadable.ts"), 0o644);
-      } catch {
-        /* ignore */
-      }
-    }
-  });
-
-  it("buildTree truncation at MAX_TREE_ENTRIES (>200 files)", async () => {
-    for (let i = 0; i < 201; i++) {
-      writeFileSync(join(tempDir, `file${i.toString().padStart(3, "0")}.ts`), "");
-    }
-    const interceptor = make();
-    interceptor.seedCloneCache("owner", "repo", {
-      localPath: tempDir,
-      clonePromise: Promise.resolve(tempDir),
-    });
-    const r = await interceptor.intercept("https://github.com/owner/repo", { format: "text" });
-    expect(r!.text).toContain("truncated at 200 entries");
-  });
-
-  it("root: formatFileSize shows bytes for tiny files and KB for medium files", async () => {
-    mkdirSync(join(tempDir, "subdir"));
-    writeFileSync(join(tempDir, "subdir", "tiny.ts"), "x");
-    writeFileSync(join(tempDir, "subdir", "medium.ts"), "x".repeat(2048));
-    writeFileSync(join(tempDir, "subdir", "large.ts"), "x".repeat(1_100_000));
-    const i = make();
-    i.seedCloneCache(
-      "owner",
-      "repo",
-      {
-        localPath: tempDir,
-        clonePromise: Promise.resolve(tempDir),
-      },
-      "v",
-    );
-
-    const r = await i.intercept("https://github.com/owner/repo/tree/v/subdir", { format: "text" });
-    expect(r).not.toBeNull();
-    // The host's own formatter: bytes, then KB, then MB, no space before the unit.
-    expect(r!.text).toContain("tiny.ts  (1B)");
-    expect(r!.text).toContain("medium.ts  (2.0KB)");
-    expect(r!.text).toContain("large.ts  (1.0MB)");
-  });
-
-  it("root: buildTree marks outside-repo symlink as skipped", async () => {
-    writeFileSync(join(tempDir, "normal.ts"), "");
-    try {
-      symlinkSync("/tmp", join(tempDir, "escape-link"));
-    } catch {
-      /* skip if symlink creation fails */
-    }
-    const i = make();
-    i.seedCloneCache("owner", "repo", {
-      localPath: tempDir,
-      clonePromise: Promise.resolve(tempDir),
-    });
-    const r = await i.intercept("https://github.com/owner/repo", { format: "text" });
-    expect(r).not.toBeNull();
-    expect(r!.text).toContain("normal.ts");
-    expect(r!.text).toContain("outside repo skipped");
-  });
-
-  it("root: skips NOISE_DIRS in tree output", async () => {
-    mkdirSync(join(tempDir, "node_modules"));
-    writeFileSync(join(tempDir, "node_modules", "pkg.js"), "");
-    writeFileSync(join(tempDir, "index.ts"), "");
-    const i = make();
-    i.seedCloneCache("owner", "repo", {
-      localPath: tempDir,
-      clonePromise: Promise.resolve(tempDir),
-    });
-
-    const r = await i.intercept("https://github.com/owner/repo", { format: "text" });
-    expect(r!.text).toContain("node_modules/  [skipped]");
-    expect(r!.text).not.toContain("pkg.js");
-  });
-
   it("blob: returns file content", async () => {
     writeFileSync(join(tempDir, "file.ts"), "export const answer = 42;");
     const i = make();
@@ -540,7 +416,6 @@ describe("generateCloneContent — via clone cache injection", () => {
       "owner",
       "repo",
       {
-        localPath: tempDir,
         clonePromise: Promise.resolve(tempDir),
       },
       "main",
@@ -555,104 +430,8 @@ describe("generateCloneContent — via clone cache injection", () => {
     expect(r!.title).toBe("owner/repo - file.ts");
   });
 
-  it("blob: returns binary message for known binary extension (.png)", async () => {
-    writeFileSync(join(tempDir, "image.png"), Buffer.from([0x89, 0x50, 0x4e, 0x47]));
-    const i = make();
-    i.seedCloneCache(
-      "owner",
-      "repo",
-      {
-        localPath: tempDir,
-        clonePromise: Promise.resolve(tempDir),
-      },
-      "main",
-    );
-
-    const r = await i.intercept("https://github.com/owner/repo/blob/main/image.png", {
-      format: "text",
-    });
-    expect(r!.text).toContain("Binary file");
-    expect(r!.text).toContain("png");
-  });
-
-  it("blob: returns binary message for file with null bytes", async () => {
-    writeFileSync(join(tempDir, "data.bin"), Buffer.alloc(16));
-    const i = make();
-    i.seedCloneCache(
-      "owner",
-      "repo",
-      {
-        localPath: tempDir,
-        clonePromise: Promise.resolve(tempDir),
-      },
-      "main",
-    );
-
-    const r = await i.intercept("https://github.com/owner/repo/blob/main/data.bin", {
-      format: "text",
-    });
-    expect(r!.text).toContain("Binary file");
-  });
-
-  it("blob: falls back to repo root when file not found in clone", async () => {
-    writeFileSync(join(tempDir, "README.md"), "# Repo");
-    const i = make();
-    i.seedCloneCache(
-      "owner",
-      "repo",
-      {
-        localPath: tempDir,
-        clonePromise: Promise.resolve(tempDir),
-      },
-      "main",
-    );
-
-    const r = await i.intercept("https://github.com/owner/repo/blob/main/missing.ts", {
-      format: "text",
-    });
-    expect(r!.text).toContain("not found in clone");
-    expect(r!.text).toContain("## Structure");
-  });
-
-  it("blob: shows dir listing when path points to a directory", async () => {
-    mkdirSync(join(tempDir, "mydir"));
-    writeFileSync(join(tempDir, "mydir", "file.ts"), "");
-    const i = make();
-    i.seedCloneCache(
-      "owner",
-      "repo",
-      {
-        localPath: tempDir,
-        clonePromise: Promise.resolve(tempDir),
-      },
-      "main",
-    );
-
-    const r = await i.intercept("https://github.com/owner/repo/blob/main/mydir", {
-      format: "text",
-    });
-    expect(r!.text).toContain("file.ts");
-  });
-
-  it("blob: truncates large files at 100K chars", async () => {
-    writeFileSync(join(tempDir, "big.ts"), "x".repeat(110_000));
-    const i = make();
-    i.seedCloneCache(
-      "owner",
-      "repo",
-      {
-        localPath: tempDir,
-        clonePromise: Promise.resolve(tempDir),
-      },
-      "main",
-    );
-
-    const r = await i.intercept("https://github.com/owner/repo/blob/main/big.ts", {
-      format: "text",
-    });
-    expect(r!.text).toContain("[File truncated at 100K chars");
-  });
-
+  // A tree URL that names a path: this is the one shape no other case in this
+  // file drives through the interceptor, so the parse → render wiring stays here.
   it("tree: returns directory listing for existing subdir", async () => {
     mkdirSync(join(tempDir, "src"));
     writeFileSync(join(tempDir, "src", "a.ts"), "");
@@ -662,7 +441,6 @@ describe("generateCloneContent — via clone cache injection", () => {
       "owner",
       "repo",
       {
-        localPath: tempDir,
         clonePromise: Promise.resolve(tempDir),
       },
       "main",
@@ -674,49 +452,168 @@ describe("generateCloneContent — via clone cache injection", () => {
     expect(r!.text).toContain("b.ts");
   });
 
-  it("tree: falls back to repo root when subdir not found", async () => {
-    writeFileSync(join(tempDir, "index.ts"), "");
-    const i = make();
-    i.seedCloneCache(
-      "owner",
-      "repo",
-      {
-        localPath: tempDir,
-        clonePromise: Promise.resolve(tempDir),
-      },
-      "main",
-    );
-
-    const r = await i.intercept("https://github.com/owner/repo/tree/main/missing-dir", {
-      format: "text",
-    });
-    expect(r!.text).toContain("not found in clone");
-    expect(r!.text).toContain("## Structure");
-  });
-
-  it("tree: handles empty path (root tree URL)", async () => {
-    writeFileSync(join(tempDir, "index.ts"), "");
-    const i = make();
-    i.seedCloneCache(
-      "owner",
-      "repo",
-      {
-        localPath: tempDir,
-        clonePromise: Promise.resolve(tempDir),
-      },
-      "main",
-    );
-
-    const r = await i.intercept("https://github.com/owner/repo/tree/main", { format: "text" });
-    expect(r).not.toBeNull();
-    expect(r!.text).toContain("index.ts");
-  });
-
   it("falls back to fetchViaApi when clonePromise resolves null (gh unavailable → null)", async () => {
     const i = make();
-    i.seedCloneCache("owner", "repo", { localPath: tempDir, clonePromise: Promise.resolve(null) });
+    i.seedCloneCache("owner", "repo", { clonePromise: Promise.resolve(null) });
     const r = await i.intercept("https://github.com/owner/repo", { format: "text" });
     expect(r).toBeNull();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// generateCloneContent — the pure renderer itself, on temp directory fixtures
+// ---------------------------------------------------------------------------
+
+/**
+ * The parsed URL shape a case renders. `ref`/`refIsFullSha` never reach the
+ * renderer, so only the type and the path are spelled per case.
+ *
+ * @param shape - The view type plus the path it names, when it names one.
+ * @returns The info the renderer takes.
+ */
+function urlInfo(
+  shape: Pick<GitHubUrlInfo, "type"> & Partial<Pick<GitHubUrlInfo, "path">>,
+): GitHubUrlInfo {
+  return { owner: "owner", repo: "repo", refIsFullSha: false, ...shape };
+}
+
+describe("generateCloneContent", () => {
+  let tempDir: string;
+
+  beforeEach(() => {
+    tempDir = mkdtempSync(join(tmpdir(), "pi-webbox-gh-test-"));
+  });
+
+  afterEach(() => {
+    rmSync(tempDir, { recursive: true, force: true });
+  });
+
+  it("root: works without a README", () => {
+    writeFileSync(join(tempDir, "index.ts"), "");
+
+    const text = generateCloneContent(tempDir, urlInfo({ type: "root" }));
+    expect(text).toContain("## Structure");
+    expect(text).not.toContain("## README.md");
+  });
+
+  it("root: truncates README at 8K chars", () => {
+    writeFileSync(join(tempDir, "README.md"), "x".repeat(9000));
+
+    const text = generateCloneContent(tempDir, urlInfo({ type: "root" }));
+    expect(text).toContain("[README truncated at 8K chars]");
+  });
+
+  it("blob: handles unreadable file (readFileSync catch path) via chmod 000", () => {
+    writeFileSync(join(tempDir, "unreadable.ts"), "const x = 1;");
+    chmodSync(join(tempDir, "unreadable.ts"), 0o000);
+    try {
+      const text = generateCloneContent(tempDir, urlInfo({ type: "blob", path: "unreadable.ts" }));
+      expect(typeof text).toBe("string");
+    } finally {
+      try {
+        chmodSync(join(tempDir, "unreadable.ts"), 0o644);
+      } catch {
+        /* ignore */
+      }
+    }
+  });
+
+  it("buildTree truncation at MAX_TREE_ENTRIES (>200 files)", () => {
+    for (let i = 0; i < 201; i++) {
+      writeFileSync(join(tempDir, `file${i.toString().padStart(3, "0")}.ts`), "");
+    }
+
+    const text = generateCloneContent(tempDir, urlInfo({ type: "root" }));
+    expect(text).toContain("truncated at 200 entries");
+  });
+
+  it("root: formatFileSize shows bytes for tiny files and KB for medium files", () => {
+    mkdirSync(join(tempDir, "subdir"));
+    writeFileSync(join(tempDir, "subdir", "tiny.ts"), "x");
+    writeFileSync(join(tempDir, "subdir", "medium.ts"), "x".repeat(2048));
+    writeFileSync(join(tempDir, "subdir", "large.ts"), "x".repeat(1_100_000));
+
+    const text = generateCloneContent(tempDir, urlInfo({ type: "tree", path: "subdir" }));
+    // The host's own formatter: bytes, then KB, then MB, no space before the unit.
+    expect(text).toContain("tiny.ts  (1B)");
+    expect(text).toContain("medium.ts  (2.0KB)");
+    expect(text).toContain("large.ts  (1.0MB)");
+  });
+
+  it("root: buildTree marks outside-repo symlink as skipped", () => {
+    writeFileSync(join(tempDir, "normal.ts"), "");
+    try {
+      symlinkSync("/tmp", join(tempDir, "escape-link"));
+    } catch {
+      /* skip if symlink creation fails */
+    }
+
+    const text = generateCloneContent(tempDir, urlInfo({ type: "root" }));
+    expect(text).toContain("normal.ts");
+    expect(text).toContain("outside repo skipped");
+  });
+
+  it("root: skips NOISE_DIRS in tree output", () => {
+    mkdirSync(join(tempDir, "node_modules"));
+    writeFileSync(join(tempDir, "node_modules", "pkg.js"), "");
+    writeFileSync(join(tempDir, "index.ts"), "");
+
+    const text = generateCloneContent(tempDir, urlInfo({ type: "root" }));
+    expect(text).toContain("node_modules/  [skipped]");
+    expect(text).not.toContain("pkg.js");
+  });
+
+  it("blob: returns binary message for known binary extension (.png)", () => {
+    writeFileSync(join(tempDir, "image.png"), Buffer.from([0x89, 0x50, 0x4e, 0x47]));
+
+    const text = generateCloneContent(tempDir, urlInfo({ type: "blob", path: "image.png" }));
+    expect(text).toContain("Binary file");
+    expect(text).toContain("png");
+  });
+
+  it("blob: returns binary message for file with null bytes", () => {
+    writeFileSync(join(tempDir, "data.bin"), Buffer.alloc(16));
+
+    const text = generateCloneContent(tempDir, urlInfo({ type: "blob", path: "data.bin" }));
+    expect(text).toContain("Binary file");
+  });
+
+  it("blob: falls back to repo root when file not found in clone", () => {
+    writeFileSync(join(tempDir, "README.md"), "# Repo");
+
+    const text = generateCloneContent(tempDir, urlInfo({ type: "blob", path: "missing.ts" }));
+    expect(text).toContain("not found in clone");
+    expect(text).toContain("## Structure");
+  });
+
+  it("blob: shows dir listing when path points to a directory", () => {
+    mkdirSync(join(tempDir, "mydir"));
+    writeFileSync(join(tempDir, "mydir", "file.ts"), "");
+
+    const text = generateCloneContent(tempDir, urlInfo({ type: "blob", path: "mydir" }));
+    expect(text).toContain("file.ts");
+  });
+
+  it("blob: truncates large files at 100K chars", () => {
+    writeFileSync(join(tempDir, "big.ts"), "x".repeat(110_000));
+
+    const text = generateCloneContent(tempDir, urlInfo({ type: "blob", path: "big.ts" }));
+    expect(text).toContain("[File truncated at 100K chars");
+  });
+
+  it("tree: falls back to repo root when subdir not found", () => {
+    writeFileSync(join(tempDir, "index.ts"), "");
+
+    const text = generateCloneContent(tempDir, urlInfo({ type: "tree", path: "missing-dir" }));
+    expect(text).toContain("not found in clone");
+    expect(text).toContain("## Structure");
+  });
+
+  it("tree: handles empty path (root tree URL)", () => {
+    writeFileSync(join(tempDir, "index.ts"), "");
+
+    const text = generateCloneContent(tempDir, urlInfo({ type: "tree", path: "" }));
+    expect(text).toContain("index.ts");
   });
 });
 
@@ -1025,7 +922,6 @@ describe("fetchViaApi paths (gh mocked to return API responses)", () => {
       writeFileSync(join(tmpDir, "README"), "Bare README content");
       const i = make();
       i.seedCloneCache("owner", "repo", {
-        localPath: tmpDir,
         clonePromise: Promise.resolve(tmpDir),
       });
       const r = await i.intercept("https://github.com/owner/repo", { format: "text" });
@@ -1045,12 +941,7 @@ describe("fetchViaApi paths (gh mocked to return API responses)", () => {
         /* skip if fails */
       }
       const i = make();
-      i.seedCloneCache(
-        "owner",
-        "repo",
-        { localPath: tmpDir, clonePromise: Promise.resolve(tmpDir) },
-        "main",
-      );
+      i.seedCloneCache("owner", "repo", { clonePromise: Promise.resolve(tmpDir) }, "main");
       const r = await i.intercept("https://github.com/owner/repo/tree/main", { format: "text" });
       expect(r).not.toBeNull();
       expect(r!.text).toContain("normal.ts");
@@ -1103,7 +994,6 @@ describe("fetchViaApi paths (gh mocked to return API responses)", () => {
       controller.abort();
       const i = make();
       i.seedCloneCache("owner", "repo", {
-        localPath: tmpDir,
         clonePromise: Promise.resolve(tmpDir),
       });
       const r = await i.intercept("https://github.com/owner/repo", {
@@ -1122,7 +1012,6 @@ describe("fetchViaApi paths (gh mocked to return API responses)", () => {
       writeFileSync(join(tmpDir, "index.ts"), "const x = 1;");
       const i = make();
       i.seedCloneCache("owner", "repo", {
-        localPath: tmpDir,
         clonePromise: Promise.resolve(tmpDir),
       });
       const r = await i.intercept("https://github.com/owner/repo", { format: "text" });
@@ -1229,7 +1118,6 @@ describe("clone target containment", () => {
       symlinkSync(target, link);
       const i = make({ clonePath: root });
       i.seedCloneCache("owner", "repo", {
-        localPath: link,
         clonePromise: Promise.resolve(link),
       });
 
@@ -1434,28 +1322,6 @@ describe("clone target containment", () => {
       rmSync(outside, { recursive: true, force: true });
     }
   });
-
-  it("reset() refuses to delete a directory outside clonePath", () => {
-    const outside = mkdtempSync(join(tmpdir(), "pi-webbox-outside-"));
-    try {
-      writeFileSync(join(outside, "keep.txt"), "keep");
-      const i = make({ clonePath: root });
-      i.seedCloneCache("owner", "repo", {
-        localPath: join(outside, "victim"),
-        clonePromise: Promise.resolve(null),
-      });
-      i.seedCloneCache("owner", "other", {
-        localPath: outside,
-        clonePromise: Promise.resolve(null),
-      });
-
-      i.reset();
-
-      expect(existsSync(join(outside, "keep.txt"))).toBe(true);
-    } finally {
-      rmSync(outside, { recursive: true, force: true });
-    }
-  });
 });
 
 // ---------------------------------------------------------------------------
@@ -1481,7 +1347,6 @@ describe("readReadme containment", () => {
 
       const i = make();
       i.seedCloneCache("owner", "repo", {
-        localPath: tempDir,
         clonePromise: Promise.resolve(tempDir),
       });
       const r = await i.intercept("https://github.com/owner/repo", { format: "text" });

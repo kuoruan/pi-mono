@@ -28,9 +28,9 @@ Each tool has its own provider. Configuring one slot never discards the other pr
 
 A provider can also send headers you configure — an `api` set for its own endpoint, a `target` set for the pages it fetches — see [configuration.md](configuration.md#custom-request-headers).
 
-Firecrawl, Jina, SearXNG, Ollama and FastCRW also take a base URL (`FIRECRAWL_API_URL`, `JINA_SEARCH_URL` + `JINA_READER_URL`, `SEARXNG_URL`, `OLLAMA_HOST`, `FASTCRW_URL`) because they talk to an instance you control: Firecrawl and FastCRW default to their hosted APIs, and pointing the variable at a self-hosted instance is what replaces it — those instances ignore the Bearer token, so the key field still needs a value. All five are covered in [self-hosted.md](self-hosted.md).
+Firecrawl, Jina, SearXNG, Ollama and FastCRW also take a base URL because they talk to an instance you control; each one's variable and default are in [configuration.md](configuration.md#environment-variables). Firecrawl and FastCRW default to their hosted APIs, and pointing either variable at a self-hosted instance is what replaces it — those instances ignore the Bearer token, so the key field still needs a value. All five are covered in [self-hosted.md](self-hosted.md).
 
-Jina's declaration is per capability, one URL per service: `JINA_SEARCH_URL` for `web_search` and `JINA_READER_URL` for `web_fetch`, defaulting to `s.jina.ai` and `r.jina.ai`. Each half reads only its own URL, so pointing one at another host leaves the other where it was. A provider whose endpoints share an instance declares a single object instead, which the shorthand covers both tools with.
+Jina's declaration is per capability, one URL per service: `JINA_SEARCH_URL` for `web_search` and `JINA_READER_URL` for `web_fetch`, each with its own declared default, both listed in [configuration.md](configuration.md#environment-variables). Each half reads only its own URL, so pointing one at another host leaves the other where it was. A provider whose endpoints share an instance declares a single object instead, which the shorthand covers both tools with.
 
 What each provider needs is declared once, next to it, as a `connection`; the resolver, the `/webbox config` prompts, the picker markers, `/webbox status` and the pre-call check all read that declaration. A provider that declares no API key never receives one, and a provider that declares no base URL is never asked for one.
 
@@ -119,9 +119,9 @@ That is deliberate — an agent can detect the misconfiguration instead of silen
 
 Only resolved for providers that declare one — and, for a provider that declares one per capability, only for the capability that declares it. Every other provider, and every capability without a declaration, gets no base URL at all.
 
-1. The environment variables the declaration names (`SEARXNG_URL`, `OLLAMA_HOST`, `JINA_SEARCH_URL`, `JINA_READER_URL`).
+1. The environment variables the declaration names — [configuration.md](configuration.md#environment-variables) lists each variable, the provider it belongs to and its default.
 2. `baseUrls.<provider>` in the config file: a string for a single-object declaration, or `{ search, fetch }` for a split one. A string answers every capability the declaration gives a URL to, so it is the form to use unless the two endpoints really are different instances — a per-capability object over a single-object declaration is not read.
-3. The provider's declared default (`http://localhost:8080` for SearXNG, `http://localhost:11434` for Ollama, `https://s.jina.ai` and `https://r.jina.ai` for Jina's two services). A default counts as resolved: a provider with one is usable without any setup.
+3. The provider's declared default, per capability where the declaration is split. A default counts as resolved: a provider with one is usable without any setup.
 
 The first non-empty value wins even when it is unusable, and that holds whether or not the field is required — `required` decides whether the field may be absent, not whether a broken value is acceptable. A value that is not an http(s) URL keeps its source and is reported as invalid — `/webbox` refuses to save one, the picker says `(no valid base URL)`, `/webbox status` prints `base URL invalid (source: …)`, and the tool refuses to run the provider. It does not fall through to the next tier: an endpoint typo must not silently activate a different server.
 

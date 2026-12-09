@@ -1,6 +1,15 @@
 import type { FetchFormat, FetchResponse } from "#src/catalog/types.ts";
 
-/** What every interceptor is handed for one request. */
+/**
+ * What every interceptor is handed for one request: the flags the model asked
+ * for, and the cancellation.
+ *
+ * `format` describes the call, not the interceptor's obligations — today's only
+ * interceptor answers `text/plain` whatever it was asked for, and says so in its
+ * reply's `contentType`. Handing it over keeps the request intact at the seam,
+ * so an interceptor that can honour the format does not have to change the
+ * signature to say so.
+ */
 export interface InterceptorOpts {
   format: FetchFormat;
   signal?: AbortSignal;

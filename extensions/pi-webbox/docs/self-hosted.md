@@ -12,7 +12,7 @@ export SEARXNG_URL=http://localhost:8080
 export SEARXNG_API_KEY=…
 ```
 
-Base-URL resolution: `SEARXNG_URL` → `baseUrls.searxng` in the config file → `http://localhost:8080`. The declared default counts, so SearXNG works without any setup; an empty resolved URL throws `SearXNG is not configured: no base URL. Run /webbox config to set one.`
+Base-URL resolution: `SEARXNG_URL` → `baseUrls.searxng` in the config file → the declared default in [configuration.md](configuration.md#environment-variables). That default counts, so SearXNG works without any setup; an empty resolved URL throws `SearXNG is not configured: no base URL. Run /webbox config to set one.`
 
 ### JSON output must be enabled
 
@@ -56,7 +56,7 @@ SearXNG can only search, so it cannot fill the fetch slot (`/webbox` does not of
 ollama serve
 ```
 
-That is all — the provider talks to `http://localhost:11434` by default and no API key is needed. If the instance is not running, the error is `Could not connect to Ollama at <host>. Make sure Ollama is running (ollama serve).`
+That is all — the provider uses its declared localhost default and no API key is needed. If the instance is not running, the error is `Could not connect to Ollama at <host>. Make sure Ollama is running (ollama serve).`
 
 ### Cloud
 
@@ -69,7 +69,7 @@ Or run `/webbox config`, select **Ollama**, and enter the URL and key interactiv
 
 ### Resolution
 
-- **Base URL**: `OLLAMA_HOST` → `baseUrls.ollama` in the config file → `http://localhost:11434`. An empty resolved URL throws `Ollama is not configured: no base URL. Run /webbox config to set one.`
+- **Base URL**: `OLLAMA_HOST` → `baseUrls.ollama` in the config file → the declared default in [configuration.md](configuration.md#environment-variables). An empty resolved URL throws `Ollama is not configured: no base URL. Run /webbox config to set one.`
 - **API key**: `OLLAMA_API_KEY` → `apiKeys.ollama` in the config file. Optional for local, required for cloud.
 
 ### API paths
@@ -91,7 +91,7 @@ Firecrawl publishes an open-source server, and its managed API is the same serve
 export FIRECRAWL_API_URL=http://localhost:3002
 ```
 
-Base-URL resolution: `FIRECRAWL_API_URL` → `baseUrls.firecrawl` in the config file → `https://api.firecrawl.dev`. The same variable name is what Firecrawl's own SDK and MCP server read, so one export serves every client. A self-hosted instance ignores the Bearer token it receives, so the key field still needs a value; the adapter speaks the v2 API, which is what current releases serve.
+Base-URL resolution: `FIRECRAWL_API_URL` → `baseUrls.firecrawl` in the config file → the declared default in [configuration.md](configuration.md#environment-variables). The same variable name is what Firecrawl's own SDK and MCP server read, so one export serves every client. A self-hosted instance ignores the Bearer token it receives, so the key field still needs a value; the adapter speaks the v2 API, which is what current releases serve.
 
 ## FastCRW
 
@@ -101,7 +101,7 @@ Base-URL resolution: `FIRECRAWL_API_URL` → `baseUrls.firecrawl` in the config 
 export FASTCRW_URL=http://localhost:3000
 ```
 
-Base-URL resolution: `FASTCRW_URL` → `baseUrls.fastcrw` in the config file → `https://api.fastcrw.com`. Unlike the other two, FastCRW's default is the hosted API, which needs a key for every call, so the declaration requires one; a self-hosted instance ignores the Bearer token it receives, so give the key field any non-empty value. The key is read from `FASTCRW_API_KEY`, then from CRW's own `CRW_API_KEY`. Setting either by hand is optional: `/webbox config` asks for the URL and the key.
+Base-URL resolution: `FASTCRW_URL` → `baseUrls.fastcrw` in the config file → the declared default in [configuration.md](configuration.md#environment-variables). Unlike the other two, FastCRW's default is the hosted API, which needs a key for every call, so the declaration requires one; a self-hosted instance ignores the Bearer token it receives, so give the key field any non-empty value. The key is read from `FASTCRW_API_KEY`, then from CRW's own `CRW_API_KEY`. Setting either by hand is optional: `/webbox config` asks for the URL and the key.
 
 ## Jina
 
@@ -118,7 +118,7 @@ export JINA_SEARCH_URL=https://search.example.com
 
 The image listens on `8080` (h2c, what Cloud Run talks to) and `8081` (HTTP/1.1, for anything that does not speak h2c); mapping `8081` is the documented quick-try path. Upstream documents the read route this way; it documents no local search route, so `JINA_SEARCH_URL` only helps when you have a search endpoint of your own that answers `GET /<query>` the way `s.jina.ai` does.
 
-Base-URL resolution: `JINA_SEARCH_URL` → `baseUrls.jina.search` → `https://s.jina.ai` for `web_search`, and `JINA_READER_URL` → `baseUrls.jina.fetch` → `https://r.jina.ai` for `web_fetch`. A string at `baseUrls.jina` answers both. The key is still required either way, and `/webbox config` asks for the URL before the key, only for the capabilities the chosen slots use.
+Base-URL resolution: `JINA_SEARCH_URL` → `baseUrls.jina.search` → the declared search default for `web_search`, and `JINA_READER_URL` → `baseUrls.jina.fetch` → the declared reader default for `web_fetch`, both listed in [configuration.md](configuration.md#environment-variables). A string at `baseUrls.jina` answers both. The key is still required either way, and `/webbox config` asks for the URL before the key, only for the capabilities the chosen slots use.
 
 ## Note on the host guard
 

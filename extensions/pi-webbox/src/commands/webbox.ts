@@ -18,16 +18,16 @@ import { findProvider } from "#src/catalog/registry.ts";
 import type { ProviderMeta, ProviderTool } from "#src/catalog/types.ts";
 import { getConfigPath, readConfig, writeConfig } from "#src/config/config.ts";
 import {
+  applyBaseUrlEdit,
   baseUrlScopes,
   configuredBaseUrlEntry,
-  declaredBaseUrlTools,
-  isBaseUrlsByCapability,
   missingRequirementMessage,
   providerReadiness,
   providerReadinessForAll,
   requirementNoun,
   resolveApiKey,
   resolveBaseUrl,
+  type ConfiguredBaseUrl,
 } from "#src/config/connections.ts";
 import { maskApiKey } from "#src/config/mask.ts";
 import type { WebToolsConfig } from "#src/config/schema.ts";
@@ -375,7 +375,7 @@ async function collectProviderSetup(
   const writeKey = (value: string | undefined): void => {
     draft.apiKeys = writeField(draft.apiKeys ?? {}, value);
   };
-  const writeBaseUrl = (value: string | Record<string, string> | undefined): void => {
+  const writeBaseUrl = (value: ConfiguredBaseUrl | undefined): void => {
     draft.baseUrls = writeField(draft.baseUrls ?? {}, value);
   };
 
@@ -383,27 +383,11 @@ async function collectProviderSetup(
   // is asked once per URL it declares, and each answer is stored under the
   // capability that will use it.
   const spec = connection.baseUrl;
-  const split = spec !== undefined && isBaseUrlsByCapability(spec);
 
-  // A split declaration stores one URL per capability, so its entry is an
-  // object; the shorthand keeps the plain string form.
-  const writeToolUrl = (tool: ProviderTool, value: string | undefined): void => {
-    const stored = configuredBaseUrlEntry(draft, meta.name);
-    // A string answers for every capability this provider declares, so editing
-    // one keeps the others instead of dropping the URL they were using.
-    const entry: Record<string, string> =
-      typeof stored === "string"
-        ? Object.fromEntries(declaredBaseUrlTools(spec).map((declared) => [declared, stored]))
-        : stored
-          ? { ...stored }
-          : {};
-    if (value === undefined) delete entry[tool];
-    else entry[tool] = value;
-    writeBaseUrl(Object.keys(entry).length > 0 ? entry : undefined);
-  };
+  // The write rule lives with the read rule: what a stored string means for a
+  // split declaration is decided in one place.
   const writeUrl = (tool: ProviderTool | undefined, value: string | undefined): void => {
-    if (split && tool !== undefined) writeToolUrl(tool, value);
-    else writeBaseUrl(value);
+    writeBaseUrl(applyBaseUrlEdit(configuredBaseUrlEntry(draft, meta.name), spec, tool, value));
   };
 
   // One prompt per declared URL. The shorthand answers the same for both tools,

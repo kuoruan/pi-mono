@@ -16,7 +16,13 @@ import { BUILTIN_PROVIDERS } from "#src/catalog/registry.ts";
 import { getConfigPath } from "#src/config/config.ts";
 import type { SearchDetails } from "#src/tools/web-search.ts";
 
-import { answerSelects, createMockCtx, createMockPi, writeConfig } from "./support/index.ts";
+import {
+  answerSelects,
+  createMockCtx,
+  createMockPi,
+  writeConfig,
+  type CapturedPi,
+} from "./support/index.ts";
 
 const ROOT = mkdtempSync(join(tmpdir(), "pi-webbox-providers-"));
 const CONFIG_PATH = getConfigPath();
@@ -42,7 +48,7 @@ function skipKeyPrompts(ctx: ReturnType<typeof createMockCtx>, n: number): void 
  * @returns Every notification the command produced.
  */
 async function saveSlots(
-  captured: ReturnType<typeof createMockPi>["captured"],
+  captured: CapturedPi,
   search: string,
   fetch: string,
   keyPrompts: number,
@@ -67,7 +73,7 @@ function caseDir(name: string): string {
  * @param captured - The tools and commands the session registered.
  * @returns The report text.
  */
-async function showReport(captured: ReturnType<typeof createMockPi>["captured"]) {
+async function showReport(captured: CapturedPi) {
   const ctx = createMockCtx({ hasUI: true });
   await captured.commands.get("webbox")?.handler("status", ctx as never);
   return ctx.ui.notify.mock.calls[0]?.[0] as string;
@@ -79,7 +85,7 @@ async function showReport(captured: ReturnType<typeof createMockPi>["captured"])
  * @param captured - The tools and commands the session registered.
  * @returns The tool's text content, or an empty string.
  */
-async function runLocalFetch(captured: ReturnType<typeof createMockPi>["captured"]) {
+async function runLocalFetch(captured: CapturedPi) {
   const result = await captured.tools
     .get("web_fetch")
     ?.execute?.(
@@ -100,10 +106,7 @@ async function runLocalFetch(captured: ReturnType<typeof createMockPi>["captured
  * @param provider - The provider to name in the call; omit to use the binding.
  * @returns The tool's text content, or an empty string.
  */
-async function runLocalSearch(
-  captured: ReturnType<typeof createMockPi>["captured"],
-  provider?: string,
-) {
+async function runLocalSearch(captured: CapturedPi, provider?: string) {
   const result = await captured.tools
     .get("web_search")
     ?.execute?.(

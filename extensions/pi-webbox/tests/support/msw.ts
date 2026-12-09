@@ -6,6 +6,8 @@
  */
 
 import { http } from "msw";
+import { setupServer } from "msw/node";
+import { afterAll, afterEach, beforeAll } from "vitest";
 
 /** One provider request, as msw saw it. */
 export interface Sent {
@@ -19,6 +21,29 @@ export interface HandlerHost {
   use(...handlers: ReturnType<typeof http.all>[]): void;
 }
 
+/** The one way a suite stubs a provider on its server. */
+export interface ProviderServer {
+  stub: (match: (url: string) => boolean, reply: () => Response) => Sent[];
+}
+
+/**
+ * The msw server a provider suite runs on, with the lifecycle every such suite
+ * shares: any request no stub answered is an error, handlers are dropped after
+ * each test, and the server closes when the file ends.
+ *
+ * Must be called at a suite's module scope: msw's interception is global, so
+ * one server per file is the point.
+ *
+ * @returns The provider stub bound to that server.
+ */
+export function useProviderServer(): ProviderServer {
+  const server = setupServer();
+  beforeAll(() => server.listen({ onUnhandledFrame: "error" }));
+  afterEach(() => server.resetHandlers());
+  afterAll(() => server.close());
+  return { stub: (match, reply) => stubProviderOn(server, match, reply) };
+}
+
 /**
  * Answers every request whose URL satisfies `match`, recording what was sent so
  * a test can assert the credential, the query string or the body.
@@ -28,7 +53,7 @@ export interface HandlerHost {
  * @param reply - The response to hand back.
  * @returns The requests recorded so far, appended to as they arrive.
  */
-export function stubProviderOn(
+function stubProviderOn(
   server: HandlerHost,
   match: (url: string) => boolean,
   reply: () => Response,

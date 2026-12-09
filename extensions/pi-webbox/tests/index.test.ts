@@ -1,8 +1,7 @@
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 
-import { setupServer } from "msw/node";
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import registerWebTools from "#root/index.ts";
 import { getConfigPath } from "#src/config/config.ts";
@@ -14,7 +13,7 @@ import {
   createMockPi,
   registerAndCapture,
   type Sent,
-  stubProviderOn,
+  useProviderServer,
   writeConfig,
 } from "./support/index.ts";
 import {
@@ -33,11 +32,7 @@ interface SearchParamsSchema {
   properties: { max_results: { minimum: number; maximum: number; default: number } };
 }
 
-const server = setupServer();
-
-beforeAll(() => server.listen({ onUnhandledFrame: "error" }));
-afterEach(() => server.resetHandlers());
-afterAll(() => server.close());
+const { stub: stubOn } = useProviderServer();
 
 const CONFIG_PATH = getConfigPath();
 
@@ -49,7 +44,7 @@ const CONFIG_PATH = getConfigPath();
  * @returns The recorded requests.
  */
 function stubProvider(match: (url: string) => boolean, reply: () => Response) {
-  return stubProviderOn(server, match, reply);
+  return stubOn(match, reply);
 }
 
 beforeEach(() => {

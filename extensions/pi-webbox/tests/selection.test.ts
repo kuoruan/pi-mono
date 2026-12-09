@@ -7,14 +7,14 @@
  */
 
 import { HttpResponse } from "msw";
-import { setupServer } from "msw/node";
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 
 import { loadProviderModules } from "#src/catalog/custom.ts";
 import { BUILTIN_PROVIDERS, searchableProviderNames } from "#src/catalog/registry.ts";
 import type { ProviderCatalog, ProviderMeta, ProviderTool } from "#src/catalog/types.ts";
 import { readConfig } from "#src/config/config.ts";
 import {
+  applyBaseUrlEdit,
   missingRequirementMessage,
   providerReadiness,
   providerReadinessForAll,
@@ -42,7 +42,7 @@ import {
 } from "#src/providers/jina.ts";
 import { SEARXNG_DEFAULT_URL, SEARXNG_PROVIDER_META } from "#src/providers/searxng.ts";
 import { TAVILY_PROVIDER_META } from "#src/providers/tavily.ts";
-import { stubProviderOn } from "#test/support/msw.ts";
+import { useProviderServer } from "#test/support/msw.ts";
 
 import { writeConfig } from "./support/config.ts";
 
@@ -50,11 +50,7 @@ let catalog: ProviderCatalog;
 
 // Only the base-URL test issues a request; the adapter answers `fetch`, which
 // msw intercepts here.
-const server = setupServer();
-
-beforeAll(() => server.listen({ onUnhandledFrame: "error" }));
-afterEach(() => server.resetHandlers());
-afterAll(() => server.close());
+const { stub } = useProviderServer();
 
 beforeEach(() => {
   catalog = loadProviderModules({ builtin: BUILTIN_PROVIDERS });
@@ -85,12 +81,10 @@ describe("resolveSlot — defaults and the two forms", () => {
   it("defaults each slot when the config says nothing", () => {
     for (const config of [{}, { provider: {} }, { provider: "   " }] as WebToolsConfig[]) {
       expect(slot(config, "search")).toEqual({
-        tool: "search",
         kind: "provider",
         provider: { name: "brave", source: "default" },
       });
       expect(slot(config, "fetch")).toEqual({
-        tool: "fetch",
         kind: "provider",
         provider: { name: "http", source: "default" },
       });
@@ -111,7 +105,6 @@ describe("resolveSlot — defaults and the two forms", () => {
 
   it("falls back to http for a shared provider that cannot fetch", () => {
     expect(slot({ provider: "brave" }, "fetch")).toEqual({
-      tool: "fetch",
       kind: "provider",
       provider: { name: "http", source: "fallback", fallbackFrom: "brave" },
     });
@@ -123,7 +116,6 @@ describe("resolveSlot — defaults and the two forms", () => {
 
   it("does not fall back for a shared provider that cannot search", () => {
     expect(slot({ provider: "http" }, "search")).toEqual({
-      tool: "search",
       kind: "invalid",
       problem: 'Provider "http" cannot search',
     });
@@ -147,14 +139,12 @@ describe("resolveSlot — defaults and the two forms", () => {
 
   it("disables only an explicit null", () => {
     expect(slot({ provider: { search: null } }, "search")).toEqual({
-      tool: "search",
       kind: "disabled",
     });
     expect(slot({ provider: { search: null } }, "fetch")).toMatchObject({
       provider: { name: "http", source: "default" },
     });
     expect(slot({ provider: { search: null, fetch: null } }, "fetch")).toEqual({
-      tool: "fetch",
       kind: "disabled",
     });
   });
@@ -167,7 +157,6 @@ describe("resolveSlot — defaults and the two forms", () => {
 
   it("reports a capability mismatch in the object form instead of substituting", () => {
     expect(slot({ provider: { fetch: "brave" } }, "fetch")).toEqual({
-      tool: "fetch",
       kind: "invalid",
       problem: 'Provider "brave" cannot fetch',
     });
@@ -177,7 +166,6 @@ describe("resolveSlot — defaults and the two forms", () => {
   it("reports an unknown name on its own slot without touching the other", () => {
     const config: WebToolsConfig = { provider: { search: "bogus" } };
     expect(slot(config, "search")).toEqual({
-      tool: "search",
       kind: "invalid",
       problem: 'Unknown provider: "bogus"',
     });
@@ -474,6 +462,42 @@ describe("resolveBaseUrl", () => {
       value: "http://module.test",
       source: "default",
     });
+  });
+});
+
+describe("applyBaseUrlEdit", () => {
+  const split = JINA_PROVIDER_META.connection.baseUrl;
+  const shorthand = { required: true, env: ["SEARXNG_URL"] };
+
+  it("passes the value through for a declaration that is not per-capability", () => {
+    // The shorthand stores one URL, so there is nothing to broadcast or merge.
+    expect(applyBaseUrlEdit("http://old", shorthand, "search", "http://new")).toBe("http://new");
+    expect(applyBaseUrlEdit("http://old", shorthand, undefined, undefined)).toBeUndefined();
+  });
+
+  it("passes the value through when no capability is named", () => {
+    expect(applyBaseUrlEdit(undefined, split, undefined, "http://provider")).toBe(
+      "http://provider",
+    );
+  });
+
+  it("broadcasts a stored string over every declared capability before writing one", () => {
+    // A string answers for both capabilities, so editing one keeps the URL the
+    // other was using instead of dropping it.
+    expect(applyBaseUrlEdit("http://shared", split, "fetch", "http://reader")).toEqual({
+      search: "http://shared",
+      fetch: "http://reader",
+    });
+  });
+
+  it("keeps the other capability when one is cleared", () => {
+    expect(
+      applyBaseUrlEdit({ search: "http://s", fetch: "http://r" }, split, "fetch", undefined),
+    ).toEqual({ search: "http://s" });
+  });
+
+  it("drops the entry instead of leaving an empty object", () => {
+    expect(applyBaseUrlEdit({ fetch: "http://r" }, split, "fetch", undefined)).toBeUndefined();
   });
 });
 
@@ -834,8 +858,7 @@ describe("instantiateProvider", () => {
 
   it("passes the resolved self-hosted base URL to the adapter", async () => {
     process.env.SEARXNG_URL = "http://searx.test:8080";
-    const sent = stubProviderOn(
-      server,
+    const sent = stub(
       () => true,
       () => HttpResponse.json({ results: [] }),
     );
@@ -866,15 +889,35 @@ describe("providerStatus", () => {
     expect(providers.find((row) => row.name === "brave")?.apiKey).toEqual({ source: "unset" });
   });
 
+  it("reports a split provider's missing fields in declaration order", () => {
+    const config: WebToolsConfig = {
+      baseUrls: { jina: { search: "not a url", fetch: "not a url" } },
+    };
+    const jina = providerStatus(catalog, config).providers.find((row) => row.name === "jina");
+    // The key is declared once, so it leads; each capability then contributes
+    // its own base URL, in tool order.
+    expect(jina?.missing).toEqual([
+      { field: "apiKey", env: ["JINA_API_KEY"] },
+      { field: "baseUrl", tool: "search", env: ["JINA_SEARCH_URL"], problem: "invalidUrl" },
+      { field: "baseUrl", tool: "fetch", env: ["JINA_READER_URL"], problem: "invalidUrl" },
+    ]);
+  });
+
+  it("reports a shorthand provider's single base URL without a capability", () => {
+    const { providers } = providerStatus(catalog, { baseUrls: { searxng: "not a url" } });
+    expect(providers.find((row) => row.name === "searxng")?.missing).toEqual([
+      { field: "baseUrl", env: ["SEARXNG_URL"], problem: "invalidUrl" },
+    ]);
+  });
+
   it("reports the resolved scope for both tools, including the default and the disabled state", () => {
     const { scope } = providerStatus(catalog, { provider: { fetch: "exa" } });
     expect(scope).toEqual({
       search: {
-        tool: "search",
         kind: "provider",
         provider: { name: "brave", source: "default" },
       },
-      fetch: { tool: "fetch", kind: "provider", provider: { name: "exa", source: "config" } },
+      fetch: { kind: "provider", provider: { name: "exa", source: "config" } },
     });
     const disabled = providerStatus(catalog, { provider: { search: null, fetch: null } });
     expect([disabled.scope.search.kind, disabled.scope.fetch.kind]).toEqual([

@@ -46,6 +46,14 @@ describe("resolveProviderHeaders", () => {
     expect(invalid).toBe(3);
   });
 
+  it("leaves both maps empty when every configured header is dropped", () => {
+    const { headers, invalid } = resolveFor({ api: { Host: "elsewhere.test", "bad name": "x" } });
+
+    expect(headers).toEqual({ api: {}, target: {} });
+    expect(invalid).toBe(2);
+    expect(hasConfiguredHeaders(headers)).toBe(false);
+  });
+
   it("keeps the first spelling of a name that appears twice in different case", () => {
     const { headers, invalid } = resolveFor({ api: { "X-Token": "first", "x-token": "second" } });
 
