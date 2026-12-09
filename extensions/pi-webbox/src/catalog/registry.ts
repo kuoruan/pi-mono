@@ -28,10 +28,9 @@ import { YOUCOM_PROVIDER_META } from "#src/providers/youcom.ts";
 import type {
   ProviderAdapter,
   ProviderCatalog,
-  ProviderRuntime,
   ProviderCredentials,
-  PageFetcher,
   ProviderMeta,
+  ProviderRuntime,
 } from "./types.ts";
 
 // Typed as `readonly ProviderMeta[]`, not `as const`: iterators read the
@@ -82,7 +81,7 @@ export function searchableProviderNames(catalog: ProviderCatalog): readonly stri
  * @param catalog - The catalog to read.
  * @param name - The provider name; must be one of its entries.
  * @param creds - The API key and base URL resolved for that provider.
- * @param pageFetcher - The page fetcher this load lends, when the provider wants one.
+ * @param runtime - The page fetcher and the proxy `api` setting this load lends.
  * @returns The adapter, typed by the capability its metadata declares.
  * @throws Error when no provider is registered under `name`.
  */

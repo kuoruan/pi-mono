@@ -9,14 +9,13 @@
 
 import type { ProviderCatalog, ProviderTool } from "#src/catalog/types.ts";
 
+import { baseUrlScopes } from "./base-urls.ts";
+import { resolveConnection, type ResolvedValue } from "./credentials.ts";
 import {
-  baseUrlScopes,
   missingRequirementsForScopes,
   readinessFromResolved,
-  resolveConnection,
   type ProviderReadiness,
-  type ResolvedValue,
-} from "./connections.ts";
+} from "./readiness.ts";
 import type { WebToolsConfig } from "./schema.ts";
 import { resolveToolScope, type ToolScope } from "./slots.ts";
 

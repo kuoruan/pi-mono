@@ -12,7 +12,11 @@ import { join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { canDelete, type OwnedClone } from "#src/fetch/interceptors/github/cache.ts";
+import {
+  canDelete,
+  createCloneStore,
+  type OwnedClone,
+} from "#src/fetch/interceptors/github/cache.ts";
 
 let root: string;
 let victim: string;
@@ -96,5 +100,22 @@ describe("canDelete", () => {
     } finally {
       rmSync(otherRoot, { recursive: true, force: true });
     }
+  });
+});
+
+describe("the clone store's cache", () => {
+  it("evicts its own entry only, so a newer clone keeps the key", () => {
+    const store = createCloneStore(root);
+    const older = { clonePromise: Promise.resolve<string | null>(null) };
+    const newer = { clonePromise: Promise.resolve<string | null>(null) };
+
+    store.set("key", older);
+    store.set("key", newer);
+    store.evict("key", older);
+
+    expect(store.get("key")).toBe(newer);
+
+    store.evict("key", newer);
+    expect(store.get("key")).toBeUndefined();
   });
 });

@@ -3,7 +3,7 @@
  * decision (ADR 0002), and nothing else.
  *
  * A slot answers one question: is this tool registered, and by which provider.
- * Credentials are `connections.ts`, adapter construction is `instantiate.ts`,
+ * Credentials are `credentials.ts`, adapter construction is `instantiate.ts`,
  * and the `/webbox status` report is `status.ts`. Nothing here reads the environment:
  * selecting a provider never depends on whether its key happens to be set.
  */

@@ -18,14 +18,14 @@ import type {
   SearchProvider,
 } from "#src/catalog/types.ts";
 
+import { resolveConnection } from "./credentials.ts";
+import { hasConfiguredHeaders, resolveProviderHeaders } from "./headers.ts";
+import { proxySettingsFor } from "./proxy.ts";
 import {
   missingRequirementMessage,
   providerReadiness,
   readinessFromResolved,
-  resolveConnection,
-} from "./connections.ts";
-import { hasConfiguredHeaders, resolveProviderHeaders } from "./headers.ts";
-import { proxySettingsFor } from "./proxy.ts";
+} from "./readiness.ts";
 import type { WebToolsConfig } from "./schema.ts";
 import type { ActiveProvider } from "./slots.ts";
 

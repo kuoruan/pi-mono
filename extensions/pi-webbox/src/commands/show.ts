@@ -9,15 +9,15 @@
 
 import type { ProviderTool } from "#src/catalog/types.ts";
 import { getConfigPath } from "#src/config/config.ts";
+import type { ResolvedValue } from "#src/config/credentials.ts";
+import { resolveProviderHeaders } from "#src/config/headers.ts";
+import { maskApiKey } from "#src/config/mask.ts";
+import { proxySettingsFor } from "#src/config/proxy.ts";
 import {
   providerReadinessForAll,
   requirementNoun,
   type ProviderRequirement,
-  type ResolvedValue,
-} from "#src/config/connections.ts";
-import { resolveProviderHeaders } from "#src/config/headers.ts";
-import { maskApiKey } from "#src/config/mask.ts";
-import { proxySettingsFor } from "#src/config/proxy.ts";
+} from "#src/config/readiness.ts";
 import type { WebToolsConfig } from "#src/config/schema.ts";
 import {
   activeProviderOf,

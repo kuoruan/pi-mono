@@ -9,16 +9,14 @@
  */
 
 import { execFile } from "node:child_process";
-import { lstatSync, mkdtempSync, rmSync, type Stats } from "node:fs";
-import { join } from "node:path";
 
 import type { FetchResponse } from "#src/catalog/types.ts";
 
 import {
   cacheKey,
-  canDelete,
-  cloneRoot,
+  createCloneStore,
   type CachedClone,
+  type CloneStore,
   type OwnedClone,
 } from "./github/cache.ts";
 import type { ResolvedGitHubOptions } from "./github/options.ts";
@@ -47,15 +45,13 @@ export class GitHubInterceptor implements UrlInterceptor {
   private readonly options: ResolvedGitHubOptions;
   private ghAvailable: boolean | null = null;
   private ghHintShown = false;
-  private readonly cloneCache = new Map<string, CachedClone>();
-  /** Clone work directories this instance created — the only ones it may delete. */
-  private readonly owned = new Set<OwnedClone>();
-  /** Bumped by `reset()` so waiters can tell their clone predates it. */
-  private generation = 0;
+  /** The in-flight clones and the directories this instance may delete. */
+  private readonly clones: CloneStore;
 
   /** @param options - The options this load already resolved (`resolveGitHubOptions`). */
   constructor(options: ResolvedGitHubOptions) {
     this.options = options;
+    this.clones = createCloneStore(options.clonePath);
   }
 
   /**
@@ -128,7 +124,7 @@ export class GitHubInterceptor implements UrlInterceptor {
    * @param ref - Optional pinned ref.
    */
   seedCloneCache(owner: string, repo: string, entry: CachedClone, ref?: string): void {
-    this.cloneCache.set(cacheKey(owner, repo, ref), entry);
+    this.clones.set(cacheKey(owner, repo, ref), entry);
   }
 
   /**
@@ -138,79 +134,11 @@ export class GitHubInterceptor implements UrlInterceptor {
    * @internal
    */
   reset(): void {
-    this.generation += 1;
-    for (const record of this.owned) {
-      record.retired = true;
-      this.releaseOwned(record);
-    }
-    this.cloneCache.clear();
+    // The store retires and clears first, so nothing here can be read as still
+    // cached while the `gh` probe is being forgotten.
+    this.clones.reset();
     this.ghAvailable = null;
     this.ghHintShown = false;
-  }
-
-  /**
-   * Allocates a unique clone work directory inside the cache root and records it
-   * as this instance's own. The name is opaque (`mkdtemp` under a fixed prefix),
-   * so no URL can name, adopt or collide with a directory here.
-   *
-   * @returns The record, or `null` when the directory cannot be created.
-   */
-  private createOwnedClone(): OwnedClone | null {
-    try {
-      const root = cloneRoot(this.options.clonePath);
-      const dir = mkdtempSync(join(root, "clone-"));
-      const stats = lstatSync(dir);
-      const record: OwnedClone = {
-        dir,
-        root,
-        identity: {
-          dev: stats.dev,
-          ino: stats.ino,
-          // Some filesystems report no birth time; `null` means "no evidence
-          // available", so that axis is skipped rather than failing the check.
-          birthtimeMs: stats.birthtimeMs > 0 ? stats.birthtimeMs : null,
-        },
-        settled: false,
-        retired: false,
-      };
-      this.owned.add(record);
-      return record;
-    } catch {
-      return null;
-    }
-  }
-
-  /**
-   * Releases a retired record once its clone has settled — the only point at
-   * which deleting is safe, because the subprocess has exited.
-   *
-   * @param record - The clone to release.
-   */
-  private releaseOwned(record: OwnedClone): void {
-    if (!record.settled || !record.retired) return;
-    this.deleteOwned(record);
-  }
-
-  /**
-   * Deletes a recorded directory once `canDelete` proves it is still the same
-   * object; anything else is left alone.
-   *
-   * @param record - The clone to delete.
-   */
-  private deleteOwned(record: OwnedClone): void {
-    this.owned.delete(record);
-    let stats: Stats;
-    try {
-      stats = lstatSync(record.dir);
-    } catch {
-      return; // already gone
-    }
-    if (!canDelete(record, stats)) return;
-    try {
-      rmSync(record.dir, { recursive: true, force: true });
-    } catch {
-      // ignore cleanup errors
-    }
   }
 
   private showGhHint(): void {
@@ -358,7 +286,9 @@ export class GitHubInterceptor implements UrlInterceptor {
       const settle = (): void => {
         if (failed === null || !closed) return;
         if (failed) {
-          record.retired = true; // finalized by cloneRepo's settle path
+          // Retired here, released by `cloneRepo`'s settle once the subprocess
+          // has been seen closing.
+          this.clones.retire(record);
           resolve(null);
           return;
         }
@@ -432,8 +362,7 @@ export class GitHubInterceptor implements UrlInterceptor {
       args.push(gitUrl, localPath);
       return await this.execClone(args, record, timeoutMs, signal);
     } finally {
-      record.settled = true;
-      this.releaseOwned(record);
+      this.clones.settle(record);
     }
   }
 
@@ -457,11 +386,11 @@ export class GitHubInterceptor implements UrlInterceptor {
     signal?: AbortSignal,
   ): Promise<FetchResponse | null> {
     if (signal?.aborted) return null;
-    const generation = this.generation;
+    const generation = this.clones.generation;
     const result = await cached.clonePromise;
     // reset() invalidated this entry while we waited: its directory is gone,
     // and its content must not be served as if the cache still held it.
-    if (this.generation !== generation) return null;
+    if (this.clones.generation !== generation) return null;
     if (signal?.aborted) return null;
     if (result) return this.cloneResponse(result, owner, repo, info);
     return this.fetchViaApi(owner, repo, info);
@@ -504,7 +433,7 @@ export class GitHubInterceptor implements UrlInterceptor {
     const { owner, repo } = info;
     const key = cacheKey(owner, repo, info.ref);
     const facts = {
-      cached: this.cloneCache.get(key),
+      cached: this.clones.get(key),
       refIsFullSha: info.refIsFullSha,
       maxRepoSizeMB: this.options.maxRepoSizeMB,
     };
@@ -525,34 +454,34 @@ export class GitHubInterceptor implements UrlInterceptor {
 
     // A clone may have been started while the size was being fetched: join it
     // rather than cloning the same repository twice.
-    const cachedAfterCheck = this.cloneCache.get(key);
+    const cachedAfterCheck = this.clones.get(key);
     if (cachedAfterCheck) {
       return this.awaitCachedClone(cachedAfterCheck, url, owner, repo, info, signal);
     }
 
-    const record = this.createOwnedClone();
+    const record = this.clones.acquire();
     if (!record) return this.fetchViaApi(owner, repo, info);
-    const generation = this.generation;
+    const generation = this.clones.generation;
     const clonePromise = this.cloneRepo(record, owner, repo, info.ref, signal);
     const entry = { clonePromise };
-    this.cloneCache.set(key, entry);
+    this.clones.set(key, entry);
 
     const result = await clonePromise;
     /* c8 ignore next 4 */
-    if (this.generation !== generation) {
+    if (this.clones.generation !== generation) {
       // reset() ran while the clone was in flight: its record is retired, and
       // the settle path removed the directory once the subprocess exited.
       return null;
     }
     /* c8 ignore next 4 */
     if (signal?.aborted) {
-      if (!result) this.cloneCache.delete(key);
+      if (!result) this.clones.remove(key);
       return null;
     }
 
     if (!result) {
       // Only evict our own entry: a reset() plus a new clone may own the key now.
-      if (this.cloneCache.get(key) === entry) this.cloneCache.delete(key);
+      this.clones.evict(key, entry);
       return this.fetchViaApi(owner, repo, info);
     }
 

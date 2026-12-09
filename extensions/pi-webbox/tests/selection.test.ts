@@ -12,21 +12,20 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { loadProviderModules } from "#src/catalog/custom.ts";
 import { BUILTIN_PROVIDERS, searchableProviderNames } from "#src/catalog/registry.ts";
 import type { ProviderCatalog, ProviderMeta, ProviderTool } from "#src/catalog/types.ts";
+import { applyBaseUrlEdit } from "#src/config/base-urls.ts";
 import { readConfig } from "#src/config/config.ts";
-import {
-  applyBaseUrlEdit,
-  missingRequirementMessage,
-  providerReadiness,
-  providerReadinessForAll,
-  requirementNoun,
-  resolveApiKey,
-  resolveBaseUrl,
-} from "#src/config/connections.ts";
+import { resolveApiKey, resolveBaseUrl } from "#src/config/credentials.ts";
 import {
   assertKnownProvider,
   getVisibleProviderNames,
   instantiateProvider,
 } from "#src/config/instantiate.ts";
+import {
+  missingRequirementMessage,
+  providerReadiness,
+  providerReadinessForAll,
+  requirementNoun,
+} from "#src/config/readiness.ts";
 import type { WebToolsConfig } from "#src/config/schema.ts";
 import type { ActiveProvider } from "#src/config/slots.ts";
 import {

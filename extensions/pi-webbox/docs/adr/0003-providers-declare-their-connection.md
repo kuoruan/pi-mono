@@ -35,7 +35,7 @@ An absent field means unsupported: no prompt, no injection, no readiness require
 
 **An unusable value keeps its tier.** A base URL that is not http(s) is reported with the tier that supplied it — `/webbox` refuses to save one, readiness and the picker mark the provider, `/webbox status` says `invalid`, and the pre-call check refuses — instead of falling through to the next tier. The report and the prompts never echo a base URL at all: `/webbox status` prints `set`, `unset` or `invalid` with the source, and a prompt says whether a URL is stored.
 
-**Prompts follow the declaration.** SearXNG and Ollama declare a base URL and an optional key like any other provider, so there is no per-provider prompt callback, no separate setup-flow module and no generic config-UI types.
+**Prompts follow the declaration.** SearXNG and Ollama declare a base URL and an optional key like any other provider, so there is no per-provider prompt callback, no separate per-provider setup-flow module and no generic config-UI types.
 
 **Names are identifiers, not slots.** Built-in provider names are reserved, and so is the name of any module loaded earlier. A colliding module is skipped with `duplicate provider name "<name>"`. Overriding a built-in's wire format is done by shipping the transport under its own name and selecting it, so the config file always shows which implementation runs.
 

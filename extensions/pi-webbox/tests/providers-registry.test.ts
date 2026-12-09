@@ -13,7 +13,7 @@ import { describe, expect, it } from "vitest";
 
 import { loadProviderModules } from "#src/catalog/custom.ts";
 import { BUILTIN_PROVIDERS, buildProvider } from "#src/catalog/registry.ts";
-import { baseUrlDeclarationFor, baseUrlScopes } from "#src/config/connections.ts";
+import { baseUrlDeclarationFor, baseUrlScopes } from "#src/config/base-urls.ts";
 import { FASTCRW_DEFAULT_URL } from "#src/providers/fastcrw.ts";
 import { FIRECRAWL_DEFAULT_URL } from "#src/providers/firecrawl.ts";
 import { JINA_DEFAULT_READER_URL, JINA_DEFAULT_SEARCH_URL } from "#src/providers/jina.ts";

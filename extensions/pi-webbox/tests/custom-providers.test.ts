@@ -11,7 +11,7 @@ import type {
   FetchFormat,
 } from "#src/catalog/types.ts";
 import { defineProvider } from "#src/catalog/types.ts";
-import { resolveBaseUrl } from "#src/config/connections.ts";
+import { resolveBaseUrl } from "#src/config/credentials.ts";
 import { instantiateProvider } from "#src/config/instantiate.ts";
 import { fetchUrlContent } from "#src/fetch/content.ts";
 

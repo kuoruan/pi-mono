@@ -103,6 +103,7 @@ type Send = (url: string, request: VendorRequestInit) => Promise<Response>;
  * host it was not configured for, whichever header name wraps it.
  *
  * @param custom - The provider's configured `api` headers.
+ * @param proxy - The `api` proxy setting this call runs with. Absent means `direct`.
  * @returns The call the adapter makes instead of `fetch`.
  */
 export function createVendorRequest(
