@@ -219,7 +219,10 @@ export function createPageFetcher(ports: PageNetworkPorts): PageFetcher {
     const hop = await fetchFollowingRedirects(url, options);
     if (!hop.response.ok) {
       await releaseHop(hop);
-      throw new Error(`HTTP ${hop.response.status} ${hop.response.statusText} for ${url}`);
+      // HTTP/2 has no reason phrase: the space before a missing one would read
+      // as a typo in the one line that says what went wrong.
+      const { status, statusText } = hop.response;
+      throw new Error(`HTTP ${status}${statusText ? ` ${statusText}` : ""} for ${url}`);
     }
     return hop;
   }

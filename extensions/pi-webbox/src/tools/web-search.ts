@@ -84,7 +84,7 @@ export function registerWebSearchTool(pi: ExtensionAPI, session: WebboxSession):
     label: "Web Search",
     description:
       guidance.description ??
-      "Search the web for information. Returns a list of results with titles, URLs, and snippets. Use when you need current information not in your training data.",
+      "Search the web. Returns titles, URLs and snippets. Use when you need current information not in your training data.",
     promptSnippet: guidance.promptSnippet ?? DEFAULT_WEB_SEARCH_SNIPPET,
     promptGuidelines: guidance.promptGuidelines ?? DEFAULT_WEB_SEARCH_GUIDELINES,
     parameters: Type.Object({

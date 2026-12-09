@@ -86,9 +86,9 @@ export function providerSelectionDescription(
   active: ActiveProvider,
 ): string {
   return (
-    "Search provider to use for this call only, overriding the provider configured for web_search via /webbox. " +
-    `Configured providers: ${names.join(", ")}. Default provider: ${active.name} (source: ${active.source}). ` +
-    "Omit to use the configured provider. The named provider must have its API key/URL configured or the call throws."
+    "Provider to use for this call, overriding the one configured for web_search via /webbox. " +
+    `Selectable: ${names.join(", ")}. Default: ${active.name} (source: ${active.source}). ` +
+    "The named provider must be configured, or the call throws."
   );
 }
 

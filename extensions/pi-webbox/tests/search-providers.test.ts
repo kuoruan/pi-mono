@@ -955,9 +955,7 @@ describe("web_search.execute — per-call provider override", () => {
     // The local providers satisfy their declaration out of the box (a default
     // URL, an optional key), so they are offered too.
     expect(literals).toEqual(["exa", "jina", "searxng", "ollama"]);
-    expect(params.properties.provider.description).toContain(
-      "Default provider: exa (source: config)",
-    );
+    expect(params.properties.provider.description).toContain("Default: exa (source: config)");
   });
 
   it("schema keeps the built-in default when no provider is configured", () => {
@@ -965,9 +963,7 @@ describe("web_search.execute — per-call provider override", () => {
     const params = providerEnum(captured);
     const literals = params.properties.provider?.anyOf?.map((e) => e.const) ?? [];
     expect(literals).toEqual(["brave", "searxng", "ollama"]);
-    expect(params.properties.provider.description).toContain(
-      "Default provider: brave (source: default)",
-    );
+    expect(params.properties.provider.description).toContain("Default: brave (source: default)");
   });
 
   it("does not register web_search when the search slot names an unknown provider", () => {
@@ -990,7 +986,7 @@ describe("web_search provider schema tracks the configured providers (#204)", ()
     const schema = providerSchema(captured);
     expect(schema.names).toEqual(["tavily", "searxng", "ollama"]);
     expect(schema.description).not.toContain("brave");
-    expect(schema.description).toContain("Default provider: tavily (source: config)");
+    expect(schema.description).toContain("Default: tavily (source: config)");
   });
 
   it("a /webbox save refreshes the schema without a restart", async () => {
@@ -1005,7 +1001,7 @@ describe("web_search provider schema tracks the configured providers (#204)", ()
 
     const schema = providerSchema(captured);
     expect(schema.names).toEqual(["tavily", "searxng", "ollama"]);
-    expect(schema.description).toContain("Default provider: tavily (source: config)");
+    expect(schema.description).toContain("Default: tavily (source: config)");
   });
 
   it("an unchanged /webbox run leaves the schema as registered", async () => {

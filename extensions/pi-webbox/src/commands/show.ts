@@ -24,7 +24,7 @@ import {
   type SlotResolution,
   type ToolScope,
 } from "#src/config/slots.ts";
-import { providerStatus } from "#src/config/status.ts";
+import { providerStatus, type ProviderStatusRow } from "#src/config/status.ts";
 import { GITHUB_TOKEN_ENV_VAR, PROVIDER_TOOLS } from "#src/constants.ts";
 import { sessionChange, type WebboxSession } from "#src/session.ts";
 
@@ -125,57 +125,118 @@ export function formatStatusReport(current: WebToolsConfig, session: WebboxSessi
     `  config file: ${CONFIG_PATH}`,
     ...slotLines(session, scope),
   ];
+  // Each section owns its own lines and nothing about the gap before it, so the
+  // order here is the only place the report's shape is stated.
+  const sections = [
+    describeProviders(providers, current),
+    describeSkippedModules(session),
+    describeInterceptors(session),
+  ];
+  for (const section of sections) {
+    if (section.length > 0) lines.push("", ...section);
+  }
+  return lines.join("\n");
+}
 
-  lines.push("");
-  lines.push("  providers:");
+/**
+ * A line per connection row, then a line per configured header set that has no
+ * row of its own.
+ *
+ * @param providers - The rows, already resolved.
+ * @param current - The config as loaded, for the header summary.
+ * @returns The section's lines.
+ */
+function describeProviders(
+  providers: readonly ProviderStatusRow[],
+  current: WebToolsConfig,
+): string[] {
+  const lines = ["providers:"];
   for (const row of providers) {
-    const parts: string[] = [];
-    if (row.apiKey) parts.push(`api key ${describeValue(row.apiKey, true)}`);
-    for (const { tool, value } of row.baseUrls ?? []) {
-      // A split declaration names the capability the URL serves; the shorthand
-      // declares the provider's own endpoint, and nothing needs naming.
-      parts.push(`base URL ${tool ? `${tool} ` : ""}${describeValue(value, false)}`);
-    }
-    if (!row.ready) parts.push(`missing ${row.missing.map(describeRequirement).join(", ")}`);
-    const headers = describeHeaders(current, row.name);
-    if (headers) parts.push(headers);
-    lines.push(`    ${row.name}: ${parts.join(", ")}`);
+    lines.push(`  ${row.name}: ${describeProviderRow(row, current)}`);
   }
   // Headers can also be configured for a provider that declares no connection
   // (`http`, whose whole configuration is these headers), so it has no row yet.
   const listed = new Set(providers.map((row) => row.name));
   for (const name of Object.keys(current.headers ?? {})) {
     const headers = listed.has(name) ? undefined : describeHeaders(current, name);
-    if (headers) lines.push(`    ${name}: ${headers}`);
+    if (headers) lines.push(`  ${name}: ${headers}`);
   }
+  return lines;
+}
 
-  // A skipped module is not fatal and not visible any other way: without this
-  // block the provider it meant to add is simply absent.
+/**
+ * What one provider row says about its connection: each value with the tier that
+ * supplied it, then what is still missing, then its header count.
+ *
+ * A field that is both unset and required is named by the missing list alone,
+ * together with the variable that would satisfy it: saying "unset" first only
+ * delays the answer. A present-but-unusable value is not unset, so it keeps its
+ * own token next to the requirement it fails.
+ *
+ * @param row - The provider's resolved connection.
+ * @param current - The config as loaded, for the header summary.
+ * @returns The row's text, after the provider name.
+ */
+function describeProviderRow(row: ProviderStatusRow, current: WebToolsConfig): string {
+  const parts: string[] = [];
+  const unset = (field: ProviderRequirement["field"], tool?: ProviderTool): boolean =>
+    row.missing.some(
+      (requirement) =>
+        !requirement.problem && requirement.field === field && requirement.tool === tool,
+    );
+
+  if (row.apiKey && !unset("apiKey")) parts.push(`api key ${describeValue(row.apiKey, true)}`);
+  for (const { tool, value } of row.baseUrls ?? []) {
+    if (unset("baseUrl", tool)) continue;
+    // A split declaration names the capability the URL serves; the shorthand
+    // declares the provider's own endpoint, and nothing needs naming.
+    parts.push(`${tool ? `${tool} ` : ""}base URL ${describeValue(value, false)}`);
+  }
+  if (!row.ready) parts.push(`missing ${row.missing.map(describeRequirement).join(", ")}`);
+  const headers = describeHeaders(current, row.name);
+  if (headers) parts.push(headers);
+  return parts.join(", ");
+}
+
+/**
+ * The modules this load refused to add, and why. A skipped module is not fatal
+ * and not visible any other way: without this block the provider it meant to add
+ * is simply absent.
+ *
+ * @param session - What this load registered.
+ * @returns The section's lines, or none when every module loaded.
+ */
+function describeSkippedModules(session: WebboxSession): string[] {
   const diagnostics = session.catalog.diagnostics;
-  if (diagnostics.length > 0) {
-    lines.push("");
-    lines.push("Skipped provider modules:");
-    for (const { file, reason } of diagnostics) lines.push(`  ${file}: ${reason}`);
-  }
+  if (diagnostics.length === 0) return [];
+  return [
+    "Skipped provider modules:",
+    ...diagnostics.map(({ file, reason }) => `  ${file}: ${reason}`),
+  ];
+}
 
-  lines.push("");
-  lines.push("URL interceptors:");
+/**
+ * The URL interceptors, and how to flip the one that is opt-in.
+ *
+ * @param session - What this load registered.
+ * @returns The section's lines.
+ */
+function describeInterceptors(session: WebboxSession): string[] {
   const githubInterceptor = session.interceptors.github;
-  if (githubInterceptor) {
-    const opts = githubInterceptor.resolvedOptions;
-    const token = process.env[GITHUB_TOKEN_ENV_VAR]?.trim();
-    lines.push(
-      `  github: enabled (${GITHUB_TOKEN_ENV_VAR}: ${maskApiKey(token)}, maxRepoSizeMB: ${opts.maxRepoSizeMB}, clonePath: ${opts.clonePath})`,
-    );
-  } else {
-    lines.push("  github: disabled");
-    lines.push('  ↳ enable: add "interceptors": { "github": true } to config.json');
-    lines.push(
+  if (!githubInterceptor) {
+    return [
+      "URL interceptors:",
+      "  github: disabled",
+      '  ↳ enable: add "interceptors": { "github": true } to config.json',
       '  ↳ disable: set "interceptors": { "github": false } in config.json to override a consumer-enabled default',
-    );
+    ];
   }
-
-  return lines.join("\n");
+  const opts = githubInterceptor.resolvedOptions;
+  const token = process.env[GITHUB_TOKEN_ENV_VAR]?.trim();
+  return [
+    "URL interceptors:",
+    `  github: enabled (${GITHUB_TOKEN_ENV_VAR}: ${maskApiKey(token)}, maxRepoSizeMB: ${opts.maxRepoSizeMB}, clonePath: ${opts.clonePath})`,
+  ];
 }
 
 /**

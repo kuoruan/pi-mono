@@ -33,5 +33,5 @@ export const HELP_TEXT = [
   "Commands:",
   `  /webbox            current providers (read-only)`,
   ...SUBCOMMANDS.map((c) => `  /webbox ${c.name.padEnd(10)} ${c.description}`),
-  "A save that keeps the tool set applies immediately; one that adds or drops a tool takes effect at the next load.",
+  "A save that keeps the tool set applies immediately; one that adds or drops a tool takes effect after you restart Pi.",
 ].join("\n");

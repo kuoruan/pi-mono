@@ -38,7 +38,7 @@ export function registerWebFetchTool(pi: ExtensionAPI, session: WebboxSession): 
     label: "Web Fetch",
     description:
       guidance.description ??
-      "Fetch the content of a specific URL. Returns the page as readable text by default, as Markdown with format 'markdown', or as the body received with format 'raw'. Supports http and https only. Content is truncated to avoid overwhelming the context window.",
+      "Fetch one URL. Returns readable text by default, Markdown with format 'markdown', or the raw body with format 'raw'. http and https only; long content is truncated.",
     promptSnippet: guidance.promptSnippet ?? DEFAULT_WEB_FETCH_SNIPPET,
     promptGuidelines: guidance.promptGuidelines ?? DEFAULT_WEB_FETCH_GUIDELINES,
     parameters: Type.Object({

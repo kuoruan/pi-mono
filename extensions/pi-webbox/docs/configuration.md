@@ -108,6 +108,8 @@ Each field is independent: omit one and its built-in default is kept.
 
 **Guidance is read once, at registration time**, so guidance edits take effect on the next Pi session start. Provider and key config, by contrast, is re-read on every tool call — switching provider or key needs no restart.
 
+`interceptors.github` is read once too, when the session registers the extension: turning the GitHub interceptor on or off takes effect on the next session start.
+
 ## `/webbox`
 
 | Command             | What it does                                                                              |

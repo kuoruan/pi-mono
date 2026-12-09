@@ -465,9 +465,9 @@ export function readinessFromResolved(
 }
 
 /**
- * What a requirement is missing, in the words a list can show. `/webbox status` and the
- * picker both list requirements, so they share this noun; the tool's error
- * message is a sentence and phrases the same fact its own way.
+ * What a requirement is missing, in the words a list can show: `/webbox status`,
+ * `/webbox providers` and the picker all print it. The tool's error message is a
+ * sentence and phrases the same fact its own way.
  *
  * @param requirement - The unmet requirement.
  * @returns The noun for the missing field.
@@ -476,7 +476,9 @@ export function requirementNoun(requirement: ProviderRequirement): string {
   // A split declaration gives a capability its own URL, and a list of two
   // missing base URLs is only readable when each names the one it belongs to.
   const scope = requirement.tool ? `${requirement.tool} ` : "";
-  if (requirement.problem) return `${scope}valid base URL`;
+  // The qualifier precedes the scope: "valid search base URL" is a noun phrase,
+  // "search valid base URL" is not.
+  if (requirement.problem) return `valid ${scope}base URL`;
   return requirement.field === "apiKey" ? "API key" : `${scope}base URL`;
 }
 
@@ -494,7 +496,11 @@ export function missingRequirementMessage(
 ): string {
   const describe = (requirement: ProviderRequirement) => {
     const scope = requirement.tool ? `${requirement.tool} ` : "";
-    if (requirement.problem) return `a ${scope}valid http(s) base URL`;
+    // The scope qualifies the URL, so it trails the noun: "a search valid base
+    // URL" reads as a broken sentence in a one-line error.
+    if (requirement.problem) {
+      return `a valid http(s) base URL${requirement.tool ? ` for ${requirement.tool}` : ""}`;
+    }
     const what = requirement.field === "apiKey" ? "an API key" : `a ${scope}base URL`;
     const where = requirement.env.length > 0 ? ` (set ${requirement.env.join(" or ")})` : "";
     return `${what}${where}`;

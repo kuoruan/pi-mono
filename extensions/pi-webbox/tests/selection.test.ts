@@ -18,6 +18,7 @@ import {
   missingRequirementMessage,
   providerReadiness,
   providerReadinessForAll,
+  requirementNoun,
   resolveApiKey,
   resolveBaseUrl,
 } from "#src/config/connections.ts";
@@ -603,6 +604,36 @@ describe("missingRequirementMessage", () => {
     expect(missingRequirementMessage("m", [{ field: "baseUrl", env: [] }])).toBe(
       'Provider "m" needs a base URL. Run /webbox config to configure it.',
     );
+  });
+
+  it("qualifies an unusable split URL with the capability that declared it", () => {
+    expect(
+      missingRequirementMessage("local", [
+        { field: "baseUrl", tool: "search", env: ["LOCAL_SEARCH_URL"], problem: "invalidUrl" },
+      ]),
+    ).toBe(
+      'Provider "local" needs a valid http(s) base URL for search. Run /webbox config to configure it.',
+    );
+  });
+});
+
+describe("requirementNoun", () => {
+  it("keeps the qualifier before the capability and the noun", () => {
+    // `/webbox status`, `/webbox providers` and the picker all print this noun,
+    // so its word order cannot be each renderer's own decision.
+    expect(requirementNoun({ field: "apiKey", env: ["JINA_API_KEY"] })).toBe("API key");
+    expect(requirementNoun({ field: "baseUrl", env: ["SEARXNG_URL"] })).toBe("base URL");
+    expect(requirementNoun({ field: "baseUrl", tool: "search", env: ["JINA_SEARCH_URL"] })).toBe(
+      "search base URL",
+    );
+    expect(
+      requirementNoun({
+        field: "baseUrl",
+        tool: "search",
+        env: ["JINA_SEARCH_URL"],
+        problem: "invalidUrl",
+      }),
+    ).toBe("valid search base URL");
   });
 });
 

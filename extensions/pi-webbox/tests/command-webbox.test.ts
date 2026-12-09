@@ -818,7 +818,45 @@ describe("formatShowConfigMessage — provider report", () => {
       .split("\n")
       .map((line) => line.trim())
       .find((line) => line.startsWith("brave: "));
-    expect(braveLine).toBe("brave: api key unset, missing API key (BRAVE_SEARCH_API_KEY)");
+    expect(braveLine).toBe("brave: missing API key (BRAVE_SEARCH_API_KEY)");
+  });
+
+  it("keeps the report's sections in the one order it states", async () => {
+    // The section order and the blank line before each one live in one place;
+    // nothing else in this file would notice if a section moved or lost its gap.
+    writeConfig({ headers: { http: { api: { "X-Trace": "1" } } } });
+    mkdirSync(providerModulesDir(), { recursive: true });
+    writeFileSync(join(providerModulesDir(), "broken.ts"), 'throw new Error("nope");\n');
+    const { captured } = registerAndCapture();
+    const lines = (await showReport(captured)).split("\n");
+
+    const at = (heading: string): number => lines.indexOf(heading);
+    const headings = ["providers:", "Skipped provider modules:", "URL interceptors:"];
+    for (const heading of headings) {
+      expect(at(heading)).toBeGreaterThan(0);
+      expect(lines[at(heading) - 1]).toBe("");
+    }
+    expect(at("providers:")).toBeLessThan(at("Skipped provider modules:"));
+    expect(at("Skipped provider modules:")).toBeLessThan(at("URL interceptors:"));
+
+    // A provider configured only through headers is listed after the rows that
+    // have a connection, not among them.
+    const httpLine = lines.findIndex((line) => line.startsWith("  http: headers"));
+    expect(httpLine).toBeGreaterThan(at("providers:"));
+    expect(httpLine).toBeLessThan(at("Skipped provider modules:"));
+
+    rmSync(providerModulesDir(), { recursive: true, force: true });
+  });
+
+  it("keeps an unusable URL's value next to the requirement it fails", async () => {
+    writeConfig({ apiKeys: { jina: "jina-key" }, baseUrls: { jina: { search: "not a url" } } });
+    const { captured } = registerAndCapture();
+    const msg = await showReport(captured);
+    // Not an "unset" field: the value is there, it is just unusable, so both
+    // halves are worth a reader's attention.
+    expect(msg).toContain(
+      "jina: api key *** (source: config), search base URL invalid (source: config), fetch base URL set (source: default), missing valid search base URL (JINA_SEARCH_URL)",
+    );
   });
 
   it("status names the capability a split provider's URL serves", async () => {
@@ -826,7 +864,7 @@ describe("formatShowConfigMessage — provider report", () => {
     const { captured } = registerAndCapture();
     const msg = await showReport(captured);
     expect(msg).toContain(
-      "jina: api key *** (source: config), base URL search set (source: default), base URL fetch set (source: default)",
+      "jina: api key *** (source: config), search base URL set (source: default), fetch base URL set (source: default)",
     );
   });
 
@@ -872,9 +910,7 @@ describe("formatShowConfigMessage — provider report", () => {
       .map((line) => line.trim())
       .find((line) => line.startsWith("brave: "));
     // Nothing was kept, so the line names no map — only what was thrown away.
-    expect(braveLine).toBe(
-      "brave: api key unset, missing API key (BRAVE_SEARCH_API_KEY), headers 2 dropped",
-    );
+    expect(braveLine).toBe("brave: missing API key (BRAVE_SEARCH_API_KEY), headers 2 dropped");
   });
 
   it("reports source: config for both slots of a string config", async () => {
@@ -1037,7 +1073,7 @@ describe("/webbox command — user modules", () => {
       .map((entry) => entry.trim())
       .find((entry) => entry.startsWith("local: "));
     expect(line).toBe(
-      "local: base URL search unset, base URL fetch unset, missing search base URL (LOCAL_SEARCH_URL), fetch base URL (LOCAL_FETCH_URL)",
+      "local: missing search base URL (LOCAL_SEARCH_URL), fetch base URL (LOCAL_FETCH_URL)",
     );
   });
 

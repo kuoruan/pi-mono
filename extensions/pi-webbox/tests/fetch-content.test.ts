@@ -502,8 +502,18 @@ describe("direct fetch — releases every request it opens", () => {
 
   it("releases the agent when the status is not ok", async () => {
     respondWith(new Response("nope", { status: 404, statusText: "Not Found" }));
-    await expect(fetchPage("https://example.com/missing")).rejects.toThrow(/HTTP 404/);
+    await expect(fetchPage("https://example.com/missing")).rejects.toThrow(
+      "HTTP 404 Not Found for https://example.com/missing",
+    );
     expect(disposedCalls).toHaveLength(1);
+  });
+
+  it("names the status alone when the response carries no reason phrase", async () => {
+    // HTTP/2 responses never have one, so the common case is the bare code.
+    respondWith(new Response("nope", { status: 429 }));
+    await expect(fetchPage("https://example.com/missing")).rejects.toThrow(
+      "HTTP 429 for https://example.com/missing",
+    );
   });
 
   it("propagates the caller's cancellation signal to the transport", async () => {
