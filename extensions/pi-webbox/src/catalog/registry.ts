@@ -9,14 +9,19 @@
  * mutates, so two loads in one process cannot read each other's providers.
  */
 
+import { BAIDU_PROVIDER_META } from "#src/providers/baidu.ts";
 import { BRAVE_PROVIDER_META } from "#src/providers/brave.ts";
+import { DEEPSEEK_PROVIDER_META } from "#src/providers/deepseek.ts";
+import { DOUBAO_PROVIDER_META } from "#src/providers/doubao.ts";
 import { EXA_PROVIDER_META } from "#src/providers/exa.ts";
 import { FASTCRW_PROVIDER_META } from "#src/providers/fastcrw.ts";
 import { FIRECRAWL_PROVIDER_META } from "#src/providers/firecrawl.ts";
 import { HTTP_FETCH_PROVIDER_META } from "#src/providers/http.ts";
 import { JINA_PROVIDER_META } from "#src/providers/jina.ts";
 import { KAGI_PROVIDER_META } from "#src/providers/kagi.ts";
+import { KIMI_PROVIDER_META } from "#src/providers/kimi.ts";
 import { LINKUP_PROVIDER_META } from "#src/providers/linkup.ts";
+import { MINIMAX_PROVIDER_META } from "#src/providers/minimax.ts";
 import { OLLAMA_PROVIDER_META } from "#src/providers/ollama.ts";
 import { PARALLEL_PROVIDER_META } from "#src/providers/parallel.ts";
 import { PERPLEXITY_PROVIDER_META } from "#src/providers/perplexity.ts";
@@ -24,6 +29,7 @@ import { SEARXNG_PROVIDER_META } from "#src/providers/searxng.ts";
 import { SERPER_PROVIDER_META } from "#src/providers/serper.ts";
 import { TAVILY_PROVIDER_META } from "#src/providers/tavily.ts";
 import { YOUCOM_PROVIDER_META } from "#src/providers/youcom.ts";
+import { ZAI_PROVIDER_META } from "#src/providers/zai.ts";
 
 import type {
   ProviderAdapter,
@@ -50,6 +56,12 @@ export const BUILTIN_PROVIDERS: readonly ProviderMeta[] = [
   LINKUP_PROVIDER_META,
   SEARXNG_PROVIDER_META,
   OLLAMA_PROVIDER_META,
+  DEEPSEEK_PROVIDER_META,
+  KIMI_PROVIDER_META,
+  ZAI_PROVIDER_META,
+  BAIDU_PROVIDER_META,
+  DOUBAO_PROVIDER_META,
+  MINIMAX_PROVIDER_META,
   HTTP_FETCH_PROVIDER_META,
 ];
 

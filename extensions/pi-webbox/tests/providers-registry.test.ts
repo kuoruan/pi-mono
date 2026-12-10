@@ -17,8 +17,11 @@ import { baseUrlDeclarationFor, baseUrlScopes } from "#src/config/base-urls.ts";
 import { FASTCRW_DEFAULT_URL } from "#src/providers/fastcrw.ts";
 import { FIRECRAWL_DEFAULT_URL } from "#src/providers/firecrawl.ts";
 import { JINA_DEFAULT_READER_URL, JINA_DEFAULT_SEARCH_URL } from "#src/providers/jina.ts";
+import { KIMI_DEFAULT_URL } from "#src/providers/kimi.ts";
+import { MINIMAX_DEFAULT_URL } from "#src/providers/minimax.ts";
 import { OLLAMA_DEFAULT_URL } from "#src/providers/ollama.ts";
 import { SEARXNG_DEFAULT_URL } from "#src/providers/searxng.ts";
+import { ZAI_DEFAULT_URL } from "#src/providers/zai.ts";
 import { useProviderServer } from "#test/support/msw.ts";
 
 const CATALOG = loadProviderModules({ builtin: BUILTIN_PROVIDERS });
@@ -41,6 +44,12 @@ const EXPECTED_ORDER = [
   "linkup",
   "searxng",
   "ollama",
+  "deepseek",
+  "kimi",
+  "zai",
+  "baidu",
+  "doubao",
+  "minimax",
   // The plain-HTTP fetch provider, last: it is the default fetch slot, not a
   // search backend, so it must not disturb the search order above.
   "http",
@@ -75,6 +84,12 @@ describe("BUILTIN_PROVIDERS — the built-in catalog", () => {
       parallel: "PARALLEL_API_KEY",
       linkup: "LINKUP_API_KEY",
       ollama: "OLLAMA_API_KEY",
+      deepseek: "DEEPSEEK_API_KEY",
+      kimi: "MOONSHOT_API_KEY",
+      zai: "ZAI_API_KEY",
+      baidu: "QIANFAN_API_KEY",
+      doubao: "DOUBAO_API_KEY",
+      minimax: "MINIMAX_CODE_PLAN_KEY",
     });
   });
 
@@ -100,12 +115,22 @@ describe("BUILTIN_PROVIDERS — the built-in catalog", () => {
       ["fastcrw", null, ["FASTCRW_URL"], FASTCRW_DEFAULT_URL],
       ["searxng", null, ["SEARXNG_URL"], SEARXNG_DEFAULT_URL],
       ["ollama", null, ["OLLAMA_HOST"], OLLAMA_DEFAULT_URL],
+      // Kimi and Z.AI are each served from two hosts whose paths match; the
+      // international one is the default.
+      ["kimi", null, ["KIMI_BASE_URL"], KIMI_DEFAULT_URL],
+      ["zai", null, ["ZAI_BASE_URL"], ZAI_DEFAULT_URL],
+      ["minimax", null, ["MINIMAX_BASE_URL"], MINIMAX_DEFAULT_URL],
     ]);
   });
 
   it("keeps youcom's YDC_API_KEY fallback in the declared env order", () => {
     const youcom = BUILTIN_PROVIDERS.find((p) => p.name === "youcom");
     expect(youcom?.connection?.apiKey?.env).toEqual(["YOUCOM_API_KEY", "YDC_API_KEY"]);
+  });
+
+  it("keeps minimax's vendor variable after the Token Plan one", () => {
+    const minimax = BUILTIN_PROVIDERS.find((p) => p.name === "minimax");
+    expect(minimax?.connection?.apiKey?.env).toEqual(["MINIMAX_CODE_PLAN_KEY", "MINIMAX_API_KEY"]);
   });
 
   it("accepts CRW's own key variable for fastcrw, after ours", () => {
@@ -130,6 +155,12 @@ describe("BUILTIN_PROVIDERS — the built-in catalog", () => {
       parallel: true,
       linkup: true,
       ollama: false,
+      deepseek: true,
+      kimi: true,
+      zai: true,
+      baidu: true,
+      doubao: true,
+      minimax: true,
     });
   });
 });
@@ -221,6 +252,8 @@ describe("capability — declared metadata and the adapter agree", () => {
     "parallel",
     "linkup",
     "ollama",
+    "kimi",
+    "zai",
     "http",
   ];
 

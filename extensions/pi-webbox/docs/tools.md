@@ -39,11 +39,11 @@ When the provider returns zero results, the envelope collapses to `content: [{ t
 
 ### Throws
 
-| Condition                    | Message shape                                                                                                                                                                |
-| ---------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Declared field is missing    | `Provider "exa" needs an API key (set EXA_API_KEY). Run /webbox config to configure it.`                                                                                     |
-| Unknown provider name        | `Unknown web_search provider: "<name>". Valid providers: brave, tavily, serper, exa, youcom, jina, firecrawl, fastcrw, perplexity, kagi, parallel, linkup, searxng, ollama.` |
-| Provider API returns non-2xx | vendor-specific, with the status code                                                                                                                                        |
+| Condition                    | Message shape                                                                                                                                                                                                             |
+| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Declared field is missing    | `Provider "exa" needs an API key (set EXA_API_KEY). Run /webbox config to configure it.`                                                                                                                                  |
+| Unknown provider name        | `Unknown web_search provider: "<name>". Valid providers: brave, tavily, serper, exa, youcom, jina, firecrawl, fastcrw, perplexity, kagi, parallel, linkup, searxng, ollama, deepseek, kimi, zai, baidu, doubao, minimax.` |
+| Provider API returns non-2xx | vendor-specific, with the status code                                                                                                                                                                                     |
 
 ### Per-call `provider` override
 

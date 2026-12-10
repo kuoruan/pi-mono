@@ -346,6 +346,12 @@ describe("/webbox command", () => {
       "Linkup (no API key)",
       "SearXNG (configured)",
       "Ollama (configured)",
+      "DeepSeek (no API key)",
+      "Kimi (no API key)",
+      "Z.AI (no API key)",
+      "Baidu (no API key)",
+      "Doubao (no API key)",
+      "MiniMax (no API key)",
     ]);
   });
 

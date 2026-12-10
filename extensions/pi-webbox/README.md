@@ -17,12 +17,12 @@ pi install npm:pi-webbox                # once published
 
 Restart the Pi session afterwards, then run `/webbox config` to pick a provider and paste its key; `/webbox` on its own shows what is bound now. Exporting the provider's key instead skips the command entirely.
 
-`web_search` needs credentials for the provider configured for its slot. `web_fetch` uses whichever provider the fetch slot names — the built-in `http` provider by default, which needs no credentials and retrieves the page over plain HTTP. A vendor provider that declares fetch (Tavily, Exa, You.com, Jina, Firecrawl, FastCRW, Kagi, Linkup, Parallel, Serper) runs its own fetch and throws if it is unkeyed; Ollama runs its own fetch too, with an optional key, and — like SearXNG, Firecrawl, FastCRW and Jina — can run on your own machine. A slot set to `null` registers no tool for it; disabling both leaves `/webbox` as the way back.
+`web_search` needs credentials for the provider configured for its slot. `web_fetch` uses whichever provider the fetch slot names — the built-in `http` provider by default, which needs no credentials and retrieves the page over plain HTTP. A vendor provider that declares fetch (Tavily, Exa, You.com, Jina, Firecrawl, FastCRW, Kagi, Linkup, Parallel, Serper, Kimi, Z.AI) runs its own fetch and throws if it is unkeyed; Ollama runs its own fetch too, with an optional key, and — like SearXNG, Firecrawl, FastCRW and Jina — can run on your own machine. A slot set to `null` registers no tool for it; disabling both leaves `/webbox` as the way back.
 
 ## Reference
 
 - [Tool reference](docs/tools.md) — parameter schemas, result envelopes, dispatch order, truncation, host guard.
-- [Providers](docs/providers.md) — the fifteen built-in providers, per-slot selection, key variable names, resolution order for provider / key / base URL.
+- [Providers](docs/providers.md) — the twenty-one built-in providers, per-slot selection, key variable names, resolution order for provider / key / base URL.
 - [Custom providers](docs/custom-providers.md) — provider modules in `~/.pi/agent/webbox/providers/`: the contract, its connection declaration, and diagnostics.
 - [Self-hosted backends](docs/self-hosted.md) — SearXNG, Ollama, Firecrawl, FastCRW and Jina setup, including a Docker recipe.
 - [Configuration](docs/configuration.md) — every config key, custom request headers, failure behavior, guidance overrides, `/webbox status`.
