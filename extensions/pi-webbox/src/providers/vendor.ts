@@ -64,6 +64,21 @@ export interface SearchRow {
 }
 
 /**
+ * Reads one list field of a vendor's JSON as rows.
+ *
+ * Vendor JSON is unchecked: a body that is not the documented shape, or an array
+ * holding `null`, must not throw a `TypeError` that names neither the provider
+ * nor the field. Missing rows read as no rows, which every reader already
+ * reports.
+ *
+ * @param value - The field as the vendor sent it.
+ * @returns The entries when the field is an array, an empty list otherwise.
+ */
+export function asRows<T>(value: readonly (T | null)[] | null | undefined): readonly (T | null)[] {
+  return Array.isArray(value) ? value : [];
+}
+
+/**
  * Maps vendor rows to search results, filling what the vendor omitted.
  *
  * @param rows - The rows the vendor returned.

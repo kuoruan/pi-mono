@@ -148,6 +148,9 @@ describe("/webbox command", () => {
     expect(message).toContain("brave: search — missing API key (BRAVE_SEARCH_API_KEY)");
     expect(message).toContain("tavily: search, fetch");
     expect(message).toContain("http: fetch");
+    // Answer providers are listed on the same footing as the other two.
+    expect(message).toContain("grok: answer — missing API key (XAI_API_KEY)");
+    expect(message).toContain("gemini: answer — missing API key (GEMINI_API_KEY)");
     // A list of names and requirements, never a credential.
     expect(message).not.toContain("***");
   });
@@ -206,12 +209,12 @@ describe("/webbox command", () => {
     writeConfig({ otherField: "keep" });
     const { captured } = registerAndCapture();
     const ctx = createMockCtx({ hasUI: true });
-    answerSelects(ctx, "Tavily", "Built-in HTTP");
+    answerSelects(ctx, "Tavily", "Built-in HTTP", "(disabled)");
     inputMock(ctx).mockResolvedValueOnce("  tavily-key  ");
     await captured.commands.get("webbox")?.handler("config", ctx as never);
 
     expect(readConfig()).toEqual({
-      provider: { search: "tavily", fetch: "http" },
+      provider: { search: "tavily", fetch: "http", answer: null },
       apiKeys: { tavily: "tavily-key" },
       otherField: "keep",
     });
@@ -220,7 +223,7 @@ describe("/webbox command", () => {
   it("asks a shared provider once, not once per slot", async () => {
     const { captured } = registerAndCapture();
     const ctx = createMockCtx({ hasUI: true });
-    answerSelects(ctx, "Tavily", "Tavily");
+    answerSelects(ctx, "Tavily", "Tavily", "(disabled)");
     inputMock(ctx).mockResolvedValueOnce("only-key");
     await captured.commands.get("webbox")?.handler("config", ctx as never);
 
@@ -239,7 +242,7 @@ describe("/webbox command", () => {
       rmSync(CONFIG_PATH, { force: true });
       const { captured } = registerAndCapture();
       const ctx = createMockCtx({ hasUI: true });
-      answerSelects(ctx, provider, provider);
+      answerSelects(ctx, provider, provider, "(disabled)");
       for (let i = 0; i < expected; i += 1) inputMock(ctx).mockResolvedValueOnce("");
       await captured.commands.get("webbox")?.handler("config", ctx as never);
       expect(inputMock(ctx).mock.calls).toHaveLength(expected);
@@ -249,7 +252,7 @@ describe("/webbox command", () => {
   it("reports what was selected in the success message", async () => {
     const { captured } = registerAndCapture();
     const ctx = createMockCtx({ hasUI: true });
-    answerSelects(ctx, "Tavily", "(disabled)");
+    answerSelects(ctx, "Tavily", "(disabled)", "(disabled)");
     inputMock(ctx).mockResolvedValueOnce("k");
     await captured.commands.get("webbox")?.handler("config", ctx as never);
     expect(
@@ -272,7 +275,7 @@ describe("/webbox command", () => {
     writeConfig({ otherField: "existing" });
     const { captured } = registerAndCapture();
     const ctx = createMockCtx({ hasUI: true });
-    answerSelects(ctx, "Tavily", undefined);
+    answerSelects(ctx, "Tavily", undefined, "(disabled)");
     await captured.commands.get("webbox")?.handler("config", ctx as never);
     expect(readConfig()).toEqual({ otherField: "existing" });
   });
@@ -281,7 +284,7 @@ describe("/webbox command", () => {
     writeConfig({ otherField: "existing" });
     const { captured } = registerAndCapture();
     const ctx = createMockCtx({ hasUI: true });
-    answerSelects(ctx, "Serper", "Brave");
+    answerSelects(ctx, "Serper", "Brave", "(disabled)");
     inputMock(ctx).mockResolvedValueOnce(undefined);
     await captured.commands.get("webbox")?.handler("config", ctx as never);
     expect(readConfig()).toEqual({ otherField: "existing" });
@@ -290,13 +293,13 @@ describe("/webbox command", () => {
   it("empty input keeps what is stored and saves the selection", async () => {
     const { captured } = registerAndCapture();
     const ctx = createMockCtx({ hasUI: true });
-    answerSelects(ctx, "Exa", "(disabled)");
+    answerSelects(ctx, "Exa", "(disabled)", "(disabled)");
     inputMock(ctx).mockResolvedValueOnce("   ");
     await captured.commands.get("webbox")?.handler("config", ctx as never);
 
     const saved = readConfig();
     // The disabled fetch slot is written as `null`; the search slot keeps the name.
-    expect(saved.provider).toEqual({ search: "exa", fetch: null });
+    expect(saved.provider).toEqual({ search: "exa", fetch: null, answer: null });
     // No key invented: the tool reports the missing one before it runs.
     expect(saved.apiKeys).toBeUndefined();
   });
@@ -305,11 +308,11 @@ describe("/webbox command", () => {
     writeConfig({ provider: "brave", apiKeys: { brave: "brave-key", exa: "exa-key" } });
     const { captured } = registerAndCapture();
     const ctx = createMockCtx({ hasUI: true });
-    answerSelects(ctx, "Exa", "Tavily");
+    answerSelects(ctx, "Exa", "Tavily", "(disabled)");
     inputMock(ctx).mockResolvedValueOnce("").mockResolvedValueOnce("");
     await captured.commands.get("webbox")?.handler("config", ctx as never);
     const saved = readConfig();
-    expect(saved.provider).toEqual({ search: "exa", fetch: "tavily" });
+    expect(saved.provider).toEqual({ search: "exa", fetch: "tavily", answer: null });
     expect(saved.apiKeys).toEqual({ exa: "exa-key", brave: "brave-key" });
   });
 
@@ -317,7 +320,7 @@ describe("/webbox command", () => {
     writeConfig({ provider: "brave", apiKeys: { brave: "brave-key" } });
     const { captured } = registerAndCapture();
     const ctx = createMockCtx({ hasUI: true });
-    answerSelects(ctx, "Brave", "(disabled)");
+    answerSelects(ctx, "Brave", "(disabled)", "(disabled)");
     inputMock(ctx).mockResolvedValueOnce("-");
     await captured.commands.get("webbox")?.handler("config", ctx as never);
     expect(readConfig().apiKeys).toEqual({});
@@ -393,7 +396,7 @@ describe("/webbox command", () => {
   it("asks for a split provider's URL under the capability that uses it", async () => {
     const { captured } = registerAndCapture();
     const ctx = createMockCtx({ hasUI: true });
-    answerSelects(ctx, "(disabled)", "Jina");
+    answerSelects(ctx, "(disabled)", "Jina", "(disabled)");
     // URL first, then the key: the URL is stored under `fetch`, which is the
     // only capability Jina declares one for.
     inputMock(ctx)
@@ -410,7 +413,7 @@ describe("/webbox command", () => {
     writeConfig({ baseUrls: { jina: { fetch: "http://stored.test:3000" } } });
     const { captured } = registerAndCapture();
     const ctx = createMockCtx({ hasUI: true });
-    answerSelects(ctx, "(disabled)", "Jina");
+    answerSelects(ctx, "(disabled)", "Jina", "(disabled)");
     inputMock(ctx).mockResolvedValueOnce("").mockResolvedValueOnce("jina-key");
     await captured.commands.get("webbox")?.handler("config", ctx as never);
 
@@ -421,7 +424,7 @@ describe("/webbox command", () => {
     writeConfig({ baseUrls: { jina: { fetch: "http://stored.test:3000" } } });
     const { captured } = registerAndCapture();
     const ctx = createMockCtx({ hasUI: true });
-    answerSelects(ctx, "(disabled)", "Jina");
+    answerSelects(ctx, "(disabled)", "Jina", "(disabled)");
     inputMock(ctx).mockResolvedValueOnce("-").mockResolvedValueOnce("jina-key");
     await captured.commands.get("webbox")?.handler("config", ctx as never);
 
@@ -432,7 +435,7 @@ describe("/webbox command", () => {
     writeConfig({ baseUrls: { searxng: "not a url" } });
     const { captured } = registerAndCapture();
     const ctx = createMockCtx({ hasUI: true });
-    answerSelects(ctx, "SearXNG", "(disabled)");
+    answerSelects(ctx, "SearXNG", "(disabled)", "(disabled)");
     inputMock(ctx).mockResolvedValueOnce("http://fixed.test:8080");
     await captured.commands.get("webbox")?.handler("config", ctx as never);
 
@@ -445,7 +448,7 @@ describe("/webbox command", () => {
     writeConfig({ baseUrls: { searxng: "not a url" } });
     const { captured } = registerAndCapture();
     const ctx = createMockCtx({ hasUI: true });
-    answerSelects(ctx, "SearXNG", "(disabled)");
+    answerSelects(ctx, "SearXNG", "(disabled)", "(disabled)");
     inputMock(ctx).mockResolvedValueOnce("-");
     await captured.commands.get("webbox")?.handler("config", ctx as never);
 
@@ -473,12 +476,12 @@ describe("/webbox command", () => {
     writeConfig({ provider: "brave", apiKeys: { brave: "k" } });
     const { captured } = registerAndCapture();
     const ctx = createMockCtx({ hasUI: true });
-    answerSelects(ctx, "(disabled)", "(disabled)");
+    answerSelects(ctx, "(disabled)", "(disabled)", "(disabled)");
     await captured.commands.get("webbox")?.handler("config", ctx as never);
 
     expect(notifyMessages(ctx).some(([, level]) => level === "error")).toBe(false);
     // `null` is the only way to say "off": an omitted field means "default".
-    expect(readConfig().provider).toEqual({ search: null, fetch: null });
+    expect(readConfig().provider).toEqual({ search: null, fetch: null, answer: null });
   });
 
   it("shows a broken slot as broken and keeps it when Enter is pressed", async () => {
@@ -489,7 +492,7 @@ describe("/webbox command", () => {
     writeConfig({ provider: { search: "brave", fetch: "brave" }, apiKeys: { brave: "k" } });
     const { captured } = registerAndCapture();
     const ctx = createMockCtx({ hasUI: true });
-    answerSelects(ctx, "Tavily", '(keep invalid: Provider "brave" cannot fetch)');
+    answerSelects(ctx, "Tavily", '(keep invalid: Provider "brave" cannot fetch)', "(disabled)");
     inputMock(ctx).mockResolvedValueOnce("tvly-key");
     await captured.commands.get("webbox")?.handler("config", ctx as never);
 
@@ -497,7 +500,7 @@ describe("/webbox command", () => {
     // Saved: the search slot moved, the broken fetch value survived verbatim.
     expect(notifyMessages(ctx).some(([, level]) => level === "error")).toBe(false);
     expect(readConfig()).toMatchObject({
-      provider: { search: "tavily", fetch: "brave" },
+      provider: { search: "tavily", fetch: "brave", answer: null },
       apiKeys: { brave: "k", tavily: "tvly-key" },
     });
     const saved = notifyMessages(ctx)
@@ -511,11 +514,11 @@ describe("/webbox command", () => {
     writeConfig({ provider: { search: "brave", fetch: "brave" }, apiKeys: { brave: "k" } });
     const { captured } = registerAndCapture();
     const ctx = createMockCtx({ hasUI: true });
-    answerSelects(ctx, "Brave", "Built-in HTTP");
+    answerSelects(ctx, "Brave", "Built-in HTTP", "(disabled)");
     inputMock(ctx).mockResolvedValueOnce("");
     await captured.commands.get("webbox")?.handler("config", ctx as never);
 
-    expect(readConfig().provider).toEqual({ search: "brave", fetch: "http" });
+    expect(readConfig().provider).toEqual({ search: "brave", fetch: "http", answer: null });
   });
 
   it("is the way back from both slots disabled", async () => {
@@ -524,11 +527,11 @@ describe("/webbox command", () => {
     expect([...captured.tools.keys()]).toEqual([]);
 
     const ctx = createMockCtx({ hasUI: true });
-    answerSelects(ctx, "Brave", "Built-in HTTP");
+    answerSelects(ctx, "Brave", "Built-in HTTP", "(disabled)");
     inputMock(ctx).mockResolvedValueOnce("k");
     await captured.commands.get("webbox")?.handler("config", ctx as never);
 
-    expect(readConfig().provider).toEqual({ search: "brave", fetch: "http" });
+    expect(readConfig().provider).toEqual({ search: "brave", fetch: "http", answer: null });
     // A set change cannot register tools, so the session stays empty and the
     // user is told to restart — but the saved config is a working one.
     expect([...captured.tools.keys()]).toEqual([]);
@@ -553,21 +556,44 @@ describe("/webbox command", () => {
 
     const ctx = createMockCtx({ hasUI: true });
     // Both slots are always asked; the fetch slot is already off.
-    answerSelects(ctx, "(disabled)", "(disabled)");
+    answerSelects(ctx, "(disabled)", "(disabled)", "(disabled)");
     await captured.commands.get("webbox")?.handler("config", ctx as never);
 
-    expect(readConfig().provider).toEqual({ search: null, fetch: null });
+    expect(readConfig().provider).toEqual({ search: null, fetch: null, answer: null });
     expect(notifyMessages(ctx).some(([msg]) => /Restart Pi/.test(msg))).toBe(true);
     const show = await showReport(captured);
     expect(show).toContain("in effect now: search = brave, fetch = (not registered)");
     expect(show).toContain("on next load: search = (not registered), fetch = (not registered)");
   });
 
+  it("keeps an answer-only save pending until the next load", async () => {
+    writeConfig({ provider: { search: "brave", fetch: "http" } });
+    const { captured } = registerAndCapture();
+    expect(captured.tools.get("web_answer")).toBeUndefined();
+
+    process.env.XAI_API_KEY = "xai-key";
+    const ctx = createMockCtx({ hasUI: true });
+    // The two older slots keep their config; only the answer slot moves.
+    answerSelects(ctx, "Brave", "Built-in HTTP", "Grok");
+    inputMock(ctx).mockResolvedValue("xai-key");
+    await captured.commands.get("webbox")?.handler("config", ctx as never);
+
+    // A new tool cannot register into a running load, so this one needs a restart…
+    expect(notifyMessages(ctx).some(([msg]) => /Restart Pi/.test(msg))).toBe(true);
+    const show = await showReport(captured);
+    expect(show).toContain("answer provider: grok (source: config)");
+    // …and until then the report names the answer slot as pending, not as live.
+    expect(show).toContain("on next load: search = brave, fetch = http, answer = grok");
+    expect(show).toContain(
+      "in effect now: search = brave, fetch = http, answer = (not registered)",
+    );
+  });
+
   it("re-registers web_search when the save keeps the tool set", async () => {
     const { pi, captured } = registerAndCapture();
     const before = (pi.registerTool as Mock).mock.calls.length;
     const ctx = createMockCtx({ hasUI: true });
-    answerSelects(ctx, "Tavily", "Built-in HTTP");
+    answerSelects(ctx, "Tavily", "Built-in HTTP", "(disabled)");
     inputMock(ctx).mockResolvedValueOnce("k");
     await captured.commands.get("webbox")?.handler("config", ctx as never);
 
@@ -584,7 +610,7 @@ describe("/webbox command", () => {
     const { pi, captured } = registerAndCapture();
     const before = (pi.registerTool as Mock).mock.calls.length;
     const ctx = createMockCtx({ hasUI: true });
-    answerSelects(ctx, "Brave", "Tavily");
+    answerSelects(ctx, "Brave", "Tavily", "(disabled)");
     inputMock(ctx).mockResolvedValueOnce("").mockResolvedValueOnce("k");
     await captured.commands.get("webbox")?.handler("config", ctx as never);
 
@@ -600,7 +626,7 @@ describe("/webbox command", () => {
   it("applies a same-set save to the running session, including web_fetch", async () => {
     const { pi, captured } = registerAndCapture();
     const ctx = createMockCtx({ hasUI: true });
-    answerSelects(ctx, "Brave", "Tavily");
+    answerSelects(ctx, "Brave", "Tavily", "(disabled)");
     inputMock(ctx).mockResolvedValueOnce("brave-key").mockResolvedValueOnce("tavily-key");
     const before = (pi.registerTool as Mock).mock.calls.length;
     await captured.commands.get("webbox")?.handler("config", ctx as never);
@@ -624,7 +650,7 @@ describe("/webbox command", () => {
     try {
       const { captured } = registerAndCapture();
       const ctx = createMockCtx({ hasUI: true });
-      answerSelects(ctx, "Brave", "(disabled)");
+      answerSelects(ctx, "Brave", "(disabled)", "(disabled)");
       inputMock(ctx).mockResolvedValueOnce("new-key");
       await captured.commands.get("webbox")?.handler("config", ctx as never);
 
@@ -652,13 +678,13 @@ describe("/webbox command — self-hosted declarations", () => {
   it("prompts the URL only, and persists it", async () => {
     const { captured } = registerAndCapture();
     const ctx = createMockCtx({ hasUI: true });
-    answerSelects(ctx, "SearXNG", "(disabled)");
+    answerSelects(ctx, "SearXNG", "(disabled)", "(disabled)");
     const inputs = inputMock(ctx);
     inputs.mockResolvedValueOnce("http://my-searx:8080");
     await captured.commands.get("webbox")?.handler("config", ctx as never);
 
     expect(readConfig()).toMatchObject({
-      provider: { search: "searxng", fetch: null },
+      provider: { search: "searxng", fetch: null, answer: null },
       baseUrls: { searxng: "http://my-searx:8080" },
     });
     expect(inputs.mock.calls).toHaveLength(1);
@@ -668,11 +694,11 @@ describe("/webbox command — self-hosted declarations", () => {
   it("empty URL input keeps the default and writes no URL", async () => {
     const { captured } = registerAndCapture();
     const ctx = createMockCtx({ hasUI: true });
-    answerSelects(ctx, "SearXNG", "(disabled)");
+    answerSelects(ctx, "SearXNG", "(disabled)", "(disabled)");
     inputMock(ctx).mockResolvedValueOnce("");
     await captured.commands.get("webbox")?.handler("config", ctx as never);
     const saved = readConfig();
-    expect(saved.provider).toEqual({ search: "searxng", fetch: null });
+    expect(saved.provider).toEqual({ search: "searxng", fetch: null, answer: null });
     // The declared default is resolved at read time; the file stays clean.
     expect(saved.baseUrls).toBeUndefined();
     expect(saved.apiKeys).toBeUndefined();
@@ -682,7 +708,7 @@ describe("/webbox command — self-hosted declarations", () => {
     writeConfig({ provider: "searxng", baseUrls: { searxng: "http://existing:8080" } });
     const { captured } = registerAndCapture();
     const ctx = createMockCtx({ hasUI: true });
-    answerSelects(ctx, "SearXNG", "(disabled)");
+    answerSelects(ctx, "SearXNG", "(disabled)", "(disabled)");
     inputMock(ctx).mockResolvedValueOnce("-");
     await captured.commands.get("webbox")?.handler("config", ctx as never);
     expect(readConfig().baseUrls).toEqual({});
@@ -692,7 +718,7 @@ describe("/webbox command — self-hosted declarations", () => {
     writeConfig({ provider: "brave", otherField: "existing" });
     const { captured } = registerAndCapture();
     const ctx = createMockCtx({ hasUI: true });
-    answerSelects(ctx, "SearXNG", "Brave");
+    answerSelects(ctx, "SearXNG", "Brave", "(disabled)");
     inputMock(ctx).mockResolvedValueOnce(undefined);
     await captured.commands.get("webbox")?.handler("config", ctx as never);
     expect(readConfig()).toMatchObject({ provider: "brave", otherField: "existing" });
@@ -706,7 +732,7 @@ describe("/webbox command — self-hosted declarations", () => {
     });
     const { captured } = registerAndCapture();
     const ctx = createMockCtx({ hasUI: true });
-    answerSelects(ctx, "Firecrawl", "Firecrawl");
+    answerSelects(ctx, "Firecrawl", "Firecrawl", "(disabled)");
     inputMock(ctx).mockResolvedValueOnce("").mockResolvedValueOnce("");
     await captured.commands.get("webbox")?.handler("config", ctx as never);
     const saved = readConfig();
@@ -718,7 +744,7 @@ describe("/webbox command — self-hosted declarations", () => {
     process.env.SEARXNG_URL = "http://env-searx:8080";
     const { captured } = registerAndCapture();
     const ctx = createMockCtx({ hasUI: true });
-    answerSelects(ctx, "SearXNG", "(disabled)");
+    answerSelects(ctx, "SearXNG", "(disabled)", "(disabled)");
     await captured.commands.get("webbox")?.handler("config", ctx as never);
 
     expect(inputMock(ctx).mock.calls).toHaveLength(0);
@@ -731,7 +757,7 @@ describe("/webbox command — self-hosted declarations", () => {
   it("warns that a selected provider is still missing a required field", async () => {
     const { captured } = registerAndCapture();
     const ctx = createMockCtx({ hasUI: true });
-    answerSelects(ctx, "Tavily", "(disabled)");
+    answerSelects(ctx, "Tavily", "(disabled)", "(disabled)");
     inputMock(ctx).mockResolvedValueOnce("");
     await captured.commands.get("webbox")?.handler("config", ctx as never);
 
@@ -743,19 +769,19 @@ describe("/webbox command — self-hosted declarations", () => {
       ),
     ).toBe(true);
     // Still saved: it can be configured later, and the tool names the gap.
-    expect(readConfig().provider).toEqual({ search: "tavily", fetch: null });
+    expect(readConfig().provider).toEqual({ search: "tavily", fetch: null, answer: null });
   });
 
   it("prompts Ollama's URL then optional key, and persists both", async () => {
     const { captured } = registerAndCapture();
     const ctx = createMockCtx({ hasUI: true });
-    answerSelects(ctx, "Ollama", "(disabled)");
+    answerSelects(ctx, "Ollama", "(disabled)", "(disabled)");
     const inputs = inputMock(ctx);
     inputs.mockResolvedValueOnce("http://my-ollama:11434").mockResolvedValueOnce("my-api-key");
     await captured.commands.get("webbox")?.handler("config", ctx as never);
 
     expect(readConfig()).toMatchObject({
-      provider: { search: "ollama", fetch: null },
+      provider: { search: "ollama", fetch: null, answer: null },
       baseUrls: { ollama: "http://my-ollama:11434" },
       apiKeys: { ollama: "my-api-key" },
     });
@@ -765,11 +791,11 @@ describe("/webbox command — self-hosted declarations", () => {
   it("empty Ollama URL input keeps the default and leaves the key unset", async () => {
     const { captured } = registerAndCapture();
     const ctx = createMockCtx({ hasUI: true });
-    answerSelects(ctx, "Ollama", "(disabled)");
+    answerSelects(ctx, "Ollama", "(disabled)", "(disabled)");
     inputMock(ctx).mockResolvedValueOnce("").mockResolvedValueOnce("");
     await captured.commands.get("webbox")?.handler("config", ctx as never);
     const saved = readConfig();
-    expect(saved.provider).toEqual({ search: "ollama", fetch: null });
+    expect(saved.provider).toEqual({ search: "ollama", fetch: null, answer: null });
     expect(saved.baseUrls).toBeUndefined();
     expect(saved.apiKeys).toBeUndefined();
   });
@@ -1103,12 +1129,12 @@ describe("/webbox command — user modules", () => {
 
     const { captured } = registerAndCapture();
     const ctx = createMockCtx({ hasUI: true });
-    answerSelects(ctx, "Proto", "Ctor");
+    answerSelects(ctx, "Proto", "Ctor", "(disabled)");
     inputMock(ctx).mockResolvedValueOnce("proto-key").mockResolvedValueOnce("ctor-key");
     await captured.commands.get("webbox")?.handler("config", ctx as never);
 
     const saved = readConfig();
-    expect(saved.provider).toEqual({ search: "__proto__", fetch: "constructor" });
+    expect(saved.provider).toEqual({ search: "__proto__", fetch: "constructor", answer: null });
     const apiKeys = saved.apiKeys ?? {};
     expect(Object.hasOwn(apiKeys, "__proto__")).toBe(true);
     expect(Object.getOwnPropertyDescriptor(apiKeys, "__proto__")?.value).toBe("proto-key");
@@ -1125,7 +1151,7 @@ describe("/webbox command — user modules", () => {
     // Clearing writes the file again: the keys must be gone, not turned into null.
     const reloaded = registerAndCapture();
     const clearCtx = createMockCtx({ hasUI: true });
-    answerSelects(clearCtx, "Proto", "Ctor");
+    answerSelects(clearCtx, "Proto", "Ctor", "(disabled)");
     inputMock(clearCtx).mockResolvedValueOnce("-").mockResolvedValueOnce("-");
     await reloaded.captured.commands.get("webbox")?.handler("config", clearCtx as never);
 
@@ -1141,18 +1167,18 @@ describe("/webbox command — user modules", () => {
     const ctx = createMockCtx({ hasUI: true });
     // A search-only module cannot serve the fetch slot, so that slot keeps the
     // built-in HTTP provider.
-    answerSelects(ctx, "Local", "Built-in HTTP");
+    answerSelects(ctx, "Local", "Built-in HTTP", "(disabled)");
     await captured.commands.get("webbox")?.handler("config", ctx as never);
 
     expect(inputMock(ctx).mock.calls).toHaveLength(0);
-    expect(readConfig().provider).toEqual({ search: "local", fetch: "http" });
+    expect(readConfig().provider).toEqual({ search: "local", fetch: "http", answer: null });
   });
 
   it("asks for the one field a module declares, then reports it missing", async () => {
     writeModule("local.js", URL_ONLY);
     const { captured } = registerAndCapture();
     const ctx = createMockCtx({ hasUI: true });
-    answerSelects(ctx, "Local", "(disabled)");
+    answerSelects(ctx, "Local", "(disabled)", "(disabled)");
     inputMock(ctx).mockResolvedValueOnce("");
 
     await captured.commands.get("webbox")?.handler("config", ctx as never);
@@ -1172,7 +1198,7 @@ describe("/webbox command — user modules", () => {
     writeConfig({ otherField: "existing" });
     const { captured } = registerAndCapture();
     const ctx = createMockCtx({ hasUI: true });
-    answerSelects(ctx, "Local", "(disabled)");
+    answerSelects(ctx, "Local", "(disabled)", "(disabled)");
     inputMock(ctx).mockResolvedValueOnce("file:///etc/passwd");
 
     await captured.commands.get("webbox")?.handler("config", ctx as never);
@@ -1187,7 +1213,7 @@ describe("/webbox command — user modules", () => {
     writeModule("local.js", URL_ONLY);
     const { captured } = registerAndCapture();
     const ctx = createMockCtx({ hasUI: true });
-    answerSelects(ctx, "Local", "(disabled)");
+    answerSelects(ctx, "Local", "(disabled)", "(disabled)");
     inputMock(ctx).mockResolvedValueOnce("http://local.test:9000");
 
     await captured.commands.get("webbox")?.handler("config", ctx as never);
@@ -1202,7 +1228,7 @@ describe("/webbox command — user modules", () => {
     const ctx = createMockCtx({ hasUI: true });
     // The fetch slot keeps the built-in HTTP provider, so the fetch URL this
     // module declares is not what is being set up.
-    answerSelects(ctx, "Local", "Built-in HTTP");
+    answerSelects(ctx, "Local", "Built-in HTTP", "(disabled)");
     inputMock(ctx).mockResolvedValueOnce("http://search.test:9000");
 
     await captured.commands.get("webbox")?.handler("config", ctx as never);
@@ -1221,7 +1247,7 @@ describe("/webbox command — user modules", () => {
     const ctx = createMockCtx({ hasUI: true });
     // Both halves are required with no default, and the module is used for both
     // slots, so the report has two requirements to tell apart.
-    answerSelects(ctx, "Local", "Local");
+    answerSelects(ctx, "Local", "Local", "(disabled)");
     // Empty answers keep nothing, so both halves stay unset.
     inputMock(ctx).mockResolvedValue("");
     await captured.commands.get("webbox")?.handler("config", ctx as never);
@@ -1239,7 +1265,7 @@ describe("/webbox command — user modules", () => {
     writeConfig({ baseUrls: { local: "http://shared.test:9000" } });
     const { captured } = registerAndCapture();
     const ctx = createMockCtx({ hasUI: true });
-    answerSelects(ctx, "Local", "Local");
+    answerSelects(ctx, "Local", "Local", "(disabled)");
     inputMock(ctx).mockResolvedValueOnce("http://search.test:9000").mockResolvedValueOnce("");
     await captured.commands.get("webbox")?.handler("config", ctx as never);
 
@@ -1253,7 +1279,7 @@ describe("/webbox command — user modules", () => {
     writeConfig({ baseUrls: { local: "http://shared.test:9000" } });
     const { captured } = registerAndCapture();
     const ctx = createMockCtx({ hasUI: true });
-    answerSelects(ctx, "Local", "Local");
+    answerSelects(ctx, "Local", "Local", "(disabled)");
     inputMock(ctx).mockResolvedValueOnce("-").mockResolvedValueOnce("");
     await captured.commands.get("webbox")?.handler("config", ctx as never);
 
@@ -1265,7 +1291,7 @@ describe("/webbox command — user modules", () => {
     const ctx = createMockCtx({ hasUI: true });
     // Jina declares two URLs; the search slot is the only one choosing it, so
     // the reader is never asked for.
-    answerSelects(ctx, "Jina", "(disabled)");
+    answerSelects(ctx, "Jina", "(disabled)", "(disabled)");
     inputMock(ctx)
       .mockResolvedValueOnce("http://search.test:9000")
       .mockResolvedValueOnce("jina-key");
@@ -1284,7 +1310,7 @@ describe("/webbox command — user modules", () => {
     try {
       const { captured } = registerAndCapture();
       const ctx = createMockCtx({ hasUI: true });
-      answerSelects(ctx, "Local", "(disabled)");
+      answerSelects(ctx, "Local", "(disabled)", "(disabled)");
       await captured.commands.get("webbox")?.handler("config", ctx as never);
 
       expect(inputMock(ctx).mock.calls).toHaveLength(0);

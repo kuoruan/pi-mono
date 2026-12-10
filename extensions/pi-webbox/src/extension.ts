@@ -20,6 +20,7 @@ import { registerWebSearchConfigCommand } from "#src/commands/webbox.ts";
 import { readConfig } from "#src/config/config.ts";
 import { createInterceptorChain, type InterceptorChain } from "#src/fetch/interceptors/index.ts";
 import { createSession } from "#src/session.ts";
+import { registerWebAnswerTool } from "#src/tools/web-answer.ts";
 import { registerWebFetchTool } from "#src/tools/web-fetch.ts";
 import { registerWebSearchTool } from "#src/tools/web-search.ts";
 
@@ -76,10 +77,12 @@ export function registerWebTools(pi: ExtensionAPI, opts?: RegisterOptions): void
   // One tool per resolved slot. A slot is enabled unless the config disables it
   // with an explicit `null` or names a provider that cannot serve it; the
   // defaults (`brave` for search, `http` for fetch) mean a config with no
-  // `provider` key registers both. `/webbox` is registered in every
-  // configuration — including `{ search: null, fetch: null }`, where it is the
-  // only way back.
+  // `provider` key registers both. The answer slot has no default, so
+  // `web_answer` exists only when the config names a provider for it. `/webbox`
+  // is registered in every configuration — including one with every slot off,
+  // where it is the only way back.
   registerWebSearchTool(pi, session);
   registerWebFetchTool(pi, session);
+  registerWebAnswerTool(pi, session);
   registerWebSearchConfigCommand(pi, session);
 }

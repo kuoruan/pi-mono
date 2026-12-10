@@ -225,8 +225,13 @@ describe("loadProviderModules — skips and diagnostics", () => {
     ["not-an-object", "nope", /not an object/],
     ["no-name", { label: "x", search: () => {} }, /name must be a non-empty string/],
     ["no-label", { name: "x", search: () => {} }, /label must be a non-empty string/],
-    ["no-capability", { name: "x", label: "X" }, /must implement search, fetch, or both/],
+    [
+      "no-capability",
+      { name: "x", label: "X" },
+      /must implement at least one of search, fetch, answer/,
+    ],
     ["bad-search", { name: "x", label: "X", search: 1 }, /search must be a function/],
+    ["bad-answer", { name: "x", label: "X", answer: 1 }, /answer must be a function/],
     [
       "bad-connection",
       { name: "x", label: "X", connection: 1, search: () => {} },
@@ -571,11 +576,116 @@ describe("CustomProvider — capability types", () => {
       fetch: async () => ({ text: "" }),
     };
 
+    const answering: CustomProvider = {
+      name: "z",
+      label: "Z",
+      answer: async () => ({ answer: "", citations: [] }),
+      search: async () => ({ query: "", results: [] }),
+    };
+
+    expect(answering.name).toBe("z");
     expect(both.name).toBe("y");
     expect(await search.search("q", { maxResults: 1, creds: {} })).toEqual({
       query: "q",
       results: [],
     });
+  });
+});
+
+/**
+ * Loads one module through the injected importer.
+ *
+ * @param exported - The module's default export.
+ * @returns The catalog the loader produced.
+ */
+function loadAnswerModule(exported: unknown) {
+  writeModules(["answering.ts"]);
+  return loadProviderModules({
+    builtin: [],
+    importModule: importFrom({ "answering.ts": { default: exported } }),
+  });
+}
+
+describe("a module that answers", () => {
+  it("declares the answer capability and nothing else", () => {
+    const catalog = loadAnswerModule({
+      name: "answering",
+      label: "Answering",
+      answer: async () => ({ answer: "a", citations: [] }),
+    });
+    expect(catalog.metas[0]?.capabilities).toEqual({
+      search: false,
+      fetch: false,
+      answer: true,
+    });
+  });
+
+  it("builds an adapter with answer only, so no other tool can pick it", () => {
+    const adapter = loadAnswerModule({
+      name: "answering",
+      label: "Answering",
+      answer: async () => ({ answer: "a", citations: [] }),
+    }).metas[0]?.create({});
+    expect(adapter && "search" in adapter).toBe(false);
+    expect(adapter && "fetch" in adapter).toBe(false);
+    expect(adapter && "answer" in adapter).toBe(true);
+  });
+
+  it("carries search and answer together", async () => {
+    const catalog = loadAnswerModule({
+      name: "answering",
+      label: "Answering",
+      search: async (query: string) => ({ query, results: [] }),
+      answer: async () => ({ answer: "a", citations: [] }),
+    });
+    expect(catalog.metas[0]?.capabilities).toEqual({
+      search: true,
+      fetch: false,
+      answer: true,
+    });
+  });
+
+  it("hands the module this call's credentials", async () => {
+    const seen: unknown[] = [];
+    const adapter = loadAnswerModule({
+      name: "answering",
+      label: "Answering",
+      connection: { apiKey: { required: true, env: ["ANSWERING_KEY"] } },
+      answer: async (query: string, context: { creds: unknown }) => {
+        seen.push({ query, creds: context.creds });
+        return { answer: query, citations: [] };
+      },
+    }).metas[0]?.create({ apiKey: "secret" });
+    if (!adapter || !("answer" in adapter)) throw new Error("expected an answer adapter");
+
+    await adapter.answer("q", {});
+    expect(seen).toEqual([{ query: "q", creds: { apiKey: "secret", baseUrl: undefined } }]);
+  });
+
+  it("rejects an answer the tool cannot render", async () => {
+    const adapter = loadAnswerModule({
+      name: "answering",
+      label: "Answering",
+      answer: async () => ({ answer: "a", citations: "x" }),
+    }).metas[0]?.create({});
+    if (!adapter || !("answer" in adapter)) throw new Error("expected an answer adapter");
+
+    await expect(adapter.answer("q", {})).rejects.toThrow(
+      'Provider "answering" returned an invalid answer response (citations is not an array)',
+    );
+  });
+
+  it("names the citation field that is wrong", async () => {
+    const adapter = loadAnswerModule({
+      name: "answering",
+      label: "Answering",
+      answer: async () => ({ answer: "a", citations: [{ title: "t" }] }),
+    }).metas[0]?.create({});
+    if (!adapter || !("answer" in adapter)) throw new Error("expected an answer adapter");
+
+    await expect(adapter.answer("q", {})).rejects.toThrow(
+      'Provider "answering" returned an invalid answer response (citations[0].url is not a string)',
+    );
   });
 });
 

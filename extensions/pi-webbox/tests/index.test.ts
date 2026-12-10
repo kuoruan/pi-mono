@@ -850,7 +850,7 @@ describe("web_fetch.execute — provider fetch", () => {
     );
     const { captured } = registerAndCapture();
     const ctx = createMockCtx({ hasUI: true });
-    answerSelects(ctx, "Brave", "Tavily");
+    answerSelects(ctx, "Brave", "Tavily", "(disabled)");
     ctx.ui.input.mockResolvedValueOnce("brave-key");
     ctx.ui.input.mockResolvedValueOnce("tavily-key");
     await captured.commands.get("webbox")?.handler("config", ctx as never);

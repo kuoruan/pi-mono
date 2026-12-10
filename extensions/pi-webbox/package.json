@@ -1,7 +1,7 @@
 {
   "name": "pi-webbox",
   "version": "0.1.0",
-  "description": "Web search and fetch for Pi with pluggable search providers — fork of @juicesharp/rpiv-web-tools",
+  "description": "Web search, fetch and grounded answers for Pi with pluggable providers — fork of @juicesharp/rpiv-web-tools",
   "keywords": [
     "brave",
     "exa",

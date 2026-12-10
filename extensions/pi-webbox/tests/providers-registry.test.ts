@@ -50,6 +50,8 @@ const EXPECTED_ORDER = [
   "baidu",
   "doubao",
   "minimax",
+  "grok",
+  "gemini",
   // The plain-HTTP fetch provider, last: it is the default fetch slot, not a
   // search backend, so it must not disturb the search order above.
   "http",
@@ -90,6 +92,8 @@ describe("BUILTIN_PROVIDERS — the built-in catalog", () => {
       baidu: "QIANFAN_API_KEY",
       doubao: "DOUBAO_API_KEY",
       minimax: "MINIMAX_CODE_PLAN_KEY",
+      grok: "XAI_API_KEY",
+      gemini: "GEMINI_API_KEY",
     });
   });
 
@@ -161,6 +165,8 @@ describe("BUILTIN_PROVIDERS — the built-in catalog", () => {
       baidu: true,
       doubao: true,
       minimax: true,
+      grok: true,
+      gemini: true,
     });
   });
 });
@@ -257,6 +263,9 @@ describe("capability — declared metadata and the adapter agree", () => {
     "http",
   ];
 
+  // The providers whose endpoint is a grounded answer rather than result rows.
+  const ANSWER_CAPABLE = ["grok", "gemini"];
+
   it("exposes fetch() exactly where the metadata declares it", () => {
     for (const meta of BUILTIN_PROVIDERS) {
       const provider = buildProvider(CATALOG, meta.name, { apiKey: "k" });
@@ -277,10 +286,29 @@ describe("capability — declared metadata and the adapter agree", () => {
     const declared = BUILTIN_PROVIDERS.filter((meta) => meta.capabilities.search).map(
       (meta) => meta.name,
     );
-    expect(declared).toEqual(EXPECTED_ORDER.filter((name) => name !== "http"));
+    // Every provider except the fetch-only one and the two answer-only ones.
+    expect(declared).toEqual(
+      EXPECTED_ORDER.filter((name) => name !== "http" && !ANSWER_CAPABLE.includes(name)),
+    );
     for (const meta of BUILTIN_PROVIDERS) {
       const provider = buildProvider(CATALOG, meta.name, { apiKey: "k" });
       expect("search" in provider).toBe(meta.capabilities.search);
+    }
+  });
+
+  it("exposes answer() exactly where the metadata declares it", () => {
+    for (const meta of BUILTIN_PROVIDERS) {
+      const provider = buildProvider(CATALOG, meta.name, { apiKey: "k" });
+      const available = ANSWER_CAPABLE.includes(meta.name);
+      expect({
+        name: meta.name,
+        declared: meta.capabilities.answer ?? false,
+        actual: "answer" in provider,
+      }).toEqual({
+        name: meta.name,
+        declared: available,
+        actual: available,
+      });
     }
   });
 });

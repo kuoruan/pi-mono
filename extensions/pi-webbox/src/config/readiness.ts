@@ -199,7 +199,10 @@ export function missingRequirementMessage(
     if (requirement.problem) {
       return `a valid http(s) base URL${requirement.tool ? ` for ${requirement.tool}` : ""}`;
     }
-    const what = requirement.field === "apiKey" ? "an API key" : `a ${scope}base URL`;
+    // The scope is a word in the sentence, so its article has to agree with it:
+    // "an answer base URL", "a search base URL".
+    const article = /^[aeiou]/i.test(scope) ? "an" : "a";
+    const what = requirement.field === "apiKey" ? "an API key" : `${article} ${scope}base URL`;
     const where = requirement.env.length > 0 ? ` (set ${requirement.env.join(" or ")})` : "";
     return `${what}${where}`;
   };

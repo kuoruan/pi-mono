@@ -10,7 +10,8 @@ import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { Value } from "typebox/value";
 
 import { loadJsonFile, saveJsonFile } from "./json-file.ts";
-import { salvageConfig, type WebToolsConfig, WebToolsConfigSchema } from "./schema.ts";
+import { salvageConfig } from "./salvage.ts";
+import { type WebToolsConfig, WebToolsConfigSchema } from "./schema.ts";
 
 /**
  * Name of the directory this extension owns inside the agent dir. Short name,

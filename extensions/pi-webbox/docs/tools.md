@@ -1,6 +1,6 @@
 # Tool reference
 
-Complete parameter schemas, result envelopes, and failure modes for the two tools `pi-webbox` registers: `web_search` and `web_fetch`.
+Complete parameter schemas, result envelopes, and failure modes for the tools `pi-webbox` registers: `web_search` and `web_fetch`, plus `web_answer`, which exists only when the config enables it.
 
 ## `web_search`
 
@@ -167,3 +167,52 @@ Only the `http` provider (and a module's `fetchPage()` delegation) retrieves a U
 - the content type is outside the text allowlist — `text/*`, the `+json` / `+xml` suffixes, and the known textual `application/*` types. `image/`, `video/`, `audio/` and `application/pdf` are refused as examples.
 
 Extraction providers additionally throw on an empty body or a vendor-level failure (for example Firecrawl `success: false`, Tavily `failed_results`).
+
+## `web_answer`
+
+Registered as tool name `web_answer`, label `Web Answer`, and only when `provider.answer` names a provider — a config written before this tool existed registers nothing new. The provider searches the web on your behalf and returns a synthesized answer with the sources it cites; a module under `~/.pi/agent/webbox/providers/` can serve it like the built-in `grok` and `gemini` do.
+
+### Parameters
+
+```ts
+web_answer({
+  query: string, // required — the full question, not keywords
+});
+```
+
+There is no `max_results` and no per-call `provider`: the vendor decides how many sources to consult, and the slot decides who answers.
+
+### Result
+
+```ts
+{
+  content: [{ type: "text", text: string }], // the answer, then "**Sources:**" and one
+                                             // "- [title](url)" line per citation, then a
+                                             // line saying the answer is vendor synthesis
+  details: {
+    query: string,
+    backend: string,                         // the provider that answered
+    citationCount: number,
+    citations?: Array<{ url: string, title?: string }>,
+  }
+}
+```
+
+Citations are deduplicated by URL, in the order the vendor returned them, and a citation without a title is rendered as its bare URL. Gemini's `title` is the page's title. xAI documents Grok's as the citation's label — the number matching the inline `[[N]](url)` link in the answer text — and it is used as-is when the vendor sends it as a string, so a Sources line can read `- [2](https://…)`; a numeric or missing label renders as the bare URL. When the vendor cites nothing, the body says `(no sources cited)` rather than implying the answer is sourced.
+
+An empty answer is a result, not an error: `No answer returned for "<query>".` with `citationCount: 0`. Vendors phrase refusals differently, so the envelope reports that nothing came back instead of classifying why.
+
+### Cost and trust
+
+Each call is a model call at the vendor, billed by the vendor, with the model this extension pins — `grok-4.7` for Grok and `gemini-4-hydrogen` for Gemini. Changing either takes an extension update; the model is not selectable per call and cannot be set in the config. The answer is unverified synthesis over pages the model chose, so it is input to check against the citations, not a fact the tool has established. The text content says so in its closing line.
+
+Gemini's citations are Google's `vertexaisearch.cloud.google.com` redirect links. Google's terms forbid shortening or resolving them, so they are returned exactly as received; following one is what reaches the page. Grok returns the cited URLs directly.
+
+### Throws
+
+| Condition                    | Message shape                                                                                  |
+| ---------------------------- | ---------------------------------------------------------------------------------------------- |
+| Declared field is missing    | `Provider "gemini" needs an API key (set GEMINI_API_KEY). Run /webbox config to configure it.` |
+| Provider API returns non-2xx | `Grok Answer API error (500)`, `Gemini Answer API error (401)` — label, kind, status           |
+
+A failing answer never falls back to another answer provider or to `web_search`: a paid call that failed is reported, not quietly retried elsewhere.

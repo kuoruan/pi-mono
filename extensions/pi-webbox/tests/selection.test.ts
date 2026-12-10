@@ -69,8 +69,7 @@ const FETCH_ONLY: ProviderMeta = {
   }),
 };
 
-const slot = (config: WebToolsConfig, tool: "search" | "fetch") =>
-  resolveSlot(catalog, config, tool);
+const slot = (config: WebToolsConfig, tool: ProviderTool) => resolveSlot(catalog, config, tool);
 
 const enabled = (config: WebToolsConfig) => {
   const scope = resolveToolScope(catalog, config);
@@ -137,15 +136,22 @@ describe("resolveSlot — defaults and the two forms", () => {
     });
   });
 
-  it("disables only an explicit null", () => {
+  it("disables only an explicit null, and says which null it was", () => {
     expect(slot({ provider: { search: null } }, "search")).toEqual({
       kind: "disabled",
+      reason: "null",
     });
     expect(slot({ provider: { search: null } }, "fetch")).toMatchObject({
       provider: { name: "http", source: "default" },
     });
     expect(slot({ provider: { search: null, fetch: null } }, "fetch")).toEqual({
       kind: "disabled",
+      reason: "null",
+    });
+    // Nothing named it and it has no default: off, but not because anyone asked.
+    expect(slot({ provider: { search: "brave" } }, "answer")).toEqual({
+      kind: "disabled",
+      reason: "unset",
     });
   });
 
@@ -954,7 +960,7 @@ describe("providerStatus", () => {
     ]);
   });
 
-  it("reports the resolved scope for both tools, including the default and the disabled state", () => {
+  it("reports every resolved slot, including the defaults and the disabled state", () => {
     const { scope } = providerStatus(catalog, { provider: { fetch: "exa" } });
     expect(scope).toEqual({
       search: {
@@ -962,12 +968,32 @@ describe("providerStatus", () => {
         provider: { name: "brave", source: "default" },
       },
       fetch: { kind: "provider", provider: { name: "exa", source: "config" } },
+      // An answer spends a model call, so it is off until the config names one.
+      answer: { kind: "disabled", reason: "unset" },
     });
-    const disabled = providerStatus(catalog, { provider: { search: null, fetch: null } });
-    expect([disabled.scope.search.kind, disabled.scope.fetch.kind]).toEqual([
-      "disabled",
-      "disabled",
-    ]);
+    const disabled = providerStatus(catalog, {
+      provider: { search: null, fetch: null, answer: null },
+    });
+    expect([
+      disabled.scope.search.kind,
+      disabled.scope.fetch.kind,
+      disabled.scope.answer.kind,
+    ]).toEqual(["disabled", "disabled", "disabled"]);
+  });
+
+  it("resolves the answer slot only when the config names one", () => {
+    const shared = providerStatus(catalog, { provider: "grok" });
+    expect(shared.scope.answer).toEqual({ kind: "disabled", reason: "unset" });
+    const named = providerStatus(catalog, { provider: { answer: "grok" } });
+    expect(named.scope.answer).toEqual({
+      kind: "provider",
+      provider: { name: "grok", source: "config" },
+    });
+    const cannot = providerStatus(catalog, { provider: { answer: "brave" } });
+    expect(cannot.scope.answer).toEqual({
+      kind: "invalid",
+      problem: 'Provider "brave" cannot answer',
+    });
   });
 
   it("reports one row per provider that declares a connection, with its base URL source", () => {
@@ -994,6 +1020,8 @@ describe("providerStatus", () => {
       "baidu",
       "doubao",
       "minimax",
+      "grok",
+      "gemini",
     ]);
     expect(providers.find((row) => row.name === "searxng")?.baseUrls).toEqual([
       { value: { value: SEARXNG_DEFAULT_URL, source: "default" } },

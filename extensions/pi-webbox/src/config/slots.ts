@@ -14,11 +14,11 @@ import { DEFAULT_PROVIDER_NAMES } from "#src/constants.ts";
 
 import type { WebToolsConfig } from "./schema.ts";
 
-/** Which tool is enabled at load; the resolved slots, one entry per tool. */
-export interface ToolScope {
-  search: SlotResolution;
-  fetch: SlotResolution;
-}
+/**
+ * Which tool is enabled at load: the resolved slots, one entry per capability.
+ * Answers cost a model call, so that slot is the one with no default.
+ */
+export type ToolScope = Record<ProviderTool, SlotResolution>;
 
 /** The provider a call would use, and which tier decided it. */
 export type ActiveProvider =
@@ -29,12 +29,14 @@ export type ActiveProvider =
 /**
  * One slot, resolved: what serves it, or why nothing does.
  *
- * `disabled` is an explicit `null` in the config. `invalid` is a name the
- * catalog does not know or one without this slot's capability — reported, never
- * silently replaced, and never fatal to the other slot or to `/webbox`.
+ * `disabled` says why nothing serves the slot — `null` is an explicit `null` in
+ * the config, `unset` a slot with no default that neither form named (the answer
+ * slot). `invalid` is a name the catalog does not know or one without this
+ * slot's capability — reported, never silently replaced, and never fatal to the
+ * other slots or to `/webbox`.
  */
 export type SlotResolution =
-  | { kind: "disabled" }
+  | { kind: "disabled"; reason: "null" | "unset" }
   | { kind: "provider"; provider: ActiveProvider }
   | { kind: "invalid"; problem: string };
 
@@ -64,6 +66,13 @@ type SlotInput =
   | { form: "slot"; value: string | null | undefined };
 
 /**
+ * The slots the shared `provider: "<name>"` form speaks for. An answer spends a
+ * model call, so it takes its own slot: a config written for search and fetch
+ * never starts paying for one (ADR 0006).
+ */
+const SHARED_FORM_TOOLS: readonly ProviderTool[] = ["search", "fetch"];
+
+/**
  * Reads the `provider` key for one slot. The one place the shape is decoded.
  *
  * @param config - The parsed config.
@@ -82,35 +91,40 @@ function slotInput(config: WebToolsConfig, tool: ProviderTool): SlotInput {
 /**
  * The value the config file holds for one slot, as written.
  *
- * A shared choice answers for both slots, so `/webbox` shows the same name in
- * each; the object form answers per slot, with `null` kept as the explicit
+ * A shared choice answers for the slots it speaks for (`SHARED_FORM_TOOLS`), so
+ * `/webbox` shows the same name in each of those and nothing for the answer
+ * slot; the object form answers per slot, with `null` kept as the explicit
  * "disabled" rather than read as "absent".
  *
  * @param config - The parsed config.
  * @param tool - The slot to read.
- * @returns The trimmed name, `null` for "disabled", or `undefined` for "absent".
+ * @returns The trimmed name, `null` for "disabled", or `undefined` for "unset".
  */
 export function storedSlotValue(
   config: WebToolsConfig,
   tool: ProviderTool,
 ): string | null | undefined {
   const input = slotInput(config, tool);
-  if (input.form === "shared") return input.name ? input.name : undefined;
+  if (input.form === "shared") {
+    return SHARED_FORM_TOOLS.includes(tool) && input.name ? input.name : undefined;
+  }
   return input.value;
 }
 
 /**
  * Resolves one slot (ADR 0002).
  *
- * A string config is a shared choice: both slots take the name, and the fetch
- * slot falls back to the built-in HTTP provider when the shared provider cannot
- * fetch — at selection time, before any request, because that is the only
+ * A string config is a shared choice: `SHARED_FORM_TOOLS` take the name, and the
+ * fetch slot falls back to the built-in HTTP provider when the shared provider
+ * cannot fetch — at selection time, before any request, because that is the only
  * capability gap a string cannot express per slot. In the object form each slot
  * is its own choice: omitted means the slot's default, `null` means the tool is
  * not registered, and a name that cannot serve the slot is an error.
  *
  * @param catalog - The providers this session loaded, for capability lookup.
  * @param config - The parsed config.
+ *   The answer slot has neither a default nor a shared choice: only a per-slot
+ *   `answer` enables it (ADR 0006).
  * @param tool - The slot to resolve.
  * @returns The slot's provider, or why it has none.
  */
@@ -119,13 +133,14 @@ export function resolveSlot(
   config: WebToolsConfig,
   tool: ProviderTool,
 ): SlotResolution {
-  const defaultSlot = (): SlotResolution => ({
-    kind: "provider",
-    provider: { name: DEFAULT_PROVIDER_NAMES[tool], source: "default" },
-  });
+  const defaultSlot = (): SlotResolution =>
+    tool === "answer"
+      ? { kind: "disabled", reason: "unset" }
+      : { kind: "provider", provider: { name: DEFAULT_PROVIDER_NAMES[tool], source: "default" } };
 
   const input = slotInput(config, tool);
   if (input.form === "shared") {
+    if (!SHARED_FORM_TOOLS.includes(tool)) return { kind: "disabled", reason: "unset" };
     const shared = input.name;
     if (!shared) return defaultSlot();
     const meta = findProvider(catalog, shared);
@@ -147,7 +162,7 @@ export function resolveSlot(
   }
 
   const value = input.value;
-  if (value === null) return { kind: "disabled" };
+  if (value === null) return { kind: "disabled", reason: "null" };
   if (value === undefined) return defaultSlot();
 
   const meta = findProvider(catalog, value);
@@ -159,8 +174,8 @@ export function resolveSlot(
 }
 
 /**
- * Both slots, resolved — the load-time decision. A slot error leaves its tool
- * unregistered without affecting the other slot, and `/webbox` is registered
+ * Every slot, resolved — the load-time decision. A slot error leaves its tool
+ * unregistered without affecting the other slots, and `/webbox` is registered
  * regardless.
  *
  * @param catalog - The providers this session loaded.
@@ -171,6 +186,7 @@ export function resolveToolScope(catalog: ProviderCatalog, config: WebToolsConfi
   return {
     search: resolveSlot(catalog, config, "search"),
     fetch: resolveSlot(catalog, config, "fetch"),
+    answer: resolveSlot(catalog, config, "answer"),
   };
 }
 

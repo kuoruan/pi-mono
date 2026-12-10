@@ -93,11 +93,11 @@ describe("pi-webbox guidance overrides", () => {
     writeConfig({ guidance: { search: { promptSnippet: "Custom" } } });
     const { captured } = registerAndCapture();
     const ctx = createMockCtx({ hasUI: true });
-    answerSelects(ctx, "Brave", "Built-in HTTP");
+    answerSelects(ctx, "Brave", "Built-in HTTP", "(disabled)");
     ctx.ui.input.mockResolvedValueOnce("new-api-key").mockResolvedValueOnce("");
     await captured.commands.get("webbox")?.handler("config", ctx as never);
     const saved = JSON.parse(readFileSync(CONFIG_PATH, "utf-8"));
-    expect(saved.provider).toEqual({ search: "brave", fetch: "http" });
+    expect(saved.provider).toEqual({ search: "brave", fetch: "http", answer: null });
     expect(saved.apiKeys).toEqual({ brave: "new-api-key" });
     expect(saved.guidance).toEqual({ search: { promptSnippet: "Custom" } });
   });

@@ -10,6 +10,31 @@ export interface SearchResponse {
   results: SearchResult[];
 }
 
+/** A source an answer cites: the URL, and its title when the vendor supplies one. */
+export interface AnswerCitation {
+  url: string;
+  /** What the vendor called the source; absent when it only cites the URL. */
+  title?: string;
+}
+
+/**
+ * What a grounded answer call returns: the synthesized text and the sources it
+ * cites. There is no snippet — the vendor returns an answer, not result rows.
+ */
+export interface AnswerResponse {
+  answer: string;
+  citations: AnswerCitation[];
+}
+
+/**
+ * What an answer call passes, apart from the query. There is no result count:
+ * how many sources an answer cites is the vendor's decision, not the caller's.
+ */
+export interface AnswerContext {
+  /** Cancellation from the tool call. */
+  signal?: AbortSignal;
+}
+
 export interface FetchResponse {
   text: string;
   title?: string;
@@ -55,8 +80,11 @@ export interface ApiKeyDeclaration {
   env?: readonly string[];
 }
 
-/** The two tools a provider can serve, and the keys a base URL can be split by. */
-export type ProviderTool = "search" | "fetch";
+/**
+ * The three capabilities a provider can serve: each is one slot, one tool, and
+ * one scope a base URL can be declared and configured for.
+ */
+export type ProviderTool = "search" | "fetch" | "answer";
 
 export interface BaseUrlDeclaration {
   /** Whether the provider cannot work without a base URL. */
@@ -68,18 +96,19 @@ export interface BaseUrlDeclaration {
 }
 
 /**
- * A base URL per capability, for a provider whose two endpoints are separate
+ * A base URL per capability, for a provider whose endpoints are separate
  * instances. A capability left out declares no URL of its own — its endpoint is
  * the vendor's, fixed in the adapter.
  */
 export interface BaseUrlsByCapability {
   search?: BaseUrlDeclaration;
   fetch?: BaseUrlDeclaration;
+  answer?: BaseUrlDeclaration;
 }
 
 /**
- * One declaration for both capabilities, or one each. The single-object form is
- * the shorthand: whatever it declares is used by search and fetch alike.
+ * One declaration for every capability, or one each. The single-object form is
+ * the shorthand: whatever it declares is used by search, fetch and answer alike.
  */
 export type BaseUrlSpec = BaseUrlDeclaration | BaseUrlsByCapability;
 
@@ -151,12 +180,30 @@ export interface FetchProvider {
   fetch(url: string, format: FetchFormat, context: FetchContext): Promise<FetchResponse>;
 }
 
+/**
+ * A provider that answers a question from live web results. Its output is the
+ * vendor's synthesized text plus the sources it cites, which is why it is not a
+ * `SearchProvider`: there are no result rows to normalise.
+ */
+export interface AnswerProvider {
+  readonly name: string;
+  readonly label: string;
+  /**
+   * Answers the query through the provider's own endpoint.
+   *
+   * @param query - The question to answer, as one self-contained sentence.
+   * @param context - The call parameters (cancellation).
+   * @returns The answer text and the sources it cites.
+   */
+  answer(query: string, context: AnswerContext): Promise<AnswerResponse>;
+}
+
 export type FullProvider = SearchProvider & FetchProvider;
 
 // What `create` may hand back: a search-only or fetch-only adapter. The caller
 // narrows on the capability it needs (`"fetch" in provider`); a full provider
 // is a `SearchProvider` that also satisfies `FetchProvider`.
-export type ProviderAdapter = SearchProvider | FetchProvider;
+export type ProviderAdapter = SearchProvider | FetchProvider | AnswerProvider;
 
 /**
  * What a user module's `search` receives, on top of `SearchContext`: the
@@ -211,6 +258,15 @@ export interface CustomFetchContext extends FetchContext {
   fetchPage(options?: FetchPageOptions): Promise<FetchResponse>;
 }
 
+/**
+ * What a module's `answer` receives, on top of `AnswerContext`: the credentials
+ * this call resolved, in the same form a module's `search` and `fetch` get them.
+ */
+export interface CustomAnswerContext extends AnswerContext {
+  /** This call's credentials, in their documented form. */
+  creds: ProviderCredentials;
+}
+
 export interface SearchCapableProvider extends ProviderModuleMeta {
   /**
    * Runs a search through this provider.
@@ -221,6 +277,7 @@ export interface SearchCapableProvider extends ProviderModuleMeta {
    */
   search(query: string, context: CustomSearchContext): Promise<SearchResponse>;
   fetch?(url: string, format: FetchFormat, context: CustomFetchContext): Promise<FetchResponse>;
+  answer?(query: string, context: CustomAnswerContext): Promise<AnswerResponse>;
 }
 
 export interface FetchCapableProvider extends ProviderModuleMeta {
@@ -234,13 +291,33 @@ export interface FetchCapableProvider extends ProviderModuleMeta {
    */
   fetch(url: string, format: FetchFormat, context: CustomFetchContext): Promise<FetchResponse>;
   search?(query: string, context: CustomSearchContext): Promise<SearchResponse>;
+  answer?(query: string, context: CustomAnswerContext): Promise<AnswerResponse>;
+}
+
+/**
+ * A module that answers a question from live web results. The module calls its
+ * own endpoint and returns the synthesized text with the sources it cites; the
+ * tool reports it as an answer, not as result rows.
+ */
+export interface AnswerCapableProvider extends ProviderModuleMeta {
+  /**
+   * Answers the query through this provider's own endpoint.
+   *
+   * @param query - The question to answer, as one self-contained sentence.
+   * @param context - The call parameters plus this call's credentials.
+   * @returns The answer text and the sources it cites.
+   */
+  answer(query: string, context: CustomAnswerContext): Promise<AnswerResponse>;
+  search?(query: string, context: CustomSearchContext): Promise<SearchResponse>;
+  fetch?(url: string, format: FetchFormat, context: CustomFetchContext): Promise<FetchResponse>;
 }
 
 // The shape a module under `<agent-dir>/webbox/providers/` default-exports. It
-// implements capabilities, not roles: a union rather than one object with two
+// implements capabilities, not roles: a union rather than one object with three
 // optional methods, so "at least one capability" is a type error to break, the
-// same rule `validateProviderModule` enforces for JavaScript modules.
-export type CustomProvider = SearchCapableProvider | FetchCapableProvider;
+// same rule `validateProviderModule` enforces for JavaScript modules. The other
+// two methods are optional on each variant, so one module can serve several.
+export type CustomProvider = SearchCapableProvider | FetchCapableProvider | AnswerCapableProvider;
 
 /**
  * Types a provider module's default export. Identity at runtime — the value is
@@ -290,10 +367,15 @@ export interface ProviderCatalog {
   readonly diagnostics: readonly ProviderDiagnostic[];
 }
 
-/** Which of the two requests a provider can run. */
+/**
+ * Which requests a provider can run. `answer` is optional because most providers
+ * do not answer: absent means "no", so a provider that only searches keeps
+ * declaring the same two fields.
+ */
 export interface ProviderCapability {
   readonly search: boolean;
   readonly fetch: boolean;
+  readonly answer?: boolean;
 }
 
 /** What one load lends every adapter it builds; nothing here is provider-specific. */

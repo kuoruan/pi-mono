@@ -14,6 +14,10 @@ import { describe, expect, it } from "vitest";
 import {
   createInterceptorChain,
   defineProvider,
+  type AnswerCitation,
+  type AnswerContext,
+  type AnswerResponse,
+  type CustomAnswerContext,
   type CustomFetchContext,
   type CustomProvider,
   type CustomSearchContext,
@@ -21,6 +25,7 @@ import {
   type FetchFormat,
   type FetchPageOptions,
   type FetchResponse,
+  type GitHubInterceptor,
   type InterceptorChain,
   type PageFetcher,
   type PageRequestOptions,
@@ -72,11 +77,23 @@ describe("the package's public surface", () => {
       creds: credentials,
       fetchPage: async (options?: FetchPageOptions) => ({ text: options?.url ?? "own URL" }),
     };
+    const citation: AnswerCitation = { url: "https://example.com", title: "Example" };
+    const answerResponse: AnswerResponse = { answer: "text", citations: [citation] };
+    const baseAnswer: AnswerContext = { signal: baseFetch.signal };
+    const customAnswer: CustomAnswerContext = { ...baseAnswer, creds: credentials };
+    const answering: CustomProvider = defineProvider({
+      name: "answering",
+      label: "Answering",
+      async answer(_query: string, _context: CustomAnswerContext) {
+        return answerResponse;
+      },
+    });
 
     const fetcher: PageFetcher = {
       fetch: async (_url: string, _format: FetchFormat) => fetchResponse,
     };
     const chain: InterceptorChain = createInterceptorChain();
+    const github: GitHubInterceptor | null = chain.github;
     const provider: CustomProvider = defineProvider({
       name: "local",
       label: "Local Search",
@@ -100,5 +117,8 @@ describe("the package's public surface", () => {
     expect(options.pageFetcher).toBe(fetcher);
     expect(options.interceptorChain).toBe(chain);
     expect(requestOptions.signal).toBe(baseFetch.signal);
+    expect(customAnswer.creds).toBe(credentials);
+    expect(answering.name).toBe("answering");
+    expect(github).toBeNull();
   });
 });

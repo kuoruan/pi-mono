@@ -54,7 +54,7 @@ async function saveSlots(
   keyPrompts: number,
 ): Promise<string[]> {
   const ctx = createMockCtx({ hasUI: true });
-  answerSelects(ctx, search, fetch);
+  answerSelects(ctx, search, fetch, "(disabled)");
   skipKeyPrompts(ctx, keyPrompts);
   const notify = ctx.ui.notify;
   await captured.commands.get("webbox")?.handler("config", ctx as never);
@@ -278,7 +278,7 @@ describe("loadProviderModules — jiti", () => {
     const { pi, captured } = createMockPi();
     registerWebTools(pi);
     const ctx = createMockCtx({ hasUI: true });
-    answerSelects(ctx, "Twin", "(disabled)");
+    answerSelects(ctx, "Twin", "(disabled)", "(disabled)");
     await captured.commands.get("webbox")?.handler("config", ctx as never);
 
     // Both rows share one display name, so the picker disambiguates them by
@@ -305,7 +305,7 @@ describe("loadProviderModules — jiti", () => {
     registerWebTools(pi);
     const ctx = createMockCtx({ hasUI: true });
     const select = ctx.ui.select;
-    answerSelects(ctx, "Brave", undefined);
+    answerSelects(ctx, "Brave", undefined, "(disabled)");
     await captured.commands.get("webbox")?.handler("config", ctx as never);
 
     const searchLabels = select.mock.calls[0][1] as string[];

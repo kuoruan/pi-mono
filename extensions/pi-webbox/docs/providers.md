@@ -2,7 +2,7 @@
 
 The providers `pi-webbox` ships with, what each one needs, and the exact order in which the provider for each slot, its API key, and its base URL are resolved.
 
-## The twenty-one built-in providers
+## The twenty-three built-in providers
 
 Each tool has its own provider. Configuring one slot never discards the other providers' keys — they are stored per provider under `apiKeys.<name>`.
 
@@ -28,7 +28,11 @@ Each tool has its own provider. Configuring one slot never discards the other pr
 | Baidu (Qianfan) | `baidu`         | `QIANFAN_API_KEY`                              | [cloud.baidu.com/doc/qianfan-api](https://cloud.baidu.com/doc/qianfan-api/s/Wmbq4z7e5)                     | search only                                    |
 | Doubao          | `doubao`        | `DOUBAO_API_KEY`                               | [volcengine.com/docs/networked-search](https://docs.volcengine.com/docs/networked-search/networked-search) | search only                                    |
 | MiniMax         | `minimax`       | `MINIMAX_CODE_PLAN_KEY` (or `MINIMAX_API_KEY`) | [platform.minimax.io](https://platform.minimax.io)                                                         | search only                                    |
+| Grok            | `grok`          | `XAI_API_KEY`                                  | [docs.x.ai](https://docs.x.ai)                                                                             | answer only                                    |
+| Gemini          | `gemini`        | `GEMINI_API_KEY`                               | [ai.google.dev](https://ai.google.dev/gemini-api/docs/google-search)                                       | answer only                                    |
 | Built-in HTTP   | `http`          | —                                              | —                                                                                                          | fetch only                                     |
+
+Grok and Gemini answer; they return neither result rows nor page content. Both declare a key and no base URL — their endpoints are fixed — so `baseUrls` has nothing to resolve for them. The capability itself is configured like the other two: a provider that does declare a URL for `answer` is resolved, prompted and reported exactly as it is for `search` and `fetch`. The answer slot is off unless the config names one of them, which is what registers `web_answer`.
 
 `http` takes no connection at all: it is the built-in plain-HTTP fetch provider (HTTP → text, Markdown or the raw body, as `format` asks), the fetch slot's default, and what a shared string falls back to when the shared provider cannot fetch. It is never offered for the search slot.
 
@@ -42,7 +46,7 @@ Kimi and Z.AI each declare a base URL because both platforms serve the same tool
 
 MiniMax's search endpoint takes a Token Plan credential (`MINIMAX_CODE_PLAN_KEY`), not necessarily an ordinary model API key.
 
-Jina's declaration is per capability, one URL per service: `JINA_SEARCH_URL` for `web_search` and `JINA_READER_URL` for `web_fetch`, each with its own declared default, both listed in [configuration.md](configuration.md#environment-variables). Each half reads only its own URL, so pointing one at another host leaves the other where it was. A provider whose endpoints share an instance declares a single object instead, which covers both tools.
+Jina's declaration is per capability, one URL per service: `JINA_SEARCH_URL` for `web_search` and `JINA_READER_URL` for `web_fetch`, each with its own declared default, both listed in [configuration.md](configuration.md#environment-variables). Each half reads only its own URL, so pointing one at another host leaves the other where it was. A provider whose endpoints share an instance declares a single object instead, which covers every capability it serves.
 
 What each provider needs is declared once, next to it, as a `connection`; the resolver, the `/webbox config` prompts, the picker markers, `/webbox status` and the pre-call check all read that declaration. A provider that declares no API key never receives one, and a provider that declares no base URL is never asked for one.
 
@@ -51,9 +55,10 @@ What each provider needs is declared once, next to it, as a `connection`; the re
 `provider` in the config file has two shapes with different jobs (see [ADR 0002](adr/0002-provider-selection-and-dispatch.md)):
 
 ```jsonc
-{ "provider": "exa" }                       // shared choice: Exa searches AND fetches
+{ "provider": "exa" }                       // shared choice: Exa searches AND fetches (never answers)
 { "provider": { "search": "brave",
-                "fetch": "tavily" } }       // per slot: exactly these two
+                "fetch": "tavily",
+                "answer": "grok" } }     // per slot: exactly these three
 
 { "provider": { "search": "brave" } }       // fetch slot keeps its default (`http`)
 { "provider": { "search": "brave",
@@ -62,13 +67,13 @@ What each provider needs is declared once, next to it, as a `connection`; the re
 
 Three concepts stay separate:
 
-- **The slot** decides whether a tool exists. `search` registers `web_search`, `fetch` registers `web_fetch`.
-- **The provider** decides who executes. A name must have that slot's capability: search-capable for `search`, fetch-capable for `fetch`.
+- **The slot** decides whether a tool exists. `search` registers `web_search`, `fetch` registers `web_fetch`, `answer` registers `web_answer`.
+- **The provider** decides who executes. A name must have that slot's capability: search-capable for `search`, fetch-capable for `fetch`, answer-capable for `answer`.
 - **`CustomFetchContext.fetchPage()`** lets a provider module run a page through the plain-HTTP pipeline without changing the selection. A module calling _its own_ API uses `globalThis.fetch` — the extension injects no HTTP client.
 
 ### The string form: a shared choice
 
-`"exa"` means Exa for both tools. If the shared provider cannot fetch (Brave, Perplexity, SearXNG), the fetch slot resolves to the built-in `http` provider — decided at selection time, before any request, and `/webbox status` reports it as `source: fallback`. Nothing else falls back:
+`"exa"` means Exa for the two slots the string speaks for, search and fetch. If the shared provider cannot fetch (Brave, Perplexity, SearXNG), the fetch slot resolves to the built-in `http` provider — decided at selection time, before any request, and `/webbox status` reports it as `source: fallback`. Nothing else falls back:
 
 - an unknown name is a slot error;
 - a shared provider that cannot search (the built-in `http`) is a search-slot error while the fetch slot still uses it;
@@ -76,23 +81,25 @@ Three concepts stay separate:
 
 ### The object form: one choice per slot
 
-| Field                                          | Meaning                                                   |
-| ---------------------------------------------- | --------------------------------------------------------- |
-| omitted                                        | that slot's default: `search` → `brave`, `fetch` → `http` |
-| `null`                                         | the tool is not registered at all                         |
-| a name with the capability                     | that provider serves the slot                             |
-| a name that is unknown or lacks the capability | a slot error: reported, that tool not registered          |
+| Field                                          | Meaning                                                                   |
+| ---------------------------------------------- | ------------------------------------------------------------------------- |
+| omitted                                        | that slot's default: `search` → `brave`, `fetch` → `http`, `answer` → off |
+| `null`                                         | the tool is not registered at all                                         |
+| a name with the capability                     | that provider serves the slot                                             |
+| a name that is unknown or lacks the capability | a slot error: reported, that tool not registered                          |
 
-Only an explicit `null` disables a tool; `{}`, a blank string and a missing `provider` key all mean "both tools on their defaults". Both slots can be disabled: `{ "search": null, "fetch": null }` registers neither tool, and `/webbox` remains the way back (it is always registered).
+The string form is a search-and-fetch choice only: answering spends a model call at the vendor, so nothing but an explicit `provider.answer` enables it. A shared `"grok"` therefore registers no `web_answer`, and a shared name that cannot search is still just a search-slot error.
 
-A slot error is reported by `/webbox status` as `invalid (<reason>)` and does not affect the other slot:
+Only an explicit `null` disables a tool; `{}`, a blank string and a missing `provider` key all mean "each slot on its default". Every slot can be disabled: `{ "search": null, "fetch": null, "answer": null }` registers no tool but `/webbox`, which is always registered.
+
+A slot error is reported by `/webbox status` as `invalid (<reason>)` and does not affect the other slots:
 
 - `Unknown provider: "bravo"`
 - `Provider "brave" cannot fetch`
 
 Explicitly naming a provider that lacks the slot's capability is never silently substituted: only the string form's shared choice does that, because the string cannot express two different answers.
 
-A legal string the catalog cannot serve and a wrongly typed field fail at different layers. The first is a slot resolution — `invalid (<reason>)` in `/webbox status`, that tool not registered, the other slot untouched. Only the second reaches the config schema, which drops the whole `provider` key, so both tools come back on their defaults (`{ "search": 123 }` is a typo, not a request to disable `web_search`).
+A legal string the catalog cannot serve and a wrongly typed field fail at different layers. The first is a slot resolution — `invalid (<reason>)` in `/webbox status`, that tool not registered, the other slots untouched. Only the second reaches the config schema, which drops the whole `provider` key, so every slot falls back — `search` to `brave`, `fetch` to `http`, and `answer` to off, since it has no default (`{ "search": 123 }` is a typo, not a request to disable `web_search`).
 
 For `web_search`, the per-call `provider` parameter is the last tier:
 
@@ -102,7 +109,7 @@ For `web_search`, the per-call `provider` parameter is the last tier:
 
 `web_fetch` has no per-call parameter: it always uses the `fetch` slot.
 
-`/webbox status` prints one line per slot with its source — `config`, `default`, `fallback` (naming what it fell back from), `disabled` or `invalid` — so you can see what is configured. The model-facing `web_search` schema uses the same resolution and labels its provider as the default; it exposes only search-capable providers that are set up, and it always includes the provider this session bound to `web_search` even when it is not ready — a missing key has to surface as an error from the tool that needs it, not as a silently narrower enum. SearXNG and Ollama are offered out of the box: their declarations are satisfied without setup.
+`/webbox status` prints one line per slot — `search`, `fetch`, `answer` — with its source — `config`, `default`, `fallback` (naming what it fell back from), `disabled` or `invalid` — so you can see what is configured. The model-facing `web_search` schema uses the same resolution and labels its provider as the default; it exposes only search-capable providers that are set up, and it always includes the provider this session bound to `web_search` even when it is not ready — a missing key has to surface as an error from the tool that needs it, not as a silently narrower enum. SearXNG and Ollama are offered out of the box: their declarations are satisfied without setup.
 
 An unknown per-call name throws:
 

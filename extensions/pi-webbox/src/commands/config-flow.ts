@@ -31,12 +31,20 @@ import {
 } from "#src/config/readiness.ts";
 import type { WebToolsConfig } from "#src/config/schema.ts";
 import { resolveSlot, resolveToolScope, storedSlotValue } from "#src/config/slots.ts";
+import { PROVIDER_TOOLS } from "#src/constants.ts";
 import type { WebboxSession } from "#src/session.ts";
 import { sessionChange } from "#src/session.ts";
 import { isHttpUrl } from "#src/support/url.ts";
 
 const CONFIG_PATH = getConfigPath();
 const DISABLED_CHOICE = "(disabled)";
+// One prompt per slot, and each one says what the choice does. The answer slot
+// carries the warning because it is the one that spends a model call.
+const SLOT_TITLES: Record<ProviderTool, string> = {
+  search: "Search provider",
+  fetch: "Fetch provider",
+  answer: "Answer provider (off unless chosen)",
+};
 
 /** What the flow produced: a config to save, a cancellation, or a refusal. */
 export type SetupOutcome =
@@ -45,7 +53,7 @@ export type SetupOutcome =
   | { kind: "failed"; message: string };
 
 /**
- * Runs the whole picker: both slots, then each picked provider's fields.
+ * Runs the whole picker: every slot, then each picked provider's fields.
  *
  * Cancelling is `cancelled`, not "unchanged": the caller decides what to say.
  * A provider named in the file that this session does not have is `failed` with
@@ -65,16 +73,17 @@ export async function runProviderSetup(
   if (!search) return { kind: "cancelled" };
   const fetch = await chooseSlot(ctx, session, "fetch", current);
   if (!fetch) return { kind: "cancelled" };
+  const answer = await chooseSlot(ctx, session, "answer", current);
+  if (!answer) return { kind: "cancelled" };
+  const picks = { search, fetch, answer } satisfies Record<ProviderTool, SlotChoice>;
 
   const draft: WebToolsConfig = { ...current };
-  // A provider picked for both slots is set up once, and its prompts cover the
-  // capabilities it was picked for: a URL declared for `fetch` is not asked for
-  // when only `search` chose the provider.
+  // A provider picked for several slots is set up once, and its prompts cover
+  // the capabilities it was picked for: a URL declared for `fetch` is not asked
+  // for when only `search` chose the provider.
   const picked = new Map<string, Set<ProviderTool>>();
-  for (const [tool, pick] of [
-    ["search", search],
-    ["fetch", fetch],
-  ] as const) {
+  for (const tool of PROVIDER_TOOLS) {
+    const pick = picks[tool];
     if (pick.name === undefined) continue;
     const tools = picked.get(pick.name) ?? new Set<ProviderTool>();
     tools.add(tool);
@@ -90,15 +99,16 @@ export async function runProviderSetup(
     }
   }
 
-  // Both slots are always written, `null` included: an omitted field means
+  // Every slot is always written, `null` included: an omitted field means
   // "default" (ADR 0002), so leaving one out would not express "disabled".
   // A broken slot the user did not fix keeps the value that broke it, so
   // pressing Enter never turns a reported error into a silent `null`.
   const next: WebToolsConfig = {
     ...draft,
     provider: {
-      search: search.keep ?? search.name ?? null,
-      fetch: fetch.keep ?? fetch.name ?? null,
+      search: picks.search.keep ?? picks.search.name ?? null,
+      fetch: picks.fetch.keep ?? picks.fetch.name ?? null,
+      answer: picks.answer.keep ?? picks.answer.name ?? null,
     },
   };
 
@@ -108,7 +118,7 @@ export async function runProviderSetup(
   return {
     kind: "saved",
     config: next,
-    message: describeSelection(session, { search, fetch }),
+    message: describeSelection(session, picks),
     toolsChanged,
   };
 }
@@ -174,9 +184,8 @@ async function chooseSlot(
       entries.push({ name: meta.name, label: slotLabel(session, meta, current, tool) });
   }
 
-  const title = tool === "search" ? "Search provider" : "Fetch provider";
   const labels = disambiguate(entries);
-  const selected = await ctx.ui.select(title, labels, {});
+  const selected = await ctx.ui.select(SLOT_TITLES[tool], labels, {});
   if (selected === undefined || selected === null) return undefined;
 
   // An unlisted answer means the prompt and the picker disagree; treat it as a
@@ -303,7 +312,7 @@ async function collectProviderSetup(
     draft.baseUrls = writeField(draft.baseUrls ?? {}, value);
   };
 
-  // One declaration covers both tools, or one per capability: a split provider
+  // One declaration covers every capability, or one per capability: a split provider
   // is asked once per URL it declares, and each answer is stored under the
   // capability that will use it.
   const spec = connection.baseUrl;
@@ -314,7 +323,7 @@ async function collectProviderSetup(
     writeBaseUrl(applyBaseUrlEdit(configuredBaseUrlEntry(draft, meta.name), spec, tool, value));
   };
 
-  // One prompt per declared URL. The shorthand answers the same for both tools,
+  // One prompt per declared URL. The shorthand answers the same for every capability,
   // so it is asked once; a split declaration is asked per capability the chosen
   // slots actually use.
   const prompts = baseUrlScopes(spec).filter((scope) => scope === undefined || slots.has(scope));
@@ -397,16 +406,16 @@ async function collectProviderSetup(
 }
 
 /**
- * The success message: both slots, so "fetch is now off" is visible without
+ * The success message: every slot, so "fetch is now off" is visible without
  * reading the file.
  *
  * @param session - The session, for the display labels.
- * @param picks - The two slot choices.
+ * @param picks - The choice made for each slot.
  * @returns One line naming what was selected.
  */
 function describeSelection(
   session: WebboxSession,
-  picks: { search: SlotChoice; fetch: SlotChoice },
+  picks: Record<ProviderTool, SlotChoice>,
 ): string {
   // Three outcomes, not two: a kept error is neither a provider nor a disabled
   // tool, and saying "disabled" here would contradict the file and `/webbox status`.
@@ -415,5 +424,6 @@ function describeSelection(
     if (pick.name === undefined) return "disabled";
     return findProvider(session.catalog, pick.name)?.label ?? pick.name;
   };
-  return `Saved: search = ${label(picks.search)}, fetch = ${label(picks.fetch)} to ${CONFIG_PATH}`;
+  const parts = PROVIDER_TOOLS.map((tool) => `${tool} = ${label(picks[tool])}`);
+  return `Saved: ${parts.join(", ")} to ${CONFIG_PATH}`;
 }

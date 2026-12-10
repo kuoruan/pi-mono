@@ -217,13 +217,14 @@ describe("config round-trip with all providers", () => {
     const ctx = createMockCtx({ hasUI: true });
     ctx.ui.select
       .mockResolvedValueOnce("Firecrawl (configured)")
-      .mockResolvedValueOnce("Built-in HTTP (configured)");
+      .mockResolvedValueOnce("Built-in HTTP (configured)")
+      .mockResolvedValueOnce("(disabled)");
     // Firecrawl declares a base URL, and the URL is asked for before the key:
     // an empty answer keeps the declared default.
     ctx.ui.input.mockResolvedValueOnce("").mockResolvedValueOnce("new-firecrawl-key");
     await captured.commands.get("webbox")?.handler("config", ctx as never);
     const saved = JSON.parse(readFileSync(CONFIG_PATH, "utf-8"));
-    expect(saved.provider).toEqual({ search: "firecrawl", fetch: "http" });
+    expect(saved.provider).toEqual({ search: "firecrawl", fetch: "http", answer: null });
     expect(saved.apiKeys.brave).toBe("brave-key");
     expect(saved.apiKeys.tavily).toBe("tavily-key");
     expect(saved.apiKeys.jina).toBe("jina-key");
@@ -987,7 +988,7 @@ describe("web_search provider schema tracks the configured providers (#204)", ()
 
     const ctx = createMockCtx({ hasUI: true });
     const input = ctx.ui.input;
-    answerSelects(ctx, "Tavily", "Built-in HTTP");
+    answerSelects(ctx, "Tavily", "Built-in HTTP", "(disabled)");
     input.mockResolvedValueOnce("tvly-key").mockResolvedValueOnce("");
     await captured.commands.get("webbox")?.handler("config", ctx as never);
 

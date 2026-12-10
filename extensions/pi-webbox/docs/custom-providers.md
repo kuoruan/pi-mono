@@ -1,6 +1,6 @@
 # Custom providers
 
-Add a search or fetch backend without touching this package: drop a module into `~/.pi/agent/webbox/providers/` and reference its name from `provider` in the config file.
+Add a search, fetch or answer backend without touching this package: drop a module into `~/.pi/agent/webbox/providers/` and reference its name from `provider` in the config file.
 
 ```ts
 // ~/.pi/agent/webbox/providers/local.ts
@@ -33,21 +33,23 @@ The default export is the provider; a CommonJS `module.exports = { … }` counts
 
 ## The contract
 
-| Field                         | Required | Meaning                                                            |
-| ----------------------------- | -------- | ------------------------------------------------------------------ |
-| `name`                        | yes      | The name config and the `web_search` `provider` parameter refer to |
-| `label`                       | yes      | What `/webbox` and `/webbox status` print                          |
-| `connection`                  | no       | What this provider needs, and where it may come from — see below   |
-| `search(query, context)`      | one of   | Returns `{ results: [{ title, url, snippet }] }`                   |
-| `fetch(url, format, context)` | the two  | Returns `{ text, title?, contentType?, contentLength? }`           |
+| Field                         | Required       | Meaning                                                            |
+| ----------------------------- | -------------- | ------------------------------------------------------------------ |
+| `name`                        | yes            | The name config and the `web_search` `provider` parameter refer to |
+| `label`                       | yes            | What `/webbox` and `/webbox status` print                          |
+| `connection`                  | no             | What this provider needs, and where it may come from — see below   |
+| `search(query, context)`      | at least one   | Returns `{ results: [{ title, url, snippet }] }`                   |
+| `fetch(url, format, context)` | of these three | Returns `{ text, title?, contentType?, contentLength? }`           |
+| `answer(query, context)`      |                | Returns `{ answer, citations: [{ url, title? }] }`                 |
 
-Which slots your module can fill follows from which methods it implements: a `search` provider is offered for the search slot, a `fetch` provider for the fetch slot, and implementing both makes it a candidate for either.
+Which slots your module can fill follows from which methods it implements: a `search` provider is offered for the search slot, a `fetch` provider for the fetch slot, an `answer` provider for the answer slot, and implementing several makes it a candidate for each.
 
-`search` and `fetch` take the call's subject first — the query, or the URL and the `format` the model asked for — and one context object last:
+Each method takes the call's subject first — the query, or the URL and the `format` the model asked for — and one context object last:
 
 ```ts
 search(query, { maxResults, signal, creds }): Promise<SearchResponse>
 fetch(url, format, { signal, creds, fetchPage }): Promise<FetchResponse>
+answer(query, { signal, creds }): Promise<AnswerResponse>
 ```
 
 `creds` is `{ apiKey?, baseUrl?, headers? }`, resolved for the capability being built: a call builds your adapter once, for one tool, so `baseUrl` is that tool's endpoint even when you declared a separate one for the other. Both are resolved for that call through the same rules the built-in providers use: the environment variables you declare, then `apiKeys.<name>` / `baseUrls.<name>` in the config file, then a declared default. Your module never reads the config file or the environment itself — that is how `/webbox status` and the tools stay in agreement.
@@ -59,13 +61,14 @@ fetch(url, format, { signal, creds, fetchPage }): Promise<FetchResponse>
 ```ts
 connection?: {
   apiKey?: { required: boolean; env?: readonly string[] };
-  // One declaration for both tools, or one per capability when your endpoints
+  // One declaration for every capability, or one per capability when your endpoints
   // are separate instances.
   baseUrl?:
     | { required: boolean; env?: readonly string[]; default?: string }
     | {
         search?: { required: boolean; env?: readonly string[]; default?: string };
         fetch?: { required: boolean; env?: readonly string[]; default?: string };
+        answer?: { required: boolean; env?: readonly string[]; default?: string };
       };
 }
 ```
@@ -73,8 +76,8 @@ connection?: {
 The single-object form is the shorthand and the usual one: an empty `creds.baseUrl` means the declaration gave no URL for the tool being built.
 
 - **Absent field means unsupported.** Without `connection.apiKey` your provider is never prompted for a key and never receives one; without `connection.baseUrl` it is never prompted for a URL and `creds.baseUrl` is `undefined`. The same holds per capability: a `baseUrl.fetch` entry leaves search with `undefined`, and it is never prompted for a search URL.
-- **The capability keys pick the form.** A `search` or `fetch` key makes it a split declaration; without one it is the shared object, and a missing `required` is reported as exactly that. Declaring both is rejected: `connection.baseUrl must not mix a shared declaration with per-capability ones`.
-- **Split the declaration only when the endpoints are different services.** They are prompted, stored (`baseUrls.<name>.fetch`) and reported separately, which is noise for a provider whose two endpoints are the same host. `/webbox config` asks for the capabilities the chosen slots use, while `/webbox status` reports every declared one.
+- **The capability keys pick the form.** A `search`, `fetch` or `answer` key makes it a split declaration; without one it is the shared object, and a missing `required` is reported as exactly that. Declaring both is rejected: `connection.baseUrl must not mix a shared declaration with per-capability ones`.
+- **Split the declaration only when the endpoints are different services.** They are prompted, stored (`baseUrls.<name>.answer`) and reported separately, which is noise for a provider whose endpoints are the same host. `/webbox config` asks for the capabilities the chosen slots use, while `/webbox status` reports every declared one.
 - **`env` is an ordered list.** The first variable holding a non-empty value wins, then the config file, then `default`. Declare several when a vendor renamed its variable; `env` is not a fallback chain in any other sense.
 - **`required: true` is checked before your provider is called**, so a missing key is reported as `Provider "<name>" needs an API key (set KEY_ENV). Run /webbox config to configure it.` instead of an opaque authentication failure.
 - **`default` counts as satisfied.** A provider with a default base URL works with no setup at all.
@@ -142,7 +145,7 @@ Cancellation is always this call's `signal`, so a delegation cannot outlive the 
 
 The search result is checked when your method resolves, before it reaches the tool: `{ results: [...] }` with an array of `{ title, url, snippet }` strings. An empty array is a valid answer — it becomes "No results found". Anything else (a missing `results`, `null`, a wrong type) is a contract error naming your provider and the offending field; the payload is never echoed back. A rejected request is an execution failure and is reported as one — the module's own error message is what surfaces.
 
-Either method alone is a legal provider. One with only `search` is a search provider; one with only `fetch` is a fetch provider. The config must name a provider that has the slot's capability: picking one that does not is a slot error reported by `/webbox status`, and that tool is not registered.
+Any one of the three methods alone is a legal provider: only `search` is a search provider, only `fetch` a fetch provider, only `answer` an answer provider, and a module may implement any combination. The config must name a provider that has the slot's capability: picking one that does not is a slot error reported by `/webbox status`, and that tool is not registered.
 
 `search` and `fetch` are called with your provider object as `this`, so a plain object can read its own fields, and a class instance's prototype methods — private fields included — work as written.
 
@@ -164,7 +167,7 @@ That is deliberate. A replacement would attach the built-in's credentials and se
 - The directory is scanned once, at extension load. `.ts`, `.mts`, `.js` and `.mjs` are imported; `*.d.ts`, dotfiles, `_`-prefixed files and `node_modules` are not. Files load in filename order.
 - Modules are TypeScript compiled at load by `jiti`, the same loader Pi uses for its own extensions, with the module cache off so an edited provider is re-read on the next load.
 - Editing a provider takes effect at the next start; a module you delete stops being registered then too.
-- A module that fails to import, does not export an object, is missing `name` or `label`, implements neither method, or reuses a name that is already taken is **skipped** and recorded. `/webbox status` lists it with the reason; the tools keep working with everything else.
+- A module that fails to import, does not export an object, is missing `name` or `label`, implements no capability, or reuses a name that is already taken is **skipped** and recorded. `/webbox status` lists it with the reason; the tools keep working with everything else.
 
 ```
 Skipped provider modules:
@@ -174,3 +177,5 @@ Skipped provider modules:
 ## Trust
 
 Provider modules run in-process with the same privileges as the extension: they can read files, environment variables and the network. Only put code there that you would run anyway. Nothing in `~/.pi/agent/webbox/` is picked up by Pi's own extension discovery, so this loader is the only path that executes it.
+
+`answer(query, context)` makes the module usable by `web_answer`. It returns `{ answer, citations }` — the same shape the built-in answer providers return, checked the same way — and receives `context.creds`, so a module that declares a key or a base URL is configured exactly like one that searches or fetches. Its `connection` may name `answer` in a per-capability `baseUrl` declaration, which `/webbox config` then prompts for and stores under `baseUrls.<name>.answer`.

@@ -102,6 +102,16 @@ describe("readConfig — per-field schema salvage", () => {
     });
   });
 
+  it("deletes the key a JSON-pointer segment names, not its escaping", () => {
+    // Typebox joins path keys with `/` and does not escape a `/` inside one, so
+    // `a/b` arrives as two segments. Undecoded, the walk stops at a key that is
+    // not there and salvage would throw the whole config away.
+    writeRaw(JSON.stringify({ apiKeys: { "a/b": 1, "c~d": 2 }, otherField: "keep" }));
+    // Both entries go; the now-empty map stays, the way an emptied
+    // `interceptors` object does.
+    expect(readConfig()).toEqual({ apiKeys: {}, otherField: "keep" });
+  });
+
   it("drops a wrong-typed interceptors union field, keeping the rest", () => {
     writeRaw(JSON.stringify({ provider: "brave", interceptors: "nope" }));
     expect(readConfig()).toEqual({ provider: "brave" });

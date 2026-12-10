@@ -21,7 +21,6 @@ import {
 } from "#src/config/readiness.ts";
 import type { WebToolsConfig } from "#src/config/schema.ts";
 import {
-  activeProviderOf,
   isSlotEnabled,
   resolveToolScope,
   type SlotResolution,
@@ -29,13 +28,18 @@ import {
 } from "#src/config/slots.ts";
 import { providerStatus, type ProviderStatusRow } from "#src/config/status.ts";
 import { DEFAULT_PROVIDER_NAMES, GITHUB_TOKEN_ENV_VAR, PROVIDER_TOOLS } from "#src/constants.ts";
-import { sessionChange, type WebboxSession } from "#src/session.ts";
+import {
+  sessionChange,
+  bindingsOf,
+  type SessionProviders,
+  type WebboxSession,
+} from "#src/session.ts";
 import type { ProxySetting } from "#src/support/proxy.ts";
 import { firstEnvVar } from "#src/support/values.ts";
 
 import { SUBCOMMANDS } from "./subcommands.ts";
 
-/** The two config paths, which are not the two tool names. */
+/** The two config paths, which only happen to share names with two tools. */
 type ProxyPath = "api" | "fetch";
 
 const CONFIG_PATH = getConfigPath();
@@ -117,24 +121,14 @@ function describeRequirement(requirement: ProviderRequirement): string {
  *
  * @param session - What this load registered.
  * @param scope - The file as a resolved scope.
- * @returns The lines for both tools and, when it applies, the pending note.
+ * @returns The lines for every slot and, when it applies, the pending note.
  */
 function slotLines(session: WebboxSession, scope: ToolScope): string[] {
   const lines = PROVIDER_TOOLS.map((tool) => `  ${tool} provider: ${describeSlot(scope[tool])}`);
   const change = sessionChange(session, scope);
   if (change.toolsChanged || change.bindingsChanged) {
-    lines.push(
-      `  in effect now: ${describeApplied(session.scope, {
-        search: session.providers.search?.name,
-        fetch: session.providers.fetch?.name,
-      })}`,
-    );
-    lines.push(
-      `  on next load: ${describeApplied(scope, {
-        search: activeProviderOf(scope.search)?.name,
-        fetch: activeProviderOf(scope.fetch)?.name,
-      })}`,
-    );
+    lines.push(`  in effect now: ${describeApplied(session.scope, session.providers)}`);
+    lines.push(`  on next load: ${describeApplied(scope, bindingsOf(scope))}`);
     lines.push("  ↳ restart Pi to apply the change");
   }
   return lines;
@@ -362,23 +356,24 @@ function describeSlot(slot: SlotResolution): string {
       return `${provider.name} (source: ${provider.source})`;
     }
     case "disabled":
-      return "disabled (set to null)";
+      return slot.reason === "null" ? "disabled (set to null)" : "disabled (no default)";
     case "invalid":
       return `invalid (${slot.problem})`;
   }
 }
 
 /**
- * Renders a tool set and its bindings as `search = <provider>, fetch = <provider>`.
+ * Renders a tool set and its bindings as `search = <provider>, fetch = <provider>`,
+ * one entry per capability.
  *
  * @param scope - The slots this set was built from.
  * @param bindings - The provider behind each registered tool.
  * @returns One slot per tool, or `(not registered)` for an absent tool.
  */
-function describeApplied(scope: ToolScope, bindings: { search?: string; fetch?: string }): string {
+function describeApplied(scope: ToolScope, bindings: SessionProviders): string {
   const slot = (tool: ProviderTool) =>
     `${tool} = ${
-      isSlotEnabled(scope[tool]) ? (bindings[tool] ?? "(unbound)") : "(not registered)"
+      isSlotEnabled(scope[tool]) ? (bindings[tool]?.name ?? "(unbound)") : "(not registered)"
     }`;
-  return `${slot("search")}, ${slot("fetch")}`;
+  return PROVIDER_TOOLS.map(slot).join(", ");
 }

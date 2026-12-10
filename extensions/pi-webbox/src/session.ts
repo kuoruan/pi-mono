@@ -14,14 +14,15 @@ import { proxySettingsFor } from "#src/config/proxy.ts";
 import type { WebToolsConfig } from "#src/config/schema.ts";
 import type { ActiveProvider, ToolScope } from "#src/config/slots.ts";
 import { activeProviderOf, isSlotEnabled, resolveToolScope } from "#src/config/slots.ts";
+import { PROVIDER_TOOLS } from "#src/constants.ts";
 import type { InterceptorChain } from "#src/fetch/interceptors/index.ts";
 import { createSystemPageFetcher } from "#src/fetch/page.ts";
 
-/** The provider each registered tool uses, with the tier that decided it. */
-export interface SessionProviders {
-  search?: ActiveProvider;
-  fetch?: ActiveProvider;
-}
+/**
+ * The provider each registered tool uses, with the tier that decided it. Keyed
+ * by capability, so one list defines the slots (`PROVIDER_TOOLS`).
+ */
+export type SessionProviders = Partial<Record<ProviderTool, ActiveProvider>>;
 
 export interface WebboxSession {
   readonly catalog: ProviderCatalog;
@@ -49,8 +50,10 @@ export interface WebboxSession {
  * @param scope - The resolved slots.
  * @returns The provider behind each slot that has one.
  */
-function bindingsOf(scope: ToolScope): SessionProviders {
-  return { search: activeProviderOf(scope.search), fetch: activeProviderOf(scope.fetch) };
+export function bindingsOf(scope: ToolScope): SessionProviders {
+  const bindings: SessionProviders = {};
+  for (const tool of PROVIDER_TOOLS) bindings[tool] = activeProviderOf(scope[tool]);
+  return bindings;
 }
 
 /** What a config, once resolved, would change about the running load. */
@@ -79,10 +82,10 @@ export function sessionChange(session: WebboxSession, next: ToolScope): SessionC
   const moved = (tool: ProviderTool): boolean =>
     isSlotEnabled(next[tool]) && providers[tool]?.name !== session.providers[tool]?.name;
   return {
-    toolsChanged:
-      isSlotEnabled(session.scope.search) !== isSlotEnabled(next.search) ||
-      isSlotEnabled(session.scope.fetch) !== isSlotEnabled(next.fetch),
-    bindingsChanged: moved("search") || moved("fetch"),
+    toolsChanged: PROVIDER_TOOLS.some(
+      (tool) => isSlotEnabled(session.scope[tool]) !== isSlotEnabled(next[tool]),
+    ),
+    bindingsChanged: PROVIDER_TOOLS.some(moved),
   };
 }
 

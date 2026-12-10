@@ -24,9 +24,7 @@ export interface InterceptorChain {
 }
 
 /** What a consumer may opt into. User config still wins (Tier 2 vs Tier 1). */
-export interface BuildInterceptorsOptions {
-  github?: boolean;
-}
+type ConsumerOptIn = { github?: boolean };
 
 /**
  * Builds the chain for one load.
@@ -34,7 +32,7 @@ export interface BuildInterceptorsOptions {
  * @param consumer - The embedder's opt-in; end-user config overrides it.
  * @returns The chain, with the GitHub interceptor when it resolved enabled.
  */
-export function createInterceptorChain(consumer?: BuildInterceptorsOptions): InterceptorChain {
+export function createInterceptorChain(consumer?: ConsumerOptIn): InterceptorChain {
   const resolved = resolveGitHubOptions(readUserGitHubConfig(), consumer?.github);
   const github = resolved.enabled ? new GitHubInterceptor(resolved) : null;
   return {

@@ -8,8 +8,15 @@
 
 import type { ProviderTool } from "#src/catalog/types.ts";
 
-/** Every capability a provider can serve, in the order they are reported and prompted for. */
-export const PROVIDER_TOOLS = ["search", "fetch"] as const satisfies readonly ProviderTool[];
+/**
+ * Every capability a load resolves a slot for, in the order the prompts and
+ * `/webbox status` report them.
+ */
+export const PROVIDER_TOOLS = [
+  "search",
+  "fetch",
+  "answer",
+] as const satisfies readonly ProviderTool[];
 
 /** The provider each slot uses when the config names none. */
 export const DEFAULT_PROVIDER_NAMES = { search: "brave", fetch: "http" } as const;

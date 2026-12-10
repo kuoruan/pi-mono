@@ -19,7 +19,7 @@ import type { WebToolsConfig } from "./schema.ts";
 
 /**
  * The declaration one capability gets. `undefined` names the provider's own
- * declaration, the one a single-object shorthand gives to both tools; a split
+ * declaration, the one a single-object shorthand gives every capability; a split
  * declaration has none, since each URL belongs to a capability.
  *
  * @param spec - The provider's declaration.

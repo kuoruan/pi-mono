@@ -20,7 +20,7 @@ import { HELP_TEXT, SUBCOMMANDS, type SubcommandName, USAGE } from "./subcommand
 
 const CONFIG_PATH = getConfigPath();
 const WEB_TOOLS_COMMAND_NAME = "webbox";
-const UNCHANGED_MESSAGE = "Web search config unchanged";
+const UNCHANGED_MESSAGE = "Web tools config unchanged";
 
 /**
  * The subcommands that only read and print, by the word that selects them.
@@ -50,7 +50,8 @@ function reportFor(action: string): ((c: WebToolsConfig, s: WebboxSession) => st
 
 export function registerWebSearchConfigCommand(pi: ExtensionAPI, session: WebboxSession): void {
   pi.registerCommand(WEB_TOOLS_COMMAND_NAME, {
-    description: "Configure the search and fetch providers used by web_search and web_fetch",
+    description:
+      "Configure the search, fetch and answer providers used by web_search, web_fetch and web_answer",
     // One level of completion: the subcommands themselves. None of them takes an
     // argument, so a second word suggests nothing.
     getArgumentCompletions: (prefix) => {

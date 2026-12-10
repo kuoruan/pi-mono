@@ -10,6 +10,7 @@
 
 import { buildProvider, findProvider, searchableProviderNames } from "#src/catalog/registry.ts";
 import type {
+  AnswerProvider,
   FetchProvider,
   PageFetcher,
   ProviderAdapter,
@@ -128,6 +129,11 @@ export function instantiateProvider(
   config: WebToolsConfig,
   options: InstantiateOptions<"fetch">,
 ): InstantiatedProvider<FetchProvider>;
+export function instantiateProvider(
+  catalog: ProviderCatalog,
+  config: WebToolsConfig,
+  options: InstantiateOptions<"answer">,
+): InstantiatedProvider<AnswerProvider>;
 export function instantiateProvider(
   catalog: ProviderCatalog,
   config: WebToolsConfig,

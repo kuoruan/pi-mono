@@ -24,6 +24,7 @@ import { isHttpUrl } from "#src/support/url.ts";
 import {
   providerMetaFor,
   type LoadedProvider,
+  type ModuleAnswer,
   type ModuleFetch,
   type ModuleSearch,
 } from "./custom/adapt.ts";
@@ -262,27 +263,22 @@ function validateProviderModule(value: unknown): LoadedProvider | string {
   if (fetchEntry !== undefined && typeof fetchEntry !== "function") {
     return "fetch must be a function when set";
   }
-  if (searchEntry === undefined && fetchEntry === undefined) {
-    return "a provider must implement search, fetch, or both";
+  const answerEntry = candidate.answer;
+  if (answerEntry !== undefined && typeof answerEntry !== "function") {
+    return "answer must be a function when set";
+  }
+  if (searchEntry === undefined && fetchEntry === undefined && answerEntry === undefined) {
+    return "a provider must implement at least one of search, fetch, answer";
   }
 
-  const meta = {
+  return {
     name: name.trim(),
     label: label.trim(),
     ...(connection ? { connection } : {}),
+    ...(searchEntry !== undefined ? { search: (searchEntry as ModuleSearch).bind(value) } : {}),
+    ...(fetchEntry !== undefined ? { fetch: (fetchEntry as ModuleFetch).bind(value) } : {}),
+    ...(answerEntry !== undefined ? { answer: (answerEntry as ModuleAnswer).bind(value) } : {}),
   };
-  if (searchEntry !== undefined && fetchEntry !== undefined) {
-    return {
-      ...meta,
-      kind: "both",
-      search: (searchEntry as ModuleSearch).bind(value),
-      fetch: (fetchEntry as ModuleFetch).bind(value),
-    };
-  }
-  if (searchEntry !== undefined) {
-    return { ...meta, kind: "search", search: (searchEntry as ModuleSearch).bind(value) };
-  }
-  return { ...meta, kind: "fetch", fetch: (fetchEntry as ModuleFetch).bind(value) };
 }
 
 /**

@@ -8,11 +8,16 @@
  */
 
 import type {
+  AnswerContext,
+  AnswerProvider,
+  AnswerResponse,
+  CustomAnswerContext,
   CustomFetchContext,
   CustomSearchContext,
   FetchContext,
   FetchFormat,
   FetchPageOptions,
+  FetchProvider,
   FetchResponse,
   PageFetcher,
   ProviderAdapter,
@@ -20,7 +25,9 @@ import type {
   ProviderCredentials,
   ProviderHeaders,
   ProviderMeta,
+  ProviderModuleMeta,
   SearchContext,
+  SearchProvider,
   SearchResponse,
 } from "#src/catalog/types.ts";
 import { systemPageFetcher } from "#src/fetch/page.ts";
@@ -36,14 +43,19 @@ export type ModuleFetch = (
   format: FetchFormat,
   context: CustomFetchContext,
 ) => Promise<FetchResponse>;
+export type ModuleAnswer = (query: string, context: CustomAnswerContext) => Promise<AnswerResponse>;
 
-// Which capabilities a snapshot has, as a union rather than two optional
-// fields: "a module implements at least one" is then a fact the type carries,
-// and building the adapter needs no unreachable fallback.
-export type LoadedCapabilities =
-  | { kind: "search"; search: ModuleSearch }
-  | { kind: "fetch"; fetch: ModuleFetch }
-  | { kind: "both"; search: ModuleSearch; fetch: ModuleFetch };
+/**
+ * Which capabilities a snapshot has. Three optional callbacks rather than a
+ * union of the seven combinations: `validateProviderModule` refuses a module
+ * with none, and each capability is built independently, so an absent one means
+ * only that the adapter will not carry it.
+ */
+export interface LoadedCapabilities {
+  search?: ModuleSearch;
+  fetch?: ModuleFetch;
+  answer?: ModuleAnswer;
+}
 
 export type LoadedProvider = {
   name: string;
@@ -63,9 +75,12 @@ export function providerMetaFor(custom: LoadedProvider): ProviderMeta {
     name: custom.name,
     label: custom.label,
     // Read from the snapshot, not from a built adapter: choosing a provider must
-    // not depend on credentials resolving. `kind` names what is there, so each
-    // flag is "everything except the other capability".
-    capabilities: { search: custom.kind !== "fetch", fetch: custom.kind !== "search" },
+    // not depend on credentials resolving.
+    capabilities: {
+      search: custom.search !== undefined,
+      fetch: custom.fetch !== undefined,
+      answer: custom.answer !== undefined,
+    },
     ...(custom.connection ? { connection: custom.connection } : {}),
     create: (creds, runtime) => adaptProvider(custom, creds, runtime?.pageFetcher),
   };
@@ -149,6 +164,8 @@ function adaptProvider(
   // fetch, `fetchPage` bound to this call's URL, format and signal (ADR 0002).
   const wrapSearch = (run: ModuleSearch) => async (query: string, context: SearchContext) =>
     checkSearchResponse(custom.name, await run(query, { ...context, creds: resolved }));
+  const wrapAnswer = (run: ModuleAnswer) => async (query: string, context: AnswerContext) =>
+    checkAnswerResponse(custom.name, await run(query, { ...context, creds: resolved }));
   const wrapFetch =
     (run: ModuleFetch) => async (url: string, format: FetchFormat, context: FetchContext) =>
       checkFetchResponse(
@@ -160,11 +177,50 @@ function adaptProvider(
         }),
       );
 
-  if (custom.kind === "both") {
-    return { ...base, search: wrapSearch(custom.search), fetch: wrapFetch(custom.fetch) };
+  // Each capability is added only when the module implements it: the caller
+  // narrows on the capability it needs, so a missing method must be missing from
+  // the object rather than a stub that throws. Load validation refused a module
+  // with none, and every present one is wrapped here, so the object matches
+  // whichever adapter members the module declared — the same load-time trust
+  // boundary the response checks below sit on. The draft is typed so a wrapper
+  // that does not match its capability fails to compile; only "at least one of
+  // the three" is left to the load validation, which is what the final assertion
+  // states.
+  const adapter: ProviderModuleMeta & Partial<SearchProvider & FetchProvider & AnswerProvider> = {
+    ...base,
+  };
+  if (custom.search) adapter.search = wrapSearch(custom.search);
+  if (custom.fetch) adapter.fetch = wrapFetch(custom.fetch);
+  if (custom.answer) adapter.answer = wrapAnswer(custom.answer);
+  return adapter as ProviderAdapter;
+}
+
+/**
+ * Rejects an answer the tool cannot render.
+ *
+ * @param providerName - The module that answered, for the message.
+ * @param response - What the module returned.
+ * @returns The response, unchanged.
+ * @throws Error naming the provider and the offending field.
+ */
+function checkAnswerResponse(providerName: string, response: unknown): AnswerResponse {
+  const invalid = (where: string) =>
+    new Error(`Provider "${providerName}" returned an invalid answer response (${where})`);
+  if (typeof response !== "object" || response === null) throw invalid("expected an object");
+  const { answer, citations } = response as Record<string, unknown>;
+  if (typeof answer !== "string") throw invalid("answer is not a string");
+  if (!Array.isArray(citations)) throw invalid("citations is not an array");
+  for (const [index, citation] of citations.entries()) {
+    if (typeof citation !== "object" || citation === null) {
+      throw invalid(`citations[${index}] is not an object`);
+    }
+    const { url, title } = citation as Record<string, unknown>;
+    if (typeof url !== "string") throw invalid(`citations[${index}].url is not a string`);
+    if (title !== undefined && typeof title !== "string") {
+      throw invalid(`citations[${index}].title is not a string`);
+    }
   }
-  if (custom.kind === "search") return { ...base, search: wrapSearch(custom.search) };
-  return { ...base, fetch: wrapFetch(custom.fetch) };
+  return response as AnswerResponse;
 }
 
 /**

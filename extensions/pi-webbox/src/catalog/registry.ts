@@ -16,6 +16,8 @@ import { DOUBAO_PROVIDER_META } from "#src/providers/doubao.ts";
 import { EXA_PROVIDER_META } from "#src/providers/exa.ts";
 import { FASTCRW_PROVIDER_META } from "#src/providers/fastcrw.ts";
 import { FIRECRAWL_PROVIDER_META } from "#src/providers/firecrawl.ts";
+import { GEMINI_PROVIDER_META } from "#src/providers/gemini.ts";
+import { GROK_PROVIDER_META } from "#src/providers/grok.ts";
 import { HTTP_FETCH_PROVIDER_META } from "#src/providers/http.ts";
 import { JINA_PROVIDER_META } from "#src/providers/jina.ts";
 import { KAGI_PROVIDER_META } from "#src/providers/kagi.ts";
@@ -62,6 +64,8 @@ export const BUILTIN_PROVIDERS: readonly ProviderMeta[] = [
   BAIDU_PROVIDER_META,
   DOUBAO_PROVIDER_META,
   MINIMAX_PROVIDER_META,
+  GROK_PROVIDER_META,
+  GEMINI_PROVIDER_META,
   HTTP_FETCH_PROVIDER_META,
 ];
 

@@ -8,7 +8,7 @@ import { fetchViaRoute } from "#src/support/proxy-agents.ts";
 import { routeFor, type ProxySetting } from "#src/support/proxy.ts";
 import { isHttpScheme } from "#src/support/url.ts";
 
-export type ApiKind = "Search" | "Fetch";
+export type ApiKind = "Search" | "Fetch" | "Answer";
 
 /** How much of a failure body a message carries: enough to diagnose, not a page. */
 const MAX_ERROR_BODY_CHARS = 300;

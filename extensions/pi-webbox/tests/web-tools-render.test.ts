@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 
 import { registerWebTools } from "#src/extension.ts";
 
-import { createMockPi, makeTheme } from "./support/index.ts";
+import { createMockPi, makeTheme, registerAndCapture, writeConfig } from "./support/index.ts";
 
 const theme = makeTheme() as unknown as Theme;
 
@@ -15,6 +15,19 @@ function setup() {
   const fetchTool = captured.tools.get("web_fetch");
   if (!search || !fetchTool) throw new Error("tools not registered");
   return { search, fetch: fetchTool };
+}
+
+/**
+ * The answer tool, which only a config naming an answer provider registers.
+ *
+ * @returns The registered `web_answer` tool.
+ */
+function setupAnswer() {
+  process.env.XAI_API_KEY = "xai-key";
+  writeConfig({ provider: { answer: "grok" } });
+  const answer = registerAndCapture().captured.tools.get("web_answer");
+  if (!answer) throw new Error("web_answer not registered");
+  return answer;
 }
 
 /** Pi-tui keeps a `Text`'s content private; the tests read the field to assert it. */
@@ -298,5 +311,49 @@ describe("web_fetch renderResult", () => {
       undefined as never,
     ) as Text;
     expect(rendered(node)).toBe("✓ Fetched");
+  });
+});
+
+describe("web_answer renderCall", () => {
+  it('emits "WebAnswer" label and the quoted question', () => {
+    const answer = setupAnswer();
+    const node = answer.renderCall?.(
+      { query: "who won" } as never,
+      theme,
+      undefined as never,
+    ) as Text;
+    const text = rendered(node);
+    expect(text).toContain("WebAnswer");
+    expect(text).toContain('"who won"');
+  });
+});
+
+describe("web_answer renderResult", () => {
+  it('returns "Asking..." while partial', () => {
+    const answer = setupAnswer();
+    const node = answer.renderResult?.(
+      { content: [], details: { query: "q", backend: "grok", citationCount: 0 } } as never,
+      { isPartial: true } as never,
+      theme,
+      undefined as never,
+    ) as Text;
+    expect(rendered(node)).toContain("Asking...");
+  });
+
+  it("shows the backend and pluralizes the source count", () => {
+    const answer = setupAnswer();
+    const node = (count: number) =>
+      answer.renderResult?.(
+        {
+          content: [],
+          details: { query: "q", backend: "grok", citationCount: count },
+        } as never,
+        {} as never,
+        theme,
+        undefined as never,
+      ) as Text;
+    expect(rendered(node(0))).toContain("✓ answer · grok · 0 sources");
+    expect(rendered(node(1))).toContain("1 source");
+    expect(rendered(node(3))).toContain("3 sources");
   });
 });

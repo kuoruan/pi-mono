@@ -19,6 +19,7 @@ import { registerWebTools, type RegisterOptions } from "#src/extension.ts";
 export { registerWebTools };
 export type { RegisterOptions };
 export { createInterceptorChain, type InterceptorChain } from "#src/fetch/interceptors/index.ts";
+export type { GitHubInterceptor } from "#src/fetch/interceptors/github.ts";
 export type { UrlInterceptor } from "#src/fetch/interceptors/types.ts";
 export type { PageFetcher, PageRequestOptions } from "#src/catalog/types.ts";
 
@@ -26,6 +27,10 @@ export type { PageFetcher, PageRequestOptions } from "#src/catalog/types.ts";
 // methods, context and `connection` declaration are written in.
 export { defineProvider } from "#src/catalog/types.ts";
 export type {
+  AnswerCitation,
+  AnswerContext,
+  AnswerResponse,
+  CustomAnswerContext,
   CustomFetchContext,
   CustomProvider,
   CustomSearchContext,
