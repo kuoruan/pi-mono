@@ -7,18 +7,6 @@
  * published tarball actually contains the modules the entry point imports.
  */
 
-/**
- * Ship-manifest verification helper.
- *
- * Walks a package directory for production `.ts` files and compares them to
- * the `files` array in `package.json`. Used by `ship-manifest.test.ts` files
- * across the monorepo so every published package can prove its npm tarball
- * actually contains the modules it imports at runtime.
- *
- * Replaces the previous copy-pasted `walkProductionTs` helper in three
- * packages with one canonical implementation.
- */
-
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -79,19 +67,17 @@ export function verifyShipManifest(packageDirOrUrl: string): ShipManifestResult 
   const exactFiles = new Set<string>();
   const dirPrefixes: string[] = [];
   for (const entry of declared) {
-    // `!`-prefixed entries are npm negation/exclusion patterns (the
-    // test-file exclusion glob, for instance), not paths on disk — they
-    // carve files OUT of the tarball rather than declaring inclusion, so
-    // they neither cover an on-disk file nor count toward staleness. The
-    // production-`.ts` walk already omits test files, so the common
-    // test-file exclusion has no effect on the `missing` computation.
+    // `!`-prefixed entries are npm exclusion patterns, not paths on disk: they
+    // carve files out of the tarball instead of declaring inclusion, so they
+    // neither cover an on-disk file nor count as stale. The production-`.ts`
+    // walk already omits test files, so the common test-file exclusion changes
+    // nothing here.
     if (entry.startsWith("!")) continue;
-    // Treat trailing-slash entries AND bare directory names that exist on
-    // disk as recursive directory inclusion — matches npm's own `files`
-    // semantics so the test answers "would npm publish actually include this?"
-    // rather than enforcing a stylistic preference. Bare dir names are
-    // normalized to a trailing-slash prefix so a `"load"` entry covers
-    // `load/cache.ts` without spuriously matching a sibling `loader.ts`.
+    // A trailing-slash entry, or a bare name that exists on disk, is a
+    // recursive directory inclusion. That is npm's own `files` semantics, so
+    // the test answers "would npm publish actually include this?" rather than
+    // enforcing a style. Normalizing bare names to a trailing slash keeps a
+    // `"load"` entry from also covering a sibling `loader.ts`.
     if (entry.endsWith("/")) dirPrefixes.push(entry);
     else if (isDirOnDisk(packageDir, entry)) dirPrefixes.push(`${entry}/`);
     else exactFiles.add(entry);
@@ -110,8 +96,8 @@ function isDirOnDisk(packageDir: string, entry: string): boolean {
   try {
     return statSync(resolve(packageDir, entry)).isDirectory();
   } catch {
-    // Entry not present on disk (e.g. an asset/extraneous `files` entry) —
-    // not a directory we can recurse into; the caller treats it as an exact file.
+    // Not on disk (an asset or an extraneous `files` entry), so there is no
+    // directory to recurse into; the caller treats it as an exact file.
     return false;
   }
 }

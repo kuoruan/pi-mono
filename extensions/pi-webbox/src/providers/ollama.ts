@@ -22,12 +22,19 @@ export const OLLAMA_DEFAULT_URL = "http://localhost:11434";
 const OLLAMA_API_KEY_ENV_VAR = "OLLAMA_API_KEY";
 const OLLAMA_HOST_ENV_VAR = "OLLAMA_HOST";
 
-// Ollama API paths — cloud (ollama.com) uses stable /api/... paths,
-// local instances use /api/experimental/... (at least through v0.24).
+// Ollama API paths. Cloud (ollama.com) serves stable /api/... paths; local
+// instances use /api/experimental/... (at least through v0.24).
 const CLOUD_SEARCH_PATH = "/api/web_search";
 const CLOUD_FETCH_PATH = "/api/web_fetch";
 const LOCAL_SEARCH_PATH = "/api/experimental/web_search";
 const LOCAL_FETCH_PATH = "/api/experimental/web_fetch";
+
+// A reachable Ollama can still refuse the call; the hint names the fix. Statuses
+// with nothing specific to say get no hint.
+const STATUS_HINTS: Partial<Record<number, string>> = {
+  401: " (run `ollama signin` to authenticate)",
+  404: " (the Ollama instance may not support web search; ensure you are running a recent version)",
+};
 
 export const OLLAMA_PROVIDER_META: ProviderMeta = {
   name: "ollama",
@@ -175,19 +182,8 @@ export class OllamaProvider extends BaseUrlProvider implements FullProvider {
 
   private async formatError(label: string, res: Response): Promise<Error> {
     const body = await res.text();
-    const hint = hintForStatus(res.status);
     return new Error(
-      `${this.label} ${label} API error (${res.status})${hint}: ${capErrorBody(body)}`,
+      `${this.label} ${label} API error (${res.status})${STATUS_HINTS[res.status] ?? ""}: ${capErrorBody(body)}`,
     );
   }
-}
-
-function hintForStatus(status: number): string {
-  if (status === 401) {
-    return " (run `ollama signin` to authenticate)";
-  }
-  if (status === 404) {
-    return " (the Ollama instance may not support web search; ensure you are running a recent version)";
-  }
-  return "";
 }

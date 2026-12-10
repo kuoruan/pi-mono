@@ -12,7 +12,7 @@
  * `ALL_PROXY` are out of scope, and the docs say so.
  */
 
-import { isHttpScheme, parseUrl } from "./url.ts";
+import { isHttpScheme, normalizeHostname, parseUrl } from "./url.ts";
 import { readEnvVar } from "./values.ts";
 
 /** One path's proxy setting. `invalid` is a config the user has to fix. */
@@ -71,10 +71,7 @@ export function noProxyMatch(url: URL): boolean {
   const list = readEnvVar(NO_PROXY_ENV);
   if (!list) return false;
   // The trailing dot is the same name: `example.com.` is what a FQDN looks like.
-  const host = url.hostname
-    .toLowerCase()
-    .replace(/^\[|\]$/g, "")
-    .replace(/\.$/, "");
+  const host = normalizeHostname(url.hostname).replace(/\.$/, "");
   const port = url.port || (url.protocol === "https:" ? "443" : "80");
 
   for (const raw of list.split(",")) {

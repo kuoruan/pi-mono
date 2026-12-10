@@ -67,7 +67,7 @@ interface FirecrawlScrapeResponse {
  * it returns — and every other format gets its Markdown.
  *
  * @param format - How the caller wants the body represented.
- * @returns The scrape format, and the response field that carries it.
+ * @returns True when the call asks for the page's own HTML.
  */
 function scrapeWantsHtml(format: FetchFormat): boolean {
   return format === "raw";

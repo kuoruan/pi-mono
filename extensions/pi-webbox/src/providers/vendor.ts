@@ -1,10 +1,10 @@
 /**
- * What a vendor-backed adapter shares with the others, and nothing about any
- * one vendor: the API key and request function it is wired with — carrying the
- * configured `api` headers and the `api` proxy setting — and the rule that
- * turns a vendor's rows into `SearchResult`s.
+ * What the vendor-backed adapters share, and nothing about any one vendor: the
+ * API key, the request function they are wired with (carrying the configured
+ * `api` headers and the `api` proxy setting), and the rule that turns a
+ * vendor's rows into `SearchResult`s.
  *
- * A vendor's own wire format, its auth header and its failure hints stay in its
+ * A vendor's wire format, its auth header and its failure hints stay in its
  * adapter file.
  */
 import type { SearchResult } from "#src/catalog/types.ts";

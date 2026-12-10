@@ -1,10 +1,10 @@
 /**
- * The shape both tools return: model-facing text, plus the structured details a
- * renderer or a caller reads.
+ * The shape every tool returns: model-facing text, plus the structured details
+ * a renderer or a caller reads.
  *
  * The host already declares a tool result; this narrows it instead of restating
- * it, so `web_search` and `web_fetch` cannot drift from what the host hands a
- * renderer — and cannot answer with content the model did not ask for.
+ * it, so the three tools cannot drift from what the host hands a renderer — and
+ * cannot answer with content the model did not ask for.
  */
 
 import type { AgentToolResult } from "@earendil-works/pi-coding-agent";

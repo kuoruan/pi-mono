@@ -106,9 +106,9 @@ function renderFetchedContentPreview(details: FetchDetails | undefined, theme: T
   for (const line of preview.lines) {
     text += `\n  ${theme.fg("dim", line)}`;
   }
-  // Two different omissions, and each says what actually happened: the response
-  // was cut short (a file holds the rest), or only this preview is short (the
-  // model already has everything, so sending the reader to a file would lie).
+  // Two different omissions, and each says what happened: the response was cut
+  // short (a file holds the rest), or only the preview is short (the model
+  // already has everything, so pointing at a file would lie).
   if (details?.fullOutputPath) {
     text += `\n  ${theme.fg("warning", `Full content: ${details.fullOutputPath}`)}`;
   } else if (preview.omittedLines > 0) {

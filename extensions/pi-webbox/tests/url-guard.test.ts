@@ -13,9 +13,9 @@ import {
   assertFetchableUrl,
   isBlockedHost,
   isIpLiteral,
-  normalizeHostname,
   parseAndAssertHttpUrl,
 } from "#src/fetch/url-guard.ts";
+import { normalizeHostname } from "#src/support/url.ts";
 
 describe("isBlockedHost — IPv4 literals", () => {
   it.each([

@@ -72,11 +72,10 @@ function deleteAtPath(root: Record<string, unknown>, keys: string[]): boolean {
 }
 
 /**
- * Per-field salvage of a config that fails the whole-schema check: delete only
- * the paths `Value.Errors` names, so one wrong-typed leaf costs that field
- * alone. Deletions are schema-driven and unknown keys report no errors, so the
- * pass-through contract holds. A round that deletes nothing, or a config still
- * failing after the bounded passes, degrades to `{}`.
+ * Deletes only the paths `Value.Errors` names, so one wrong-typed leaf costs
+ * that field alone. Deletions are schema-driven and unknown keys report no
+ * errors, so the pass-through contract holds. A round that deletes nothing, or a
+ * config still failing after the bounded passes, degrades to `{}`.
  *
  * @param raw - The object read from disk.
  * @returns The salvaged config, or `undefined` when it cannot be salvaged.

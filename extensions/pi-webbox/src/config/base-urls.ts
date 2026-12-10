@@ -1,9 +1,9 @@
 /**
  * A provider's `baseUrl` declaration and the `baseUrls` entry that answers it:
  * which capabilities it gives a URL, how that entry is read, and the one rule
- * that writes it back. Read and write live together because they are the same
- * rule seen from two sides — a string is the shorthand for every capability, a
- * per-capability object is only honoured for a split declaration.
+ * that writes it back. Read and write live together because they implement one
+ * rule: a string is the shorthand for every capability, and a per-capability
+ * object is honoured only for a split declaration.
  */
 
 import {
@@ -39,7 +39,7 @@ export function baseUrlDeclarationFor(
  * Which capabilities a declaration gives a base URL to, in tool order.
  *
  * @param spec - The provider's declaration.
- * @returns The tools that declare a URL; both for the single-object shorthand.
+ * @returns The tools that declare a URL; every tool for the single-object shorthand.
  */
 function declaredBaseUrlTools(spec: BaseUrlSpec | undefined): ProviderTool[] {
   return PROVIDER_TOOLS.filter((tool) => baseUrlDeclarationFor(spec, tool) !== undefined);

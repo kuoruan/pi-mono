@@ -4,8 +4,8 @@
  * It exists so "use the default fetch" is a choice rather than whatever an
  * unfilled slot does. The pipeline itself is the page fetcher
  * (`fetch/page.ts`: host guard, redirects, content-type checks, text or
- * Markdown extraction), which the host lends in, and which a user module
- * reaches as `CustomFetchContext.fetchPage`.
+ * Markdown extraction), which the host lends in and a user module reaches as
+ * `CustomFetchContext.fetchPage`.
  */
 
 import type {
@@ -26,7 +26,7 @@ const HTTP_FETCH_PROVIDER_NAME = "http";
 export const HTTP_FETCH_PROVIDER_META = {
   name: HTTP_FETCH_PROVIDER_NAME,
   label: "Built-in HTTP",
-  // Nothing to declare: no key, no base URL, nothing that can be missing.
+  // No connection is declared: no key, no base URL, nothing that can be missing.
   capabilities: { search: false, fetch: true },
   create: (creds: ProviderCredentials, runtime?: ProviderRuntime) =>
     new HttpFetchProvider({ headers: creds.headers, pageFetcher: runtime?.pageFetcher }),

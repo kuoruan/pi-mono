@@ -4,8 +4,8 @@
  *
  * Registration has no undo, so a `/webbox` save can ask for a different tool
  * set than the session has. The session records what was actually applied, and
- * the tools and their schema read the binding from here — a save that keeps the
- * tool set updates it in place, a save that changes the set does not, and
+ * the tools and their schema read the binding from here. A save that keeps the
+ * tool set updates it in place; a save that changes the set does not, and
  * `/webbox status` prints both.
  */
 
@@ -43,9 +43,8 @@ export interface WebboxSession {
 }
 
 /**
- * Reads the bindings out of an already-resolved scope: the session resolves the
- * slots once, and every later question — which tool is enabled, which provider
- * backs it — is answered from that one result.
+ * The session resolves the slots once, and every later question — which tool is
+ * enabled, which provider backs it — is answered from that one result.
  *
  * @param scope - The resolved slots.
  * @returns The provider behind each slot that has one.
@@ -78,14 +77,16 @@ export interface SessionChange {
  * @returns Whether the tool set changes, and whether a binding does.
  */
 export function sessionChange(session: WebboxSession, next: ToolScope): SessionChange {
-  const providers = bindingsOf(next);
-  const moved = (tool: ProviderTool): boolean =>
-    isSlotEnabled(next[tool]) && providers[tool]?.name !== session.providers[tool]?.name;
   return {
     toolsChanged: PROVIDER_TOOLS.some(
       (tool) => isSlotEnabled(session.scope[tool]) !== isSlotEnabled(next[tool]),
     ),
-    bindingsChanged: PROVIDER_TOOLS.some(moved),
+    // A slot that stays off has no provider to compare, so it cannot move one.
+    bindingsChanged: PROVIDER_TOOLS.some(
+      (tool) =>
+        isSlotEnabled(next[tool]) &&
+        activeProviderOf(next[tool])?.name !== session.providers[tool]?.name,
+    ),
   };
 }
 

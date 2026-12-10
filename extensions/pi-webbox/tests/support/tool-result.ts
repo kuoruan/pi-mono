@@ -9,7 +9,7 @@ import type { AgentToolResult } from "@earendil-works/pi-coding-agent";
 /**
  * The text of a tool result's first content block.
  *
- * @param result - What the tool returned, if it returned anything.
+ * @param result - Tool result, which may be null or undefined.
  * @returns The text, or `""` when the result has no text block.
  */
 export function resultText(result: AgentToolResult<unknown> | null | undefined): string {

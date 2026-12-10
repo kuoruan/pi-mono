@@ -115,13 +115,12 @@ async function readBodyWithLimit(res: Response): Promise<ReadBodyResult> {
 }
 
 /**
- * Turns a response body into the text the tool reports.
+ * Turns a response body into the text the tool reports, and the page title when
+ * the body was HTML.
  *
  * `raw` hands the body back as received; `markdown` and `text` read an HTML body
  * one way or the other. A body that is not HTML is already text, so every format
  * passes it through unchanged.
- *
- * And the page title when the body was HTML.
  *
  * @param res - The response whose body to read.
  * @param kind - What the response's content type is, from `classify`.
@@ -289,7 +288,6 @@ export function createPageFetcher(ports: PageNetworkPorts): PageFetcher {
   };
 }
 
-/** The fetcher bound to the real transport and resolver — the production one. */
 /**
  * The fetcher a load uses for the page path.
  *

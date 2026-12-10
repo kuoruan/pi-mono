@@ -17,7 +17,8 @@ const SEARXNG_URL_ENV_VAR = "SEARXNG_URL";
 const SEARXNG_SEARCH_PATH = "/search";
 const SEARXNG_FORMAT_JSON = "json";
 const SEARXNG_SAFESEARCH_OFF = "0"; // 0/1/2 = none/moderate/strict
-// The two failures a self-hosted instance usually has, said once by status.
+// The two failures a self-hosted instance usually has, each stated once for the
+// status that means it.
 const SEARXNG_STATUS_HINTS = new Map<number, string>([
   [401, " (rejected by a reverse proxy; set its credential under headers.searxng.api)"],
   [403, " (JSON output disabled; enable 'json' under 'search.formats' in its settings.yml)"],

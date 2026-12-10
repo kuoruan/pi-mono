@@ -40,7 +40,7 @@ The plain-HTTP pipeline is a built-in, fetch-only provider named `http`: no `con
 
 `web_fetch`'s dispatch is therefore **interceptors → the selected provider**. Every slot that registers `web_fetch` names a provider that can fetch, so no branch has to guess between paths. A provider that implements `fetch` owns the answer: a failure, a cancellation or an empty result reaches the caller, and the host never issues another request for the same URL behind it.
 
-`ProviderMeta` carries a `capabilities: { search, fetch }` flag set, so slot resolution reads the catalog instead of constructing an adapter or inspecting credentials.
+`ProviderMeta` carries a `capabilities: { search, fetch, answer? }` flag set, so slot resolution reads the catalog instead of constructing an adapter or inspecting credentials.
 
 ### Calling an API and delegating the page
 

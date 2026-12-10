@@ -31,8 +31,8 @@ import { registerWebSearchTool } from "#src/tools/web-search.ts";
  * Every field is optional and the production entry passes none of them, so the
  * defaults below are what Pi gets. The two dependencies exist so an embedder
  * can run this package without the real network and without the `gh`/`git`
- * subprocesses — and so a caller that builds its own chain keeps the handle
- * needed to `reset()` it.
+ * subprocesses. The second is also how a caller that builds its own chain
+ * keeps the handle needed to `reset()` it.
  */
 export interface RegisterOptions {
   /**

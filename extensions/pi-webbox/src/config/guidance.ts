@@ -1,12 +1,12 @@
 /**
  * The guidance fields a user may override in `config.json`.
  *
- * The runtime invariants live in the schema, so one pass enforces them and the
- * config file's salvage rule decides what a violation costs: a field must be
- * non-empty (no trimming — a whitespace-only override is a valid, if odd,
- * choice), and a guideline list must be non-empty with non-empty entries. A
- * bad entry costs the whole list, never half of it, because salvage deletes an
- * array at the field that holds it rather than at the bad index.
+ * The runtime invariants live in the schema, so one pass enforces them, and the
+ * file's salvage rule decides what a violation costs. A field must be non-empty
+ * (no trimming — a whitespace-only override is a valid, if odd, choice), and a
+ * guideline list must be non-empty with non-empty entries. A bad entry costs the
+ * whole list, never half of it, because salvage deletes an array at the field
+ * that holds it rather than at the bad index.
  */
 
 import { type Static, Type } from "typebox";

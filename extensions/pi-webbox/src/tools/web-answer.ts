@@ -62,8 +62,7 @@ function formatAnswerBody(response: AnswerResponse, label: string): string {
  * @param session - This load's session: the catalog and the binding.
  */
 export function registerWebAnswerTool(pi: ExtensionAPI, session: WebboxSession): void {
-  const active = session.providers.answer;
-  if (!active) return;
+  if (!session.providers.answer) return;
 
   pi.registerTool({
     name: "web_answer",
@@ -94,7 +93,7 @@ export function registerWebAnswerTool(pi: ExtensionAPI, session: WebboxSession):
       const response = await provider.answer(params.query, { signal });
 
       // A refusal or an empty answer is a result, not an error — and not a
-      // verified one either: the report says the provider returned nothing.
+      // verified result either: the report says the provider returned nothing.
       if (!response.answer.trim()) {
         const empty: TextToolResult<AnswerDetails> = {
           content: [{ type: "text", text: `No answer returned for "${params.query}".` }],

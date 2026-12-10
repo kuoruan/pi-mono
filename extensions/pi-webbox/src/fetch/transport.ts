@@ -16,8 +16,7 @@ import type { LookupFunction } from "node:net";
 import { Agent, fetch as undiciFetch } from "undici";
 
 import { fetchViaRoute } from "#src/support/proxy-agents.ts";
-
-import { normalizeHostname } from "./url-guard.ts";
+import { normalizeHostname } from "#src/support/url.ts";
 
 /**
  * One request: a URL already cleared by the guard, plus either the addresses its

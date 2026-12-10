@@ -346,9 +346,7 @@ export class GitHubInterceptor implements UrlInterceptor {
     const localPath = record.dir;
     try {
       const timeoutMs = this.options.cloneTimeoutSeconds * 1000;
-      const hasGh = await this.checkGhAvailable();
-
-      if (hasGh) {
+      if (await this.checkGhAvailable()) {
         const args = [
           "gh",
           "repo",
@@ -365,10 +363,9 @@ export class GitHubInterceptor implements UrlInterceptor {
       }
 
       this.showGhHint();
-      const gitUrl = `https://github.com/${owner}/${repo}.git`;
       const args = ["git", "clone", "--depth", "1", "--single-branch"];
       if (ref) args.push("--branch", ref);
-      args.push(gitUrl, localPath);
+      args.push(`https://github.com/${owner}/${repo}.git`, localPath);
       return await this.execClone(args, record, timeoutMs, signal);
     } finally {
       this.clones.settle(record);

@@ -1,7 +1,6 @@
 /**
  * Where this extension's config lives, and the one typed reader/writer over it.
- * The file is global only, and the read path never throws: a broken file must
- * not take the tools down.
+ * The file is global only; the read path never throws.
  */
 
 import { join } from "node:path";
@@ -21,11 +20,10 @@ import { type WebToolsConfig, WebToolsConfigSchema } from "./schema.ts";
 const EXTENSION_DIR_NAME = "webbox";
 
 /**
- * The directory this extension owns inside the agent dir. Short name, not the
- * package name: unlike `extensions/`, this path is not on Pi's discovery scan,
- * so a module dropped here is never executed behind the extension's back.
+ * The directory this extension owns inside the agent dir, holding the config
+ * file and the provider modules.
  *
- * @returns `<agent-dir>/webbox`, holding the config file and the provider modules.
+ * @returns `<agent-dir>/webbox`.
  */
 export function getExtensionDir(): string {
   return join(getAgentDir(), EXTENSION_DIR_NAME);

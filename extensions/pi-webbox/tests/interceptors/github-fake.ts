@@ -12,8 +12,8 @@ import { EventEmitter } from "node:events";
  *
  * - The suite's script answers each call through the callback, like a real gh;
  * - Unless the script returns its own child, the fake supplies the default child and emits `close` on
- *   it one microtask _after_ the callback — later, the way a real child closes only once its
- *   streams have drained;
+ *   it one microtask _after_ the callback, the way a real child closes only once its streams have
+ *   drained;
  * - A script that returns a child-like object (anything with `on`) takes that process over: the
  *   returned child is what production waits on, nothing auto-emits its `close`, and the test emits
  *   it by hand when the process should end. That is the explicit "close lags the callback" window

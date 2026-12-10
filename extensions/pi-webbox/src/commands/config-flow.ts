@@ -190,8 +190,7 @@ async function chooseSlot(
 
   // An unlisted answer means the prompt and the picker disagree; treat it as a
   // cancel instead of silently keeping a value the user did not choose.
-  const index = labels.indexOf(selected);
-  const entry = entries[index];
+  const entry = entries[labels.indexOf(selected)];
   if (!entry) return undefined;
   return entry.keep === undefined ? { name: entry.name } : { keep: entry.keep };
 }
@@ -312,9 +311,8 @@ async function collectProviderSetup(
     draft.baseUrls = writeField(draft.baseUrls ?? {}, value);
   };
 
-  // One declaration covers every capability, or one per capability: a split provider
-  // is asked once per URL it declares, and each answer is stored under the
-  // capability that will use it.
+  // One declaration covers every capability, or one per capability; an answer
+  // is stored under the capability that will use it.
   const spec = connection.baseUrl;
 
   // The write rule lives with the read rule: what a stored string means for a

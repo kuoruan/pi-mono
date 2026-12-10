@@ -86,7 +86,7 @@ export function createMockCtx(options: MockCtxOptions = {}): MockCtx {
 }
 
 /**
- * Scripts the next slot prompts by provider label, tolerating the readiness
+ * Scripts the next `select` prompts by provider label, tolerating the readiness
  * suffix the picker appends (`Brave (no API key)`, `One (configured)`).
  *
  * @param ctx - The ctx whose `select` is being scripted.

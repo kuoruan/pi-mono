@@ -39,7 +39,7 @@ import { firstEnvVar } from "#src/support/values.ts";
 
 import { SUBCOMMANDS } from "./subcommands.ts";
 
-/** The two config paths, which only happen to share names with two tools. */
+/** The two proxy paths. `fetch` shares its name with a tool; `api` does not. */
 type ProxyPath = "api" | "fetch";
 
 const CONFIG_PATH = getConfigPath();
@@ -86,8 +86,8 @@ function describeHeaders(config: WebToolsConfig, providerName: string): string |
  * Says when one half of the configured headers will never be sent: both are
  * accepted for every provider, so the report says which half that provider's
  * requests can carry. A built-in's `api` requests reach its own endpoint, except
- * for `http`, which has none; its page fetches go through the page pipeline,
- * which only `http` uses — every other built-in fetches through its own API.
+ * for `http`, which has none. Page fetches go through the page pipeline, which
+ * only `http` uses — every other built-in fetches through its own API.
  * A user module reads either half itself, so nothing is claimed about it.
  *
  * @param providerName - The provider the headers are configured for.
@@ -95,11 +95,9 @@ function describeHeaders(config: WebToolsConfig, providerName: string): string |
  * @returns The suffix to append, or `""` when the provider does send it.
  */
 function describeUnusedHalf(providerName: string, half: keyof ProviderHeaders): string {
-  const builtin = BUILTIN_PROVIDERS.some((provider) => provider.name === providerName);
-  if (!builtin) return "";
+  if (!BUILTIN_PROVIDERS.some((provider) => provider.name === providerName)) return "";
   const sendsApi = providerName !== DEFAULT_PROVIDER_NAMES.fetch;
-  const sendsTarget = !sendsApi;
-  return (half === "api" ? sendsApi : sendsTarget) ? "" : " (not used by this provider)";
+  return (half === "api" ? sendsApi : !sendsApi) ? "" : " (not used by this provider)";
 }
 
 /**
@@ -150,8 +148,8 @@ export function formatStatusReport(current: WebToolsConfig, session: WebboxSessi
     `  config file: ${CONFIG_PATH}`,
     ...slotLines(session, scope),
   ];
-  // Each section owns its own lines and nothing about the gap before it, so the
-  // order here is the only place the report's shape is stated.
+  // Each section owns its own lines, not the blank line before it, so this order
+  // is the only place the report's shape is stated.
   const sections = [
     describeProviders(providers, current),
     describeNetwork(current),

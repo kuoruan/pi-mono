@@ -2,8 +2,8 @@
  * Values more than one module has to agree on.
  *
  * Only constants that cross a module line live here: a value one module uses
- * stays beside that module, and a type stays with its domain — a module that
- * needs a type imports it from where the type is declared.
+ * stays beside that module, and a type stays with its domain, imported from
+ * where it is declared.
  */
 
 import type { ProviderTool } from "#src/catalog/types.ts";

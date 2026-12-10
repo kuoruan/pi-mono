@@ -57,8 +57,8 @@ interface ScrapeFormat {
 
 /**
  * Serper has no unprocessed-body mode: the scrape API always returns the page's
- * text and renders Markdown on request, so `raw` gets the text — the least
- * processed thing it returns — and every other format gets what it asked for.
+ * text and renders Markdown on request. So `raw` gets the text, the least
+ * processed thing it returns, and the other formats get what they asked for.
  */
 const SCRAPE_FORMATS: Record<FetchFormat, ScrapeFormat> = {
   text: { wantsMarkdown: false, field: "text", contentType: "text/plain" },

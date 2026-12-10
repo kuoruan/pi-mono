@@ -81,8 +81,8 @@ export interface ApiKeyDeclaration {
 }
 
 /**
- * The three capabilities a provider can serve: each is one slot, one tool, and
- * one scope a base URL can be declared and configured for.
+ * The three capabilities a provider can serve. Each has its own slot, its own
+ * tool, and its own scope for a declared base URL.
  */
 export type ProviderTool = "search" | "fetch" | "answer";
 

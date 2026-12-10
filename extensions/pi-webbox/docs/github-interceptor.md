@@ -2,7 +2,7 @@
 
 An opt-in URL interceptor that makes `web_fetch` return real repository content for github.com URLs — a file tree, a directory listing, or a file's text — via `gh` or `git`, instead of the rendered HTML page.
 
-**It is off by default** — nothing below happens until you enable it.
+It is off by default: nothing below happens until you enable it.
 
 ## Enabling it
 

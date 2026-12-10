@@ -109,7 +109,7 @@ For `web_search`, the per-call `provider` parameter is the last tier:
 
 `web_fetch` has no per-call parameter: it always uses the `fetch` slot.
 
-`/webbox status` prints one line per slot — `search`, `fetch`, `answer` — with its source — `config`, `default`, `fallback` (naming what it fell back from), `disabled` or `invalid` — so you can see what is configured. The model-facing `web_search` schema uses the same resolution and labels its provider as the default; it exposes only search-capable providers that are set up, and it always includes the provider this session bound to `web_search` even when it is not ready — a missing key has to surface as an error from the tool that needs it, not as a silently narrower enum. SearXNG and Ollama are offered out of the box: their declarations are satisfied without setup.
+`/webbox status` prints one line per slot (`search`, `fetch`, `answer`) with its source (`config`, `default`, `fallback` naming what it fell back from, `disabled` or `invalid`), so you can see what is configured. The model-facing `web_search` schema uses the same resolution and labels its provider as the default; it exposes only search-capable providers that are set up, and it always includes the provider this session bound to `web_search` even when it is not ready — a missing key has to surface as an error from the tool that needs it, not as a silently narrower enum. SearXNG and Ollama are offered out of the box: their declarations are satisfied without setup.
 
 An unknown per-call name throws:
 

@@ -138,8 +138,8 @@ function fetchPageFor(
 
 /**
  * Wraps a module's capabilities in the adapter interface the tools and
- * `fetchUrlContent` speak, adding what the host owes the module (this call's
- * credentials, and a `fetchPage` bound to the call) and checking the shape the
+ * `fetchUrlContent` speak. It adds what the host owes the module — this call's
+ * credentials, and a `fetchPage` bound to the call — and checks the shape the
  * host is about to consume.
  *
  * @param custom - The module's snapshot; its callbacks are already bound to the export.
@@ -177,15 +177,14 @@ function adaptProvider(
         }),
       );
 
-  // Each capability is added only when the module implements it: the caller
-  // narrows on the capability it needs, so a missing method must be missing from
-  // the object rather than a stub that throws. Load validation refused a module
-  // with none, and every present one is wrapped here, so the object matches
-  // whichever adapter members the module declared — the same load-time trust
-  // boundary the response checks below sit on. The draft is typed so a wrapper
-  // that does not match its capability fails to compile; only "at least one of
-  // the three" is left to the load validation, which is what the final assertion
-  // states.
+  // Each capability is added only when the module implements it: callers narrow
+  // on the capability they need, so an absent method must be absent from the
+  // object rather than a stub that throws. Load validation already refused a
+  // module with none, and every present one is wrapped here, so the object
+  // matches whatever the module declared — the same load-time trust boundary the
+  // response checks below sit on. The draft is typed so a wrapper that does not
+  // match its capability fails to compile; "at least one of the three" is the
+  // only rule left to load validation, which is what the final assertion states.
   const adapter: ProviderModuleMeta & Partial<SearchProvider & FetchProvider & AnswerProvider> = {
     ...base,
   };

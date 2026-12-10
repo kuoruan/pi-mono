@@ -52,8 +52,7 @@ export function registerWebSearchConfigCommand(pi: ExtensionAPI, session: Webbox
   pi.registerCommand(WEB_TOOLS_COMMAND_NAME, {
     description:
       "Configure the search, fetch and answer providers used by web_search, web_fetch and web_answer",
-    // One level of completion: the subcommands themselves. None of them takes an
-    // argument, so a second word suggests nothing.
+    // One level of completion: the subcommands themselves.
     getArgumentCompletions: (prefix) => {
       // A trailing space, or a second word, means the first one is settled and
       // no subcommand takes an argument: suggest nothing.
@@ -149,7 +148,6 @@ function persistConfig(
   // (Pi replaces a re-registered definition). A save that changes the set
   // leaves the session alone until the next load.
   bindSession(session, next);
-  // The save just moved the bindings; the re-registered enum reads the new one.
   registerWebSearchTool(pi, session);
   ctx.ui.notify(savedMessage, "info");
 }

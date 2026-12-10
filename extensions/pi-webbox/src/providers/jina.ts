@@ -74,10 +74,10 @@ function normalizeJinaResults(results: JinaSearchResult[]): SearchResult[] {
 }
 
 /**
- * Jina's two services are separate hosts, so one instance is built per call for
- * the capability being called: `baseUrl` is the search host for a `web_search`
- * call and the reader host for a `web_fetch` one. Each method talks to that one
- * host, which is why a single instance is never reused across the two tools.
+ * Jina's two services sit on separate hosts, so one instance is built per call
+ * for the capability being called: `baseUrl` is the search host for a
+ * `web_search` call and the reader host for a `web_fetch` one. One instance is
+ * never reused across the two tools.
  */
 export class JinaProvider extends BaseUrlProvider implements FullProvider {
   readonly name = JINA_PROVIDER_META.name;
@@ -85,10 +85,9 @@ export class JinaProvider extends BaseUrlProvider implements FullProvider {
 
   async search(query: string, context: SearchContext): Promise<SearchResponse> {
     const { maxResults, signal } = context;
-    // Jina s.jina.ai uses the URL path for the query. The `num` query param
-    // is not documented as supported — pass it for forward-compat, then
-    // slice client-side so we always honor maxResults regardless of vendor
-    // behavior.
+    // s.jina.ai takes the query as the URL path. `num` is not documented as
+    // supported: it is sent for forward compatibility, and the result is
+    // sliced client-side so maxResults holds whatever the vendor does.
     const url = new URL(`${this.baseUrl}/${encodeURIComponent(query)}`);
     url.searchParams.set("num", String(maxResults));
 

@@ -21,7 +21,7 @@ import { resolveToolScope, type ToolScope } from "./slots.ts";
 
 /** What `/webbox status` reports about the configured providers. */
 export interface ProviderStatus {
-  /** The two slots as a scope: what the next load would register. */
+  /** Every slot as a scope: what the next load would register. */
   scope: ToolScope;
   providers: ProviderStatusRow[];
 }

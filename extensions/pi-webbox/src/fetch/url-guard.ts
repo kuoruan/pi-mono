@@ -20,26 +20,10 @@
 import { lookup as dnsLookup } from "node:dns/promises";
 import { isIP } from "node:net";
 
-import { isHttpScheme, parseUrl } from "#src/support/url.ts";
+import { isHttpScheme, normalizeHostname, parseUrl } from "#src/support/url.ts";
 
 /** Resolves a hostname to its addresses; injectable so tests stay offline. */
 export type ResolveHost = (hostname: string) => Promise<string[]>;
-
-/**
- * A hostname as this module classifies it: `URL` keeps the brackets around an
- * IPv6 literal, so they come off, and case never reaches a comparison.
- *
- * Trailing dots are *not* removed here: dropping them is a decision each caller
- * makes for its own question — `isBlockedHost` treats `example.com.` as the same
- * name, while the address path keeps the name exactly as written so the socket
- * cannot be sent to a different one.
- *
- * @param hostname - The hostname as `URL` reports it.
- * @returns The unbracketed, lowercased hostname.
- */
-export function normalizeHostname(hostname: string): string {
-  return hostname.replace(/^\[|\]$/g, "").toLowerCase();
-}
 
 function parseIpv4(hostname: string): [number, number, number, number] | null {
   const match = hostname.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);

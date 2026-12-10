@@ -46,8 +46,10 @@ const MAX_SEARCH_RESULTS = 10;
 const DEFAULT_SEARCH_RESULTS = 5;
 
 function clampSearchResultCount(requested: number | undefined): number {
-  const value = requested ?? DEFAULT_SEARCH_RESULTS;
-  return Math.min(Math.max(value, MIN_SEARCH_RESULTS), MAX_SEARCH_RESULTS);
+  return Math.min(
+    Math.max(requested ?? DEFAULT_SEARCH_RESULTS, MIN_SEARCH_RESULTS),
+    MAX_SEARCH_RESULTS,
+  );
 }
 
 function formatSearchResultsBody(query: string, response: SearchResponse): string {

@@ -10,7 +10,7 @@ import { BUILTIN_PROVIDERS } from "#src/catalog/registry.ts";
 import { baseUrlDeclarationFor, baseUrlScopes } from "#src/config/base-urls.ts";
 import { GITHUB_TOKEN_ENV_VAR } from "#src/constants.ts";
 
-/** The interceptor token is not a provider declaration; it is the one extra. */
+/** The interceptor token is not a provider declaration, so it is cleared separately. */
 const EXTRA_ENV_VARS = [GITHUB_TOKEN_ENV_VAR] as const;
 
 /**

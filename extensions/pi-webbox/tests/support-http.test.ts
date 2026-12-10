@@ -1,9 +1,9 @@
 /**
  * The pieces every adapter shares: the response-reading tail, and the redirect
- * loop a configured header turns on. The tail's promises are that a non-JSON
- * body is reported with the provider and the status, that the body is not
- * echoed back, and that a read failure keeps its own identity. The happy paths
- * are covered by every adapter test that parses a real response.
+ * loop a configured header turns on. The tail must report a non-JSON body with
+ * the provider and the status, must not echo the body back, and must let a read
+ * failure keep its own identity. Every adapter test that parses a real response
+ * covers the happy path.
  */
 
 import { afterEach, describe, expect, it, vi } from "vitest";

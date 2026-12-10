@@ -54,7 +54,7 @@ export function providerReadiness(
 
 /**
  * Every requirement blocking a provider, read from a caller's own view of one
- * scope: the one aggregate rule, in one place.
+ * scope: the one aggregate rule.
  *
  * The key is declared once, so it is checked once; a base URL is declared per
  * scope, so it is checked once per scope, in tool order. Callers differ only in
@@ -171,8 +171,8 @@ export function readinessFromResolved(
  * @returns The noun for the missing field.
  */
 export function requirementNoun(requirement: ProviderRequirement): string {
-  // A split declaration gives a capability its own URL, and a list of two
-  // missing base URLs is only readable when each names the one it belongs to.
+  // A split declaration gives a capability its own URL, and a list of missing
+  // base URLs is only readable when each names the one it belongs to.
   const scope = requirement.tool ? `${requirement.tool} ` : "";
   // The qualifier precedes the scope: "valid search base URL" is a noun phrase,
   // "search valid base URL" is not.

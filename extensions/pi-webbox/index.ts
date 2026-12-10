@@ -24,7 +24,7 @@ export type { UrlInterceptor } from "#src/fetch/interceptors/types.ts";
 export type { PageFetcher, PageRequestOptions } from "#src/catalog/types.ts";
 
 // A custom provider module: the helper, the provider shape, and the types its
-// methods, context and `connection` declaration are written in.
+// methods, contexts and `connection` declaration are written in.
 export { defineProvider } from "#src/catalog/types.ts";
 export type {
   AnswerCitation,

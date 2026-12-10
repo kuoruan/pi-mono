@@ -10,7 +10,7 @@ import type {
 import { toSearchResults, VendorBackedProvider } from "#src/providers/vendor.ts";
 import { readApiJson } from "#src/support/http.ts";
 
-// The search API's API-key endpoint; the IAM-signed gateway is a second host
+// The search API's key-auth endpoint; the IAM-signed gateway is a second host
 // and is not wired.
 const DOUBAO_API_URL = "https://open.feedcoopapi.com/search_api";
 const DOUBAO_API_KEY_ENV_VAR = "DOUBAO_API_KEY";

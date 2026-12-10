@@ -1,6 +1,6 @@
 # Self-hosted backends
 
-Five of the built-in providers can talk to an instance you run yourself, so nothing has to leave your network: **Firecrawl**, **Jina** (both its endpoints), **SearXNG**, **Ollama** and **FastCRW**. Each declares a base URL, and `/webbox` asks for exactly the fields the declaration names — URL first, then the key — not because the provider supplies its own flow.
+Five of the built-in providers can talk to an instance you run yourself, so nothing has to leave your network: **Firecrawl**, **Jina** (both its endpoints), **SearXNG**, **Ollama** and **FastCRW**. Each declares a base URL, and `/webbox` asks for exactly the fields the declaration names — URL first, then the key. No provider supplies its own flow.
 
 ## SearXNG
 
@@ -107,7 +107,7 @@ Base-URL resolution: `FIRECRAWL_API_URL` → `baseUrls.firecrawl` in the config 
 export FASTCRW_URL=http://localhost:3000
 ```
 
-Base-URL resolution: `FASTCRW_URL` → `baseUrls.fastcrw` in the config file → the declared default in [configuration.md](configuration.md#environment-variables). Unlike the other two, FastCRW's default is the hosted API, which needs a key for every call, so the declaration requires one; as with Firecrawl, a self-hosted instance ignores the token it receives but still needs a non-empty key field. The key is read from `FASTCRW_API_KEY`, then from CRW's own `CRW_API_KEY`. Setting either by hand is optional: `/webbox config` asks for the URL and the key.
+Base-URL resolution: `FASTCRW_URL` → `baseUrls.fastcrw` in the config file → the declared default in [configuration.md](configuration.md#environment-variables). Unlike SearXNG and Ollama, FastCRW's default is the hosted API, which needs a key for every call, so the declaration requires one; as with Firecrawl, a self-hosted instance ignores the token it receives but still needs a non-empty key field. The key is read from `FASTCRW_API_KEY`, then from CRW's own `CRW_API_KEY`. Setting either by hand is optional: `/webbox config` asks for the URL and the key.
 
 ## Jina
 

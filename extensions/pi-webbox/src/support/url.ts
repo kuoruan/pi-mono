@@ -47,6 +47,22 @@ export function originOf(value: string): string | undefined {
 }
 
 /**
+ * A hostname in the shape comparisons use: `URL` keeps the brackets around an
+ * IPv6 literal, and case is not part of a name.
+ *
+ * A trailing dot is left for the caller. Dropping it is a decision each caller
+ * makes for its own question — `isBlockedHost` treats `example.com.` as the same
+ * name, while the address path keeps the name as written so the socket cannot
+ * be sent to a different one.
+ *
+ * @param hostname - The hostname as `URL` reports it.
+ * @returns The unbracketed, lowercased hostname.
+ */
+export function normalizeHostname(hostname: string): string {
+  return hostname.replace(/^\[|\]$/g, "").toLowerCase();
+}
+
+/**
  * Removes the trailing slashes a configured base URL may end with, so a path
  * can be appended without doubling them.
  *

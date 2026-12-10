@@ -56,7 +56,7 @@ function normalizeBaiduResults(rows: BaiduRow[]): SearchResult[] {
 }
 
 /**
- * Baidu's own index through Qianfan's web search API. The platform announces a
+ * Baidu's own index through Qianfan's web search API. Qianfan also advertises a
  * separate page-fetch product, but its endpoint is not published in the
  * reference this adapter was written against, so only search is wired.
  */

@@ -1148,8 +1148,8 @@ describe("web_fetch.execute — provider fetch", () => {
 
   it("extraction providers (jina) return their own body in every format", async () => {
     // Contract: Jina/Firecrawl/Tavily/Exa always return what their extraction
-    // API gave us. No format runs the htmlToText pipeline over it. Stub a body
-    // containing literal HTML tags and assert they survive (no stripping).
+    // API gave us; no format runs the htmlToText pipeline over it. The stubbed
+    // body carries literal HTML tags, which must survive.
     process.env.JINA_API_KEY = "k";
     writeConfig({ provider: "jina" });
     stubProvider(
@@ -1402,8 +1402,8 @@ describe("web_fetch.execute — interceptor before provider credentials", () => 
 
 describe("web_fetch.execute — github intercept", () => {
   it("default OFF: github.com URLs go straight to active provider (no interceptor registered)", async () => {
-    // No consumer opt-in, no user config — chain is empty. github.com URL
-    // is fetched by the active provider just like any other URL.
+    // No opt-in and no config, so the chain is empty: the provider fetches a
+    // github.com URL like any other.
     process.env.BRAVE_SEARCH_API_KEY = "k";
     writeConfig({ provider: "brave" });
     respondWith(

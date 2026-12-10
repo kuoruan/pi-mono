@@ -1,17 +1,8 @@
 /**
- * Unit tests for src/fetch/interceptors/github.ts
+ * Unit tests for src/fetch/interceptors/github.ts: the pure logic and the
+ * null-return paths that need no real `gh`/`git` call.
  *
- * Covers all pure/sync logic and null-return paths that don't require real
- * execFile/gh CLI calls:
- *
- * - ParseGitHubUrl (all branches)
- * - ResolveGitHubOptions (resolution matrix)
- * - GitHubInterceptor.intercept null-return paths (NON_CODE_SEGMENTS, aborted, SHA, clone fails)
- * - GenerateCloneContent (root/tree/blob/binary) called directly on temp dir fixtures, plus the
- *   interceptor-added title/contentType via seedCloneCache
- * - FetchViaApi paths via mocked gh
- *
- * ExecFile is mocked so no real network or gh CLI calls occur.
+ * `execFile` is mocked, so no request leaves for GitHub and no CLI runs.
  */
 
 import { EventEmitter } from "node:events";

@@ -129,8 +129,8 @@ function readEnvList(field: string, value: unknown): Read<readonly string[]> {
 }
 
 /**
- * Reads one base-URL declaration: the object shared by both tools, or one
- * capability of a split declaration.
+ * Reads one base-URL declaration: the object shared by every capability, or
+ * one capability of a split declaration.
  *
  * @param path - Where the block sits, for the diagnostic.
  * @param block - The declaration as read from the module.
@@ -195,7 +195,7 @@ function readConnection(value: unknown): Read<ProviderConnection | undefined> {
     }
     const spec = baseUrl as Record<string, unknown>;
     // The capability keys tell the two forms apart: one declaration covering
-    // both tools, or one per capability. Keying on them rather than on
+    // every capability, or one per capability. Keying on them rather than on
     // `required` keeps a missing `required` reported as exactly that.
     const perCapability = PROVIDER_TOOLS.flatMap((tool) => {
       // Read once: a module object may define a getter, and validating one value

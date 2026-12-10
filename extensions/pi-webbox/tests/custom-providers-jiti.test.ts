@@ -281,8 +281,8 @@ describe("loadProviderModules — jiti", () => {
     answerSelects(ctx, "Twin", "(disabled)", "(disabled)");
     await captured.commands.get("webbox")?.handler("config", ctx as never);
 
-    // Both rows share one display name, so the picker disambiguates them by
-    // provider name; "Twin" necessarily selects the first of the two.
+    // Both rows share one display name, so the picker disambiguates by provider
+    // name; "Twin" matches both, and the first one wins.
     const labels = ctx.ui.select.mock.calls[0]?.[1] as string[];
     expect(labels.filter((label) => label.startsWith("Twin"))).toEqual([
       expect.stringContaining("[alpha]"),
@@ -431,7 +431,7 @@ describe("loadProviderModules — jiti", () => {
       // registered, even though the file now names another one.
       expect(await runLocalSearch(first.captured)).toContain("One hit");
 
-      // A fresh load picks the new set up.
+      // A fresh load picks up the set the file now names.
       const second = createMockPi();
       registerWebTools(second.pi);
       expect(second.captured.tools.has("web_fetch")).toBe(true);

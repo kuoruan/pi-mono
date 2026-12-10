@@ -13,8 +13,7 @@ import { type Static, Type } from "typebox";
 import { GuidanceFieldsSchema } from "./guidance.ts";
 
 // The per-tool wrapper is this package's concept; the leaf schema
-// (`GuidanceFieldsSchema`) is provider-agnostic and lives in `guidance.ts`. This
-// file only composes the per-slot shell around it.
+// (`GuidanceFieldsSchema`) is provider-agnostic and lives in `guidance.ts`.
 const WebToolsGuidanceSchema = Type.Object(
   {
     search: Type.Optional(GuidanceFieldsSchema),
