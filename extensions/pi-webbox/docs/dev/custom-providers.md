@@ -1,6 +1,6 @@
 # Custom providers
 
-Add a search, fetch or answer backend without touching this package: drop a module into `~/.pi/agent/webbox/providers/` and reference its name from `provider` in the config file.
+Add a search, fetch or answer backend without touching this package: drop a module into `~/.pi/agent/webbox/providers/` and reference its name from `provider` in the config file. This is the developer contract; [providers.md](../providers.md) covers the built-in ones.
 
 ```ts
 // ~/.pi/agent/webbox/providers/local.ts
@@ -106,7 +106,7 @@ async fetch(url, format, { signal, creds }) {
 
 The extension injects no HTTP client of its own: a wrapper would add no policy the module could not apply itself, and would owe a public contract in exchange. Your requests are yours — they are not the path `web_fetch` uses for the model's URLs.
 
-A user can configure request headers for your provider in `config.json`. They arrive as `creds.headers.api` (for your own API calls) and are applied for you to the pages `fetchPage()` fetches; the two sets are kept apart, so a credential of yours never travels to the page. Both are optional: `creds.headers` is absent when nothing is configured. See [configuration.md](configuration.md#custom-request-headers).
+A user can configure request headers for your provider in `config.json`. They arrive as `creds.headers.api` (for your own API calls) and are applied for you to the pages `fetchPage()` fetches; the two sets are kept apart, so a credential of yours never travels to the page. Both are optional: `creds.headers` is absent when nothing is configured. See [configuration.md](../configuration.md#custom-request-headers).
 
 Two things to keep straight:
 
@@ -136,7 +136,7 @@ async fetch(url, format, { fetchPage }) {
 | Option    | Default                        | What it does                                                                                                                                                 |
 | --------- | ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `url`     | this call's `url`              | The page to fetch, through the same guard                                                                                                                    |
-| `format`  | this call's `format`           | `"text"`, `"markdown"` or `"raw"` — see [tools.md](tools.md#web_fetch)                                                                                       |
+| `format`  | this call's `format`           | `"text"`, `"markdown"` or `"raw"` — see [tools.md](../tools.md#web_fetch)                                                                                    |
 | `headers` | none beyond the configured set | Extra headers for this request, merged over the provider's configured `target` ones, your value winning per name; scoped to the origin of the `url` you pass |
 
 Cancellation is always this call's `signal`, so a delegation cannot outlive the tool call. Each hop receives only the `target` headers configured for the origin it lands on — never the `api` set, so delegating does not carry your configured credential to a page. What you pass applies to the page you asked for and, like the configured set, does not follow a redirect to another origin. A header name or value that cannot be sent throws `fetchPage: unusable request header "<name>"` instead of being dropped, and the old `fetchPage("markdown")` form throws its own error rather than losing its format: this is code, so it is a bug to fix, not a file to tolerate. Do not replace it with a bare `fetch(url)` when you want the page itself: that bypasses the guard built for these URLs and skips conversion.

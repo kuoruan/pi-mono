@@ -30,6 +30,6 @@ Custom provider modules answer too: `CustomProvider` gains an answer-capable var
 ## Consequences
 
 - A user who never configures `answer` sees no new tool, no new prompt unless `/webbox config` runs, and no vendor model spend.
-- `/webbox config` prompts for the answer slot after search and fetch; its first row is `(disabled)`, so Enter keeps the tool off.
-- `web_answer` has no `max_results` and no per-call provider: the vendor decides how many sources to consult, and the slot decides who answers.
+- `/webbox config` prompts for the answer slot after search and fetch; its first row is `None (disables web_answer)`, so Enter keeps the tool off.
+- `web_answer` has no `max_results`: the vendor decides how many sources to consult, and the slot decides who answers by default.
 - The model name is pinned by the adapter, not selectable per call, so billing is predictable.

@@ -128,4 +128,4 @@ Base-URL resolution: `JINA_SEARCH_URL` → `baseUrls.jina.search` → the declar
 
 ## Note on the host guard
 
-A `FIRECRAWL_API_URL`, `JINA_SEARCH_URL`, `JINA_READER_URL`, `SEARXNG_URL`, `OLLAMA_HOST` or `FASTCRW_URL` pointing at `http://localhost` is intentionally reachable: `web_fetch`'s guard covers the URLs it fetches on the model's behalf, not provider endpoints. See [tools.md](tools.md#host-guard).
+A `FIRECRAWL_API_URL`, `JINA_SEARCH_URL`, `JINA_READER_URL`, `SEARXNG_URL`, `OLLAMA_HOST` or `FASTCRW_URL` pointing at `http://localhost` is intentionally reachable: `web_fetch`'s guard covers the URLs it fetches on the model's behalf, not provider endpoints. See [tool internals](dev/tool-internals.md#host-guard).

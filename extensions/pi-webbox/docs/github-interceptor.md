@@ -88,4 +88,4 @@ This is the only part of the package that shells out to an external binary.
 
 ## Security
 
-The `web_fetch` host guard still runs **first**, so a URL with a private or loopback host cannot bypass it by wearing a github.com-shaped path. See [tools.md](tools.md#host-guard).
+The `web_fetch` host guard still runs **first**, so a URL with a private or loopback host cannot bypass it by wearing a github.com-shaped path. See [tool internals](dev/tool-internals.md#host-guard).

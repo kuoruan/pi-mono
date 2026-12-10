@@ -50,7 +50,7 @@ The page pipeline is what a module cannot reasonably supply. `CustomFetchContext
 
 Cancellation stays the call's `signal`, so a delegation cannot outlive the tool call, and the `api` headers are never among the ones it sends, so a module's own credential cannot reach a page through it. The name still says what the member does — fetch _the page_ — rather than implying a general HTTP client.
 
-`globalThis.fetch` and `fetchPage()` are separate verbs: the former calls the module's own service (the model's `url` is then request data), the latter is the only way to retrieve a page through the guarded pipeline. Delegation is a request the module makes and may be the call's first request; there is no declaration flag and no failure-fallback option. Worked examples live in [custom-providers.md](../custom-providers.md).
+`globalThis.fetch` and `fetchPage()` are separate verbs: the former calls the module's own service (the model's `url` is then request data), the latter is the only way to retrieve a page through the guarded pipeline. Delegation is a request the module makes and may be the call's first request; there is no declaration flag and no failure-fallback option. Worked examples live in [custom-providers.md](../dev/custom-providers.md).
 
 The page fetcher (`PageFetcher`, `fetch/page.ts`) is what the `http` provider and this delegation both call. It is created over two injected network ports — the transport and the resolver — so it is the network boundary of the page path; it is not offered as a general request API. A load carries its own fetcher (`RegisterOptions.pageFetcher`), the fetch path hands it to the selected adapter, and a test submits its own ports rather than replacing modules.
 
