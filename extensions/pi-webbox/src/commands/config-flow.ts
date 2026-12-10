@@ -4,7 +4,7 @@
  * command module keeps the dispatch and this module keeps the questions.
  *
  * Which fields to ask for comes from the provider's `connection` declaration,
- * masking from the config layer, and persistence from the command module. A
+ * and persistence from the command module. A
  * field whose value comes from the environment is reported, not asked for: a
  * value typed here would be shadowed by the variable and would never take
  * effect.
@@ -14,15 +14,9 @@ import type { ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 
 import { findProvider } from "#src/catalog/registry.ts";
 import type { ProviderMeta, ProviderTool } from "#src/catalog/types.ts";
-import {
-  applyBaseUrlEdit,
-  baseUrlScopes,
-  configuredBaseUrlEntry,
-  type ConfiguredBaseUrl,
-} from "#src/config/base-urls.ts";
+import { applyBaseUrlEdit, baseUrlScopes, configuredBaseUrlEntry } from "#src/config/base-urls.ts";
 import { getConfigPath, readConfig } from "#src/config/config.ts";
 import { resolveApiKey, resolveBaseUrl } from "#src/config/credentials.ts";
-import { maskApiKey } from "#src/config/mask.ts";
 import {
   missingRequirementMessage,
   providerReadiness,
@@ -44,6 +38,16 @@ const SLOT_TITLES: Record<ProviderTool, string> = {
   search: "Search provider",
   fetch: "Fetch provider",
   answer: "Answer provider (off unless chosen)",
+};
+
+/** What an empty answer does to one field, spelled out in the prompt's title. */
+type FieldState = "saved" | "default" | "unset";
+// The host's input dialog takes a placeholder and never draws it, so the sentence
+// that says what a blank line means has to travel in the title.
+const FIELD_HINTS: Record<FieldState, string> = {
+  saved: ' — Leave blank to keep the current value. Type "-" to clear it.',
+  default: " — Leave blank to use the default URL.",
+  unset: " — Leave blank to keep this field unset.",
 };
 
 /** What the flow produced: a config to save, a cancellation, or a refusal. */
@@ -143,10 +147,8 @@ interface SlotChoice {
   keep?: string;
 }
 
-/** One row of a slot prompt. */
-interface SlotEntry {
-  name?: string;
-  keep?: string;
+/** One row of a slot prompt: a pick, under the label it is offered as. */
+interface SlotEntry extends SlotChoice {
   label: string;
 }
 
@@ -259,18 +261,63 @@ function slotLabel(
 type FieldAnswer = { kind: "keep" } | { kind: "clear" } | { kind: "set"; value: string };
 
 /**
- * Reads one field prompt's answer. Empty means "keep", `-` means "clear", and a
- * cancellation means the save is abandoned.
+ * Asks for one field and parses the answer: empty keeps what is stored, `-`
+ * clears it, and cancelling abandons the save.
  *
- * @param input - What the prompt resolved with.
+ * @param ctx - The command context the prompt goes through.
+ * @param title - What is being asked, naming the field but never its value.
+ * @param state - What an empty answer does; the title carries it.
  * @returns The answer, or `undefined` when the user cancelled.
  */
-function readAnswer(input: string | null | undefined): FieldAnswer | undefined {
+async function askField(
+  ctx: ExtensionCommandContext,
+  title: string,
+  state: FieldState,
+): Promise<FieldAnswer | undefined> {
+  const input = await ctx.ui.input(`${title}${FIELD_HINTS[state]}`);
   if (input === undefined || input === null) return undefined;
   const value = input.trim();
   if (value === "") return { kind: "keep" };
   if (value === "-") return { kind: "clear" };
   return { kind: "set", value };
+}
+
+/**
+ * Says a value comes from the environment, where it cannot be overridden.
+ *
+ * @param ctx - The command context the notice goes through.
+ * @param noun - The field, named the way its prompt names it.
+ * @param envVar - The variable that holds the value.
+ */
+function reportEnvValue(ctx: ExtensionCommandContext, noun: string, envVar: string): void {
+  ctx.ui.notify(`${noun} is set by ${envVar}. Unset it to edit here.`, "info");
+}
+
+/**
+ * Writes one provider's entry into a config map, copying it first so the draft the
+ * caller holds is never mutated in place. A provider named `__proto__` has to land
+ * as an own property, which is why the write is a define and not an assignment.
+ *
+ * @param map - The map being edited: `apiKeys` or `baseUrls`.
+ * @param name - The provider whose entry changes.
+ * @param value - The entry to store, or `undefined` to remove it.
+ * @returns The edited copy.
+ */
+function updateProviderEntry<T extends Record<string, unknown>>(
+  map: T,
+  name: string,
+  value: T[string] | undefined,
+): T {
+  const next: T = { ...map };
+  if (value === undefined) delete next[name];
+  else
+    Object.defineProperty(next, name, {
+      value,
+      enumerable: true,
+      writable: true,
+      configurable: true,
+    });
+  return next;
 }
 
 /**
@@ -284,7 +331,8 @@ function readAnswer(input: string | null | undefined): FieldAnswer | undefined {
  * @param meta - The provider being set up.
  * @param slots - The slots that chose this provider; a URL declared for another
  *   capability is not asked for.
- * @returns False when the user cancelled, so the caller can drop the save.
+ * @returns False when the user cancelled or a new URL was refused, so the caller
+ *   drops the save either way.
  */
 async function collectProviderSetup(
   ctx: ExtensionCommandContext,
@@ -293,112 +341,9 @@ async function collectProviderSetup(
   meta: ProviderMeta,
   slots: ReadonlySet<ProviderTool>,
 ): Promise<boolean> {
-  const connection = meta.connection;
-  if (!connection) return true;
-
-  // Reads use own properties only (a name like `__proto__` must resolve from
-  // the file, not from `Object.prototype`), so writes define one explicitly
-  // instead of assigning through the prototype chain.
-  const writeField = <T extends Record<string, unknown>>(
-    field: T,
-    value: T[string] | undefined,
-  ): T => {
-    const map: T = { ...field };
-    if (value === undefined) delete map[meta.name];
-    else
-      Object.defineProperty(map, meta.name, {
-        value,
-        enumerable: true,
-        writable: true,
-        configurable: true,
-      });
-    return map;
-  };
-  const writeKey = (value: string | undefined): void => {
-    draft.apiKeys = writeField(draft.apiKeys ?? {}, value);
-  };
-  const writeBaseUrl = (value: ConfiguredBaseUrl | undefined): void => {
-    draft.baseUrls = writeField(draft.baseUrls ?? {}, value);
-  };
-
-  // One declaration covers every capability, or one per capability; an answer
-  // is stored under the capability that will use it.
-  const spec = connection.baseUrl;
-
-  // The write rule lives with the read rule: what a stored string means for a
-  // split declaration is decided in one place.
-  const writeUrl = (tool: ProviderTool | undefined, value: string | undefined): void => {
-    writeBaseUrl(applyBaseUrlEdit(configuredBaseUrlEntry(draft, meta.name), spec, tool, value));
-  };
-
-  // One prompt per declared URL. The shorthand answers the same for every capability,
-  // so it is asked once; a split declaration is asked per capability the chosen
-  // slots actually use.
-  const prompts = baseUrlScopes(spec).filter((scope) => scope === undefined || slots.has(scope));
-  for (const scope of prompts) {
-    const resolved = resolveBaseUrl(session.catalog, meta.name, draft, scope);
-    const noun = `${meta.label}${scope ? ` ${scope}` : ""} base URL`;
-    if (resolved.problem) {
-      ctx.ui.notify(
-        `${noun} from ${resolved.source} is not an http(s) URL; set a new one or unset it`,
-        "error",
-      );
-    }
-    if (resolved.envVar) {
-      // An environment value cannot be overridden from here: it would shadow
-      // whatever is typed.
-      ctx.ui.notify(
-        `${noun} comes from ${resolved.envVar}; unset it to configure one here`,
-        "info",
-      );
-      continue;
-    }
-    // The URL is never echoed: it can carry credentials, and what a prompt
-    // needs to say is whether one is set.
-    const stored = resolved.source === "config";
-    const placeholder = stored
-      ? "Press Enter to keep the current URL, type - to clear, or type a new URL"
-      : !resolved.value
-        ? "Enter the base URL"
-        : "Press Enter to use the default URL, or type a URL";
-    const answer = readAnswer(await ctx.ui.input(noun, placeholder));
-    if (!answer) return false;
-    if (answer.kind === "clear") writeUrl(scope, undefined);
-    if (answer.kind === "set") {
-      // Refuse here rather than at call time: an adapter built on `fetch`
-      // supports nothing else, and a saved URL that cannot work would only be
-      // reported once a tool ran.
-      if (!isHttpUrl(answer.value)) {
-        ctx.ui.notify(`${noun} must be an http:// or https:// URL — nothing saved`, "error");
-        return false;
-      }
-      writeUrl(scope, answer.value);
-    }
-  }
-
-  const declaredKey = connection.apiKey;
-  if (declaredKey) {
-    const resolved = resolveApiKey(session.catalog, meta.name, draft);
-    if (resolved.envVar) {
-      ctx.ui.notify(
-        `${meta.label} API key comes from ${resolved.envVar}; unset it to configure one here`,
-        "info",
-      );
-    } else {
-      const existing = resolved.value;
-      const answer = readAnswer(
-        await ctx.ui.input(
-          `${meta.label} API key${declaredKey.required ? "" : " (optional)"}`,
-          existing
-            ? `Press Enter to keep current (${maskApiKey(existing)}), type - to clear, or type a new key`
-            : "Press Enter to leave unset, or type a key",
-        ),
-      );
-      if (!answer) return false;
-      if (answer.kind === "clear") writeKey(undefined);
-      if (answer.kind === "set") writeKey(answer.value);
-    }
-  }
+  if (!meta.connection) return true;
+  if (!(await setupBaseUrls(ctx, session, draft, meta, slots))) return false;
+  if (!(await setupApiKey(ctx, session, draft, meta))) return false;
 
   // Still selectable, and still saved: what it needs is reported now and again
   // before the tool runs, so an unfinished provider never reads as a broken one.
@@ -410,6 +355,117 @@ async function collectProviderSetup(
     (requirement) => requirement.tool === undefined || slots.has(requirement.tool),
   );
   if (unmet.length > 0) ctx.ui.notify(missingRequirementMessage(meta.name, unmet), "error");
+  return true;
+}
+
+/**
+ * Asks for the base URLs the provider declares for the scopes it was picked for.
+ *
+ * @param ctx - The command context the prompts and notices go through.
+ * @param session - The session, for the catalog the resolver needs.
+ * @param draft - The config being built; mutated in place.
+ * @param meta - The provider being set up.
+ * @param slots - The slots that chose it, which decide what is asked for.
+ * @returns False when the user cancelled, or when a new URL was refused.
+ */
+async function setupBaseUrls(
+  ctx: ExtensionCommandContext,
+  session: WebboxSession,
+  draft: WebToolsConfig,
+  meta: ProviderMeta,
+  slots: ReadonlySet<ProviderTool>,
+): Promise<boolean> {
+  const spec = meta.connection?.baseUrl;
+  // The shorthand answers for every capability and is asked once; a split
+  // declaration is asked per capability the chosen slots actually use.
+  const scopes = baseUrlScopes(spec).filter((scope) => scope === undefined || slots.has(scope));
+  for (const scope of scopes) {
+    const resolved = resolveBaseUrl(session.catalog, meta.name, draft, scope);
+    const noun = `${meta.label}${scope ? ` ${scope}` : ""} base URL`;
+    // A value from the environment cannot be overridden from here: it would
+    // shadow whatever is typed. A broken one is named where it lives, because
+    // the fix is in that variable and not in this prompt.
+    if (resolved.envVar) {
+      if (resolved.problem) {
+        ctx.ui.notify(
+          `${noun} in ${resolved.envVar} is not an http(s) URL. Fix it there; it cannot be overridden here.`,
+          "error",
+        );
+      } else {
+        reportEnvValue(ctx, noun, resolved.envVar);
+      }
+      continue;
+    }
+    if (resolved.problem) {
+      ctx.ui.notify(
+        `${noun} in the config is not an http(s) URL. Enter a new one, or - to clear it.`,
+        "error",
+      );
+    }
+    // The URL is never echoed: it can carry credentials, and what a prompt needs
+    // to say is whether one is set.
+    const state: FieldState =
+      resolved.source === "config" ? "saved" : resolved.value ? "default" : "unset";
+    const answer = await askField(ctx, noun, state);
+    if (!answer) return false;
+    if (answer.kind === "set" && !isHttpUrl(answer.value)) {
+      // Refuse here rather than at call time: an adapter built on `fetch`
+      // supports nothing else, and a saved URL that cannot work would only be
+      // reported once a tool ran.
+      ctx.ui.notify(`${noun} must be a valid HTTP or HTTPS URL. No changes saved.`, "error");
+      return false;
+    }
+    if (answer.kind !== "keep") {
+      draft.baseUrls = updateProviderEntry(
+        draft.baseUrls ?? {},
+        meta.name,
+        applyBaseUrlEdit(
+          configuredBaseUrlEntry(draft, meta.name),
+          spec,
+          scope,
+          answer.kind === "set" ? answer.value : undefined,
+        ),
+      );
+    }
+  }
+  return true;
+}
+
+/**
+ * Asks for the provider's API key, when it declares one.
+ *
+ * @param ctx - The command context the prompts and notices go through.
+ * @param session - The session, for the catalog the resolver needs.
+ * @param draft - The config being built; mutated in place.
+ * @param meta - The provider being set up.
+ * @returns False when the user cancelled, so the caller can drop the save.
+ */
+async function setupApiKey(
+  ctx: ExtensionCommandContext,
+  session: WebboxSession,
+  draft: WebToolsConfig,
+  meta: ProviderMeta,
+): Promise<boolean> {
+  const declared = meta.connection?.apiKey;
+  if (!declared) return true;
+
+  const noun = `${meta.label} API key`;
+  const resolved = resolveApiKey(session.catalog, meta.name, draft);
+  if (resolved.envVar) {
+    reportEnvValue(ctx, noun, resolved.envVar);
+    return true;
+  }
+
+  const title = `${noun}${declared.required ? "" : " (optional)"}`;
+  const answer = await askField(ctx, title, resolved.value ? "saved" : "unset");
+  if (!answer) return false;
+  if (answer.kind !== "keep") {
+    draft.apiKeys = updateProviderEntry(
+      draft.apiKeys ?? {},
+      meta.name,
+      answer.kind === "set" ? answer.value : undefined,
+    );
+  }
   return true;
 }
 

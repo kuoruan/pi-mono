@@ -406,7 +406,9 @@ describe("/webbox command", () => {
 
     expect(readConfig().baseUrls).toEqual({ jina: { fetch: "http://reader.test:3000" } });
     expect(readConfig().apiKeys).toEqual({ jina: "jina-key" });
-    expect(inputMock(ctx).mock.calls[0][0]).toBe("Jina fetch base URL");
+    expect(inputMock(ctx).mock.calls[0][0]).toBe(
+      "Jina fetch base URL — Leave blank to use the default URL.",
+    );
   });
 
   it("keeps the stored per-capability URL when the answer is empty", async () => {
@@ -418,6 +420,28 @@ describe("/webbox command", () => {
     await captured.commands.get("webbox")?.handler("config", ctx as never);
 
     expect(readConfig().baseUrls).toEqual({ jina: { fetch: "http://stored.test:3000" } });
+  });
+
+  it("says in each title what a blank answer does", async () => {
+    // The host's input dialog draws the title and drops the placeholder, so a
+    // prompt that does not say it leaves "Enter" reading as "fill this in again".
+    writeConfig({
+      baseUrls: { jina: { fetch: "http://stored.test:3000" } },
+      apiKeys: { jina: "jina-stored-key" },
+    });
+    const { captured } = registerAndCapture();
+    const ctx = createMockCtx({ hasUI: true });
+    answerSelects(ctx, "None (disables web_search)", "Jina", "None (disables web_answer)");
+    inputMock(ctx).mockResolvedValueOnce("").mockResolvedValueOnce("");
+    await captured.commands.get("webbox")?.handler("config", ctx as never);
+
+    expect(inputMock(ctx).mock.calls.map(([title]) => title)).toEqual([
+      'Jina fetch base URL — Leave blank to keep the current value. Type "-" to clear it.',
+      'Jina API key — Leave blank to keep the current value. Type "-" to clear it.',
+    ]);
+    // Two bare Enters write nothing: what "keep" means is no write at all.
+    expect(readConfig().baseUrls).toEqual({ jina: { fetch: "http://stored.test:3000" } });
+    expect(readConfig().apiKeys).toEqual({ jina: "jina-stored-key" });
   });
 
   it("clears a per-capability URL without leaving an empty entry", async () => {
@@ -441,7 +465,9 @@ describe("/webbox command", () => {
 
     expect(readConfig().baseUrls).toEqual({ searxng: "http://fixed.test:8080" });
     // The invalid value is reported before the prompt, not after the save.
-    expect(notifyMessages(ctx).some(([msg]) => msg.includes("is not an http(s) URL"))).toBe(true);
+    expect(notifyMessages(ctx).map(([msg]) => msg)).toContain(
+      "SearXNG base URL in the config is not an http(s) URL. Enter a new one, or - to clear it.",
+    );
   });
 
   it("lets an unusable configured URL be cleared", async () => {
@@ -763,7 +789,9 @@ describe("/webbox command — self-hosted declarations", () => {
     await captured.commands.get("webbox")?.handler("config", ctx as never);
 
     expect(inputMock(ctx).mock.calls).toHaveLength(0);
-    expect(notifyMessages(ctx).some(([msg]) => msg.includes("SEARXNG_URL"))).toBe(true);
+    expect(notifyMessages(ctx).map(([msg]) => msg)).toContain(
+      "SearXNG base URL is set by SEARXNG_URL. Unset it to edit here.",
+    );
     // Nothing written: an env var would shadow it anyway.
     expect(readConfig().baseUrls).toBeUndefined();
     expect(readConfig().apiKeys).toBeUndefined();
@@ -1249,7 +1277,9 @@ describe("/webbox command — user modules", () => {
     await captured.commands.get("webbox")?.handler("config", ctx as never);
 
     expect(inputMock(ctx).mock.calls).toHaveLength(1);
-    expect(String(inputMock(ctx).mock.calls[0][0])).toBe("Local search base URL");
+    expect(String(inputMock(ctx).mock.calls[0][0])).toBe(
+      "Local search base URL — Leave blank to keep this field unset.",
+    );
     expect(readConfig().baseUrls).toEqual({ local: { search: "http://search.test:9000" } });
     // The fetch URL this flow never asked for is not reported as a failure: the
     // slots that chose this provider do not use it.
@@ -1313,8 +1343,8 @@ describe("/webbox command — user modules", () => {
     await captured.commands.get("webbox")?.handler("config", ctx as never);
 
     expect(inputMock(ctx).mock.calls.map(([title]) => title)).toEqual([
-      "Jina search base URL",
-      "Jina API key",
+      "Jina search base URL — Leave blank to use the default URL.",
+      "Jina API key — Leave blank to keep this field unset.",
     ]);
     expect(readConfig().baseUrls).toEqual({ jina: { search: "http://search.test:9000" } });
   });

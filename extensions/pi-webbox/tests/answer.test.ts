@@ -584,7 +584,9 @@ describe("a custom provider that answers", () => {
       answer: "mine",
     });
     expect(readConfig().baseUrls).toEqual({ mine: { answer: "http://answer.test" } });
-    expect(inputMock(ctx).mock.calls[1]?.[0]).toBe("Mine answer base URL");
+    expect(inputMock(ctx).mock.calls[1]?.[0]).toBe(
+      "Mine answer base URL — Leave blank to keep this field unset.",
+    );
   });
 
   it("reports its answer base URL in /webbox status", async () => {
