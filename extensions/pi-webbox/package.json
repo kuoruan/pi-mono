@@ -1,6 +1,6 @@
 {
   "name": "pi-webbox",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "Web search, page fetching, and grounded answers for Pi with pluggable providers.",
   "keywords": [
     "grounded-answers",
