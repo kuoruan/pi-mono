@@ -37,7 +37,7 @@ import type {
 } from "./types.ts";
 
 const PROVIDERS_DIR_NAME = "providers";
-const MODULE_EXTENSIONS = [".ts", ".mts", ".js"] as const;
+const MODULE_EXTENSIONS = [".ts", ".mts", ".js", ".mjs"] as const;
 
 export interface ProviderModuleLoadOptions {
   dir?: string;
@@ -58,7 +58,8 @@ export function providerModulesDir(): string {
  * Whether a directory entry is a provider module this loader will import.
  *
  * @param name - The entry's file name.
- * @returns True for `.ts`/`.mts`/`.js`, ignoring declarations, dotfiles and `_`-prefixed files.
+ * @returns True for `.ts`/`.mts`/`.js`/`.mjs`, ignoring declarations, dotfiles and `_`-prefixed
+ *   files.
  */
 function isProviderModule(name: string): boolean {
   if (name.startsWith(".") || name.startsWith("_")) return false;

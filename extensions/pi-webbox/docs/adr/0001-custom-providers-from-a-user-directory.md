@@ -12,7 +12,7 @@ That is the wrong answer when a provider someone wants does not exist in the cat
 
 ## Decision
 
-A provider may be a user-authored module in `<agent-dir>/webbox/providers/` (`~/.pi/agent/webbox/providers/`). The directory is scanned at extension load, first level only, `.ts`/`.mts`/`.js`, excluding `*.d.ts`, dotfiles, `_`-prefixed files and `node_modules`, in filename order.
+A provider may be a user-authored module in `<agent-dir>/webbox/providers/` (`~/.pi/agent/webbox/providers/`). The directory is scanned at extension load, first level only, `.ts`/`.mts`/`.js`/`.mjs`, excluding `*.d.ts`, dotfiles, `_`-prefixed files and `node_modules`, in filename order.
 
 Each module is imported with `jiti` (`moduleCache: false`) and must default-export a `CustomProvider` object (a CommonJS `module.exports = {…}` counts as the default) — a plain object, a class instance, or the result of the optional `defineProvider()` identity helper. It declares `name`, `label`, an optional `connection` and at least one of `search(query, context)` / `fetch(url, format, context)`: the subject first, then one context object. That form mirrors the built-in adapters, whose context carries only call parameters; a module's context extends it with what the host resolves — `creds: { apiKey?, baseUrl?, headers? }` (the header split is [0004](0004-custom-request-headers.md)'s), plus `fetchPage` for fetch.
 

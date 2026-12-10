@@ -161,7 +161,7 @@ That is deliberate. A replacement would attach the built-in's credentials and se
 
 ## Loading
 
-- The directory is scanned once, at extension load. `.ts`, `.mts` and `.js` are imported; `*.d.ts`, dotfiles, `_`-prefixed files and `node_modules` are not. Files load in filename order.
+- The directory is scanned once, at extension load. `.ts`, `.mts`, `.js` and `.mjs` are imported; `*.d.ts`, dotfiles, `_`-prefixed files and `node_modules` are not. Files load in filename order.
 - Modules are TypeScript compiled at load by `jiti`, the same loader Pi uses for its own extensions, with the module cache off so an edited provider is re-read on the next load.
 - Editing a provider takes effect at the next start; a module you delete stops being registered then too.
 - A module that fails to import, does not export an object, is missing `name` or `label`, implements neither method, or reuses a name that is already taken is **skipped** and recorded. `/webbox status` lists it with the reason; the tools keep working with everything else.

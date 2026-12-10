@@ -72,13 +72,14 @@ describe("loadProviderModules — scanning", () => {
     });
   });
 
-  it("imports .ts, .mts and .js, and nothing else", () => {
+  it("imports .ts, .mts, .js and .mjs, and nothing else", () => {
     writeModules([
       "a.ts",
       "b.mts",
       "c.js",
-      "d.d.ts",
-      "e.json",
+      "d.mjs",
+      "e.d.ts",
+      "f.json",
       ".hidden.ts",
       "_draft.ts",
       "notes.md",
@@ -92,8 +93,8 @@ describe("loadProviderModules — scanning", () => {
       },
     });
 
-    expect(imported).toEqual(["a.ts", "b.mts", "c.js"]);
-    expect(result.metas.map((meta) => meta.name)).toEqual(["a", "b", "c"]);
+    expect(imported).toEqual(["a.ts", "b.mts", "c.js", "d.mjs"]);
+    expect(result.metas.map((meta) => meta.name)).toEqual(["a", "b", "c", "d"]);
   });
 
   it("reports an unreadable directory instead of throwing", () => {
