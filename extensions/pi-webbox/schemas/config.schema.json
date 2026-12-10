@@ -1,0 +1,214 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/kuoruan/pi-mono/master/extensions/pi-webbox/schemas/config.schema.json",
+  "title": "pi-webbox configuration",
+  "description": "Configuration for pi-webbox, the web_search / web_fetch / web_answer extension for Pi. Lives at ~/.pi/agent/webbox/config.json — global only, written with mode 0600. Every key is optional and unknown keys round-trip untouched, because /webbox rewrites this file and must not drop what it does not recognise.",
+  "type": "object",
+  "properties": {
+    "$schema": {
+      "type": "string",
+      "description": "Editor schema association, pointing at this file's $id — ignored at load."
+    },
+    "provider": {
+      "description": "Backend per tool. A string is one shared choice for search and fetch, and never enables answer; an object names each slot, where an omitted field takes that slot's default (search: brave, fetch: http, answer: off) and null turns that tool off.",
+      "oneOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "search": {
+              "$ref": "#/$defs/slot"
+            },
+            "fetch": {
+              "$ref": "#/$defs/slot"
+            },
+            "answer": {
+              "$ref": "#/$defs/slot"
+            }
+          },
+          "additionalProperties": true
+        }
+      ]
+    },
+    "apiKeys": {
+      "type": "object",
+      "description": "API key per provider, keyed by provider name. The provider's own key environment variable wins over this map; a blank value is no key.",
+      "additionalProperties": {
+        "type": "string"
+      }
+    },
+    "baseUrls": {
+      "type": "object",
+      "description": "Base URL per provider, keyed by provider name. Only consulted for a provider that declares one — the built-in fastcrw, firecrawl, jina, kimi, minimax, ollama, searxng and zai, or a module that does. An environment variable wins over this map, and a URL that is not http(s) is refused rather than replaced.",
+      "additionalProperties": {
+        "$ref": "#/$defs/baseUrlEntry"
+      }
+    },
+    "headers": {
+      "type": "object",
+      "description": "Extra request headers per provider, keyed by provider name. An entry that cannot be sent is dropped and counted, never allowed to disable the provider.",
+      "additionalProperties": {
+        "type": "object",
+        "properties": {
+          "api": {
+            "type": "object",
+            "description": "Headers for the provider's own requests — the call that searches, scrapes or answers.",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "target": {
+            "type": "object",
+            "description": "Headers for the fetched page, keyed by origin (\"https://example.com\") or by \"*\" for every origin. \"*\" applies first and the matching origin's headers override it.",
+            "additionalProperties": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "additionalProperties": true
+      }
+    },
+    "guidance": {
+      "type": "object",
+      "description": "What the model reads about each tool, replacing the built-in text. Only search and fetch are overridable: web_answer registers only when the answer slot names a provider, and always uses its own wording.",
+      "properties": {
+        "search": {
+          "$ref": "#/$defs/guidanceFields"
+        },
+        "fetch": {
+          "$ref": "#/$defs/guidanceFields"
+        }
+      },
+      "additionalProperties": true
+    },
+    "proxy": {
+      "description": "\"direct\" (default), \"env\" for HTTPS_PROXY/HTTP_PROXY/NO_PROXY, or an http(s) proxy URL with credentials in its userinfo. A string applies to both paths; the object form decides them separately, an omitted field being direct. Anything else is reported as invalid and fails closed instead of falling back to direct.",
+      "oneOf": [
+        {
+          "$ref": "#/$defs/proxyPath"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "api": {
+              "$ref": "#/$defs/proxyPath"
+            },
+            "fetch": {
+              "$ref": "#/$defs/proxyPath"
+            }
+          },
+          "additionalProperties": true
+        }
+      ]
+    },
+    "interceptors": {
+      "type": "object",
+      "description": "Optional page-fetch interceptors.",
+      "properties": {
+        "github": {
+          "description": "The GitHub interceptor: false or absent leaves it off. A GitHub URL then reaches the configured fetch provider unchanged instead of being answered from a shallow clone of the repository.",
+          "oneOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "object",
+              "properties": {
+                "enabled": {
+                  "type": "boolean",
+                  "description": "Whether the interceptor runs at all — the object form's only switch."
+                },
+                "maxRepoSizeMB": {
+                  "type": "number",
+                  "description": "How large a repository may be, in megabytes, before the interceptor declines and the URL falls through to the provider."
+                },
+                "cloneTimeoutSeconds": {
+                  "type": "number",
+                  "description": "How long a clone may take, in seconds, before the interceptor declines."
+                },
+                "clonePath": {
+                  "type": "string",
+                  "description": "Where clones are kept. Must be a path on this machine; one that cannot be used is reported by /webbox status."
+                }
+              },
+              "additionalProperties": true
+            }
+          ]
+        }
+      },
+      "additionalProperties": true
+    }
+  },
+  "additionalProperties": true,
+  "$defs": {
+    "slot": {
+      "description": "A provider name, or null to turn that tool off. A name this session does not have is reported by /webbox rather than silently replaced; a module of your own has to sit in ~/.pi/agent/webbox/providers/.",
+      "oneOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "baseUrlEntry": {
+      "description": "One URL for every capability, or one per capability for a provider whose search, fetch and answer endpoints are separate services. Each capability resolves on its own: its environment variable, then this field, then the provider's declared default.",
+      "oneOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "search": {
+              "type": "string"
+            },
+            "fetch": {
+              "type": "string"
+            },
+            "answer": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": true
+        }
+      ]
+    },
+    "guidanceFields": {
+      "type": "object",
+      "description": "One tool's overridable prompt surface. A value that fails the loader's checks costs only its own key, which falls back to the built-in text.",
+      "properties": {
+        "promptSnippet": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The one-line description the model sees for this tool."
+        },
+        "promptGuidelines": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": "The usage rules the model sees for this tool, one per line. Replaces the whole built-in list; whitespace-only entries count as non-empty and are kept."
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The paragraph the model reads before the tool's parameters."
+        }
+      },
+      "additionalProperties": true
+    },
+    "proxyPath": {
+      "description": "\"direct\", \"env\", or an http(s) proxy URL with credentials in its userinfo. Anything else is reported as invalid at load.",
+      "type": "string"
+    }
+  }
+}

@@ -15,6 +15,8 @@ Two deliberate limits:
 - **Global only.** There is no project-level layer. The file holds provider API keys, and a `<project>/.pi/` layer is a directory people commit. Set the provider's key environment variable instead when a per-project key is needed — environment variables already win over this file.
 - **Not inside `extensions/`.** `<agent-dir>/extensions/` is Pi's extension discovery directory; a module dropped there can be executed by Pi itself. `webbox/` is not scanned, so nothing in it runs unless this extension loads it — which it does for `providers/`, on purpose. See [custom-providers.md](dev/custom-providers.md).
 
+Adding `"$schema": "https://raw.githubusercontent.com/kuoruan/pi-mono/master/extensions/pi-webbox/schemas/config.schema.json"` gives editors completion and validation from [`schemas/config.schema.json`](../schemas/config.schema.json); the key is ignored at load.
+
 The file is written with mode `0o600` (user read/write only). The chmod is best-effort: some filesystems ignore it, and it never gates whether the save succeeded. When the write itself fails, `/webbox` says so explicitly rather than claiming a save:
 
 ```
