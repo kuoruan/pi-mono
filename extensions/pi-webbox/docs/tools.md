@@ -90,6 +90,10 @@ The conversion is `@mdream/js` and runs on the page fetcher, so it applies where
     contentLength?: number,         // from the Content-Length header
     truncation?: TruncationResult,  // present only when the body was truncated
     fullOutputPath?: string,        // temp file holding the un-truncated body
+    preview?: {                     // the body's opening lines, for the TUI only
+      lines: string[],              //   never the header or the footer
+      omittedLines: number,         //   body lines past the preview
+    },
   }
 }
 ```

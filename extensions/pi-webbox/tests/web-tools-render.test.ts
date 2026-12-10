@@ -85,7 +85,7 @@ describe("web_search renderResult", () => {
     expect(text).not.toContain("Second");
   });
 
-  it("expanded view lists all results when count <= preview limit (5)", () => {
+  it("expanded view lists every returned result with its host", () => {
     const { search } = setup();
     const results = Array.from({ length: 4 }, (_, i) => ({
       title: `R${i + 1}`,
@@ -104,24 +104,49 @@ describe("web_search renderResult", () => {
     expect(text).not.toContain("more");
   });
 
-  it("expanded view caps at 5 and shows overflow line when count > 5", () => {
+  it("expanded view lists all ten results the provider may return", () => {
     const { search } = setup();
-    const results = Array.from({ length: 7 }, (_, i) => ({
-      title: `R${i + 1}`,
-      url: `https://x/${i}`,
+    const results = Array.from({ length: 10 }, (_, i) => ({
+      title: `Same title`,
+      url: `https://site${i}.example/x`,
       snippet: "",
     }));
     const node = search.renderResult?.(
-      { content: [], details: { resultCount: 7, results } } as never,
+      { content: [], details: { resultCount: 10, results } } as never,
       { expanded: true } as never,
       theme,
       undefined as never,
     ) as Text;
     const text = rendered(node);
-    expect(text).toContain("R1");
-    expect(text).toContain("R5");
-    expect(text).not.toContain("R6");
-    expect(text).toContain("... and 2 more");
+    // Two results with one title are told apart by where they point.
+    expect(text).toContain("site0.example");
+    expect(text).toContain("site9.example");
+    expect(text).not.toContain("more");
+  });
+
+  it("names the provider that answered, next to the count", () => {
+    const { search } = setup();
+    const node = search.renderResult?.(
+      { content: [], details: { resultCount: 2, backend: "brave", results: [] } } as never,
+      {} as never,
+      theme,
+      undefined as never,
+    ) as Text;
+    expect(rendered(node)).toContain("✓ 2 results · brave");
+  });
+
+  it("a result whose URL does not parse still renders its title", () => {
+    const { search } = setup();
+    const results = [{ title: "Broken", url: "not a url", snippet: "" }];
+    const node = search.renderResult?.(
+      { content: [], details: { resultCount: 1, results } } as never,
+      { expanded: true } as never,
+      theme,
+      undefined as never,
+    ) as Text;
+    const text = rendered(node);
+    expect(text).toContain("Broken");
+    expect(text).not.toContain(" · ");
   });
 });
 
@@ -209,34 +234,69 @@ describe("web_fetch renderResult", () => {
     expect(text).toContain("(truncated)");
   });
 
-  it("expanded: preview shows all lines when content has ≤ 15 lines", () => {
+  it("expanded: previews the body from details, never the formatted text", () => {
     const { fetch } = setup();
-    const body = Array.from({ length: 10 }, (_, i) => `line ${i + 1}`).join("\n");
     const node = fetch.renderResult?.(
-      { content: [{ type: "text", text: body }], details: { url: "https://x" } } as never,
+      {
+        content: [{ type: "text", text: "**Fetched:** https://x\n\nbody" }],
+        details: { url: "https://x", preview: { lines: ["body"], omittedLines: 0 } },
+      } as never,
       { expanded: true } as never,
       theme,
       undefined as never,
     ) as Text;
     const text = rendered(node);
-    expect(text).toContain("line 1");
-    expect(text).toContain("line 10");
-    expect(text).not.toContain("use read tool");
+    expect(text).toContain("body");
+    expect(text).not.toContain("**Fetched:**");
+    expect(text).not.toContain("more lines");
   });
 
-  it("expanded: preview caps at 15 lines and shows overflow hint when content exceeds limit", () => {
+  it("expanded: a preview-only omission says so and does not send anyone to a file", () => {
     const { fetch } = setup();
-    const body = Array.from({ length: 25 }, (_, i) => `line ${i + 1}`).join("\n");
     const node = fetch.renderResult?.(
-      { content: [{ type: "text", text: body }], details: { url: "https://x" } } as never,
+      {
+        content: [],
+        details: { url: "https://x", preview: { lines: ["line 1"], omittedLines: 9 } },
+      } as never,
       { expanded: true } as never,
       theme,
       undefined as never,
     ) as Text;
     const text = rendered(node);
     expect(text).toContain("line 1");
-    expect(text).toContain("line 15");
-    expect(text).not.toContain("line 16");
-    expect(text).toContain("use read tool to see full content");
+    expect(text).toContain("... 9 more lines (preview only)");
+    expect(text).not.toContain("read tool");
+  });
+
+  it("expanded: a truncated response shows where the rest was saved", () => {
+    const { fetch } = setup();
+    const node = fetch.renderResult?.(
+      {
+        content: [],
+        details: {
+          url: "https://x",
+          truncation: { truncated: true },
+          fullOutputPath: "/tmp/pi-webbox-fetch-abc/content.txt",
+          preview: { lines: ["line 1"], omittedLines: 9 },
+        },
+      } as never,
+      { expanded: true } as never,
+      theme,
+      undefined as never,
+    ) as Text;
+    const text = rendered(node);
+    expect(text).toContain("Full content: /tmp/pi-webbox-fetch-abc/content.txt");
+    expect(text).not.toContain("preview only");
+  });
+
+  it("expanded: no preview in the details renders nothing extra", () => {
+    const { fetch } = setup();
+    const node = fetch.renderResult?.(
+      { content: [{ type: "text", text: "body" }], details: { url: "https://x" } } as never,
+      { expanded: true } as never,
+      theme,
+      undefined as never,
+    ) as Text;
+    expect(rendered(node)).toBe("✓ Fetched");
   });
 });

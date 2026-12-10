@@ -17,6 +17,7 @@ import { readConfig } from "#src/config/config.ts";
 import { getVisibleProviderNames, instantiateProvider } from "#src/config/instantiate.ts";
 import type { ActiveProvider } from "#src/config/slots.ts";
 import type { WebboxSession } from "#src/session.ts";
+import { hostOf } from "#src/support/url.ts";
 
 import { DEFAULT_WEB_SEARCH_GUIDELINES, DEFAULT_WEB_SEARCH_SNIPPET } from "./defaults.ts";
 import type { TextToolResult } from "./result.ts";
@@ -43,7 +44,6 @@ export function providerSelectionDescription(
 const MIN_SEARCH_RESULTS = 1;
 const MAX_SEARCH_RESULTS = 10;
 const DEFAULT_SEARCH_RESULTS = 5;
-const SEARCH_RESULT_PREVIEW_LIMIT = 5;
 
 function clampSearchResultCount(requested: number | undefined): number {
   const value = requested ?? DEFAULT_SEARCH_RESULTS;
@@ -184,6 +184,9 @@ export function registerWebSearchTool(pi: ExtensionAPI, session: WebboxSession):
       const details = result.details as SearchDetails | undefined;
       const count = details?.resultCount ?? 0;
       let text = theme.fg("success", `✓ ${count} result${count !== 1 ? "s" : ""}`);
+      // The provider that answered, which is only the requested one when the
+      // model named it — the result is the first place the real one is known.
+      if (details?.backend) text += theme.fg("muted", ` · ${details.backend}`);
       if (expanded && details?.results) {
         text += renderSearchResultsPreview(details.results, theme);
       }
@@ -194,11 +197,13 @@ export function registerWebSearchTool(pi: ExtensionAPI, session: WebboxSession):
 
 function renderSearchResultsPreview(results: SearchResult[], theme: Theme): string {
   let text = "";
-  for (const r of results.slice(0, SEARCH_RESULT_PREVIEW_LIMIT)) {
+  // Every result the provider returned, which `max_results` already caps at ten:
+  // a title alone cannot tell two same-named pages apart, so each row carries
+  // its host too. Nothing here is an omission the model does not already have.
+  for (const r of results) {
+    const host = hostOf(r.url);
     text += `\n  ${theme.fg("dim", `• ${r.title}`)}`;
-  }
-  if (results.length > SEARCH_RESULT_PREVIEW_LIMIT) {
-    text += `\n  ${theme.fg("dim", `... and ${results.length - SEARCH_RESULT_PREVIEW_LIMIT} more`)}`;
+    if (host) text += theme.fg("muted", ` · ${host}`);
   }
   return text;
 }

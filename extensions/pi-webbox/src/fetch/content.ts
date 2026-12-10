@@ -36,6 +36,16 @@ import type { UrlInterceptor } from "./interceptors/types.ts";
 const FETCH_TEMP_DIR_PREFIX = "pi-webbox-fetch-";
 const FETCH_TEMP_FILE_NAME = "content.txt";
 
+/** How much of the body a renderer may show; the model always gets the whole text. */
+const PREVIEW_LINES = 15;
+
+/** The body's opening lines, for a renderer — never the header or the footer. */
+export interface FetchPreview {
+  lines: readonly string[];
+  /** Body lines past the preview, which the renderer only counts. */
+  omittedLines: number;
+}
+
 export interface FetchDetails {
   url: string;
   title?: string;
@@ -43,6 +53,7 @@ export interface FetchDetails {
   contentLength?: number;
   truncation?: TruncationResult;
   fullOutputPath?: string;
+  preview?: FetchPreview;
 }
 
 export interface FetchContentResult {
@@ -124,7 +135,19 @@ export async function fetchUrlContent(
     maxBytes: DEFAULT_MAX_BYTES,
   });
 
-  const details: FetchDetails = { url, title, contentType, contentLength };
+  const bodyLines = bodyText.split("\n");
+  const details: FetchDetails = {
+    url,
+    title,
+    contentType,
+    contentLength,
+    // The renderer reads this instead of parsing the text below, so the header
+    // and the footer it never shows cannot end up inside a preview.
+    preview: {
+      lines: bodyLines.slice(0, PREVIEW_LINES),
+      omittedLines: Math.max(0, bodyLines.length - PREVIEW_LINES),
+    },
+  };
 
   let output = truncation.content;
   if (truncation.truncated) {

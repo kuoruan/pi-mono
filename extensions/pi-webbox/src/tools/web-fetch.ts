@@ -18,8 +18,6 @@ import type { WebboxSession } from "#src/session.ts";
 import { DEFAULT_WEB_FETCH_GUIDELINES, DEFAULT_WEB_FETCH_SNIPPET } from "./defaults.ts";
 import type { TextToolResult } from "./result.ts";
 
-const FETCH_PREVIEW_LINE_LIMIT = 15;
-
 /**
  * Registers `web_fetch`, bound to the fetch provider the session holds. A
  * session with no fetch binding — a disabled or invalid slot — registers no
@@ -94,26 +92,27 @@ export function registerWebFetchTool(pi: ExtensionAPI, session: WebboxSession): 
       let text = theme.fg("success", "✓ Fetched");
       if (details?.title) text += theme.fg("muted", `: ${details.title}`);
       if (details?.truncation?.truncated) text += theme.fg("warning", " (truncated)");
-      if (expanded) {
-        const content = result.content[0];
-        if (content?.type === "text") {
-          text += renderFetchedContentPreview(content.text, theme);
-        }
-      }
+      if (expanded) text += renderFetchedContentPreview(details, theme);
       return new Text(text, 0, 0);
     },
   });
 }
 
-function renderFetchedContentPreview(content: string, theme: Theme): string {
-  const lines = content.split("\n");
-  const visible = lines.slice(0, FETCH_PREVIEW_LINE_LIMIT);
+function renderFetchedContentPreview(details: FetchDetails | undefined, theme: Theme): string {
+  const preview = details?.preview;
+  if (!preview) return "";
+
   let text = "";
-  for (const line of visible) {
+  for (const line of preview.lines) {
     text += `\n  ${theme.fg("dim", line)}`;
   }
-  if (lines.length > FETCH_PREVIEW_LINE_LIMIT) {
-    text += `\n  ${theme.fg("muted", "... (use read tool to see full content)")}`;
+  // Two different omissions, and each says what actually happened: the response
+  // was cut short (a file holds the rest), or only this preview is short (the
+  // model already has everything, so sending the reader to a file would lie).
+  if (details?.fullOutputPath) {
+    text += `\n  ${theme.fg("warning", `Full content: ${details.fullOutputPath}`)}`;
+  } else if (preview.omittedLines > 0) {
+    text += `\n  ${theme.fg("muted", `... ${preview.omittedLines} more lines (preview only)`)}`;
   }
   return text;
 }

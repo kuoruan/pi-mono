@@ -219,6 +219,19 @@ describe("fetchUrlContent — truncation and spill", () => {
     }
   });
 
+  it("previews the body's first lines and counts the rest", async () => {
+    const body = Array.from({ length: 40 }, (_, i) => `line ${i + 1}`).join("\n");
+    const { details } = await fetchUrlContent("https://example.com/long", {
+      format: "text",
+      provider: fullProvider(async () => ({ text: body, title: "Long" })),
+      interceptors: [],
+    });
+
+    expect(details.truncation).toBeUndefined();
+    expect(details.preview?.lines).toEqual(Array.from({ length: 15 }, (_, i) => `line ${i + 1}`));
+    expect(details.preview?.omittedLines).toBe(25);
+  });
+
   it("leaves short content untouched and spills nothing", async () => {
     const { text, details } = await fetchUrlContent("https://example.com/small", {
       format: "text",
