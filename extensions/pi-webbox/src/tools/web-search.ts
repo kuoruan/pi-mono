@@ -15,31 +15,13 @@ import { Type } from "typebox";
 import type { SearchResponse, SearchResult } from "#src/catalog/types.ts";
 import { readConfig } from "#src/config/config.ts";
 import { getVisibleProviderNames, instantiateProvider } from "#src/config/instantiate.ts";
-import type { ActiveProvider } from "#src/config/slots.ts";
 import type { WebboxSession } from "#src/session.ts";
 import { hostOf } from "#src/support/url.ts";
 
 import { DEFAULT_WEB_SEARCH_GUIDELINES, DEFAULT_WEB_SEARCH_SNIPPET } from "./defaults.ts";
+import { providerParameter } from "./provider-param.ts";
+import { renderCallLine, renderErrorLine, renderPartialLine, withBackend } from "./render.ts";
 import type { TextToolResult } from "./result.ts";
-
-/**
- * The `provider` parameter's description: what it overrides, which names it
- * accepts, and what a call does when the named provider is not set up.
- *
- * @param names - The selectable provider names, active one first.
- * @param active - The provider `web_search` is bound to in this session.
- * @returns The description text for the tool schema.
- */
-export function providerSelectionDescription(
-  names: readonly string[],
-  active: ActiveProvider,
-): string {
-  return (
-    "Provider to use for this call, overriding the one configured for web_search via /webbox. " +
-    `Selectable: ${names.join(", ")}. Default: ${active.name} (source: ${active.source}). ` +
-    "The named provider must be configured, or the call throws."
-  );
-}
 
 const MIN_SEARCH_RESULTS = 1;
 const MAX_SEARCH_RESULTS = 10;
@@ -95,7 +77,7 @@ export function registerWebSearchTool(pi: ExtensionAPI, session: WebboxSession):
 
   const config = readConfig();
   const guidance = config.guidance?.search ?? {};
-  const visibleProviders = getVisibleProviderNames(session.catalog, config, active);
+  const visibleProviders = getVisibleProviderNames(session.catalog, config, active, "search");
 
   pi.registerTool({
     name: "web_search",
@@ -107,7 +89,7 @@ export function registerWebSearchTool(pi: ExtensionAPI, session: WebboxSession):
     promptGuidelines: guidance.promptGuidelines ?? DEFAULT_WEB_SEARCH_GUIDELINES,
     parameters: Type.Object({
       query: Type.String({
-        description: "The search query. Be specific and use natural language.",
+        description: "What to search for. Natural language works better than keywords.",
       }),
       max_results: Type.Optional(
         Type.Number({
@@ -117,23 +99,7 @@ export function registerWebSearchTool(pi: ExtensionAPI, session: WebboxSession):
           maximum: MAX_SEARCH_RESULTS,
         }),
       ),
-      // Omitted entirely when no provider can answer a search: an empty
-      // literal union would be a parameter the model must not pass.
-      ...(visibleProviders.names.length > 0
-        ? {
-            provider: Type.Optional(
-              Type.Union(
-                visibleProviders.names.map((name) => Type.Literal(name)),
-                {
-                  description: providerSelectionDescription(
-                    visibleProviders.names,
-                    visibleProviders.active,
-                  ),
-                },
-              ),
-            ),
-          }
-        : {}),
+      ...providerParameter(visibleProviders, "web_search"),
     }),
 
     async execute(_toolCallId, params, signal, onUpdate, _ctx) {
@@ -170,25 +136,27 @@ export function registerWebSearchTool(pi: ExtensionAPI, session: WebboxSession):
       };
     },
 
-    renderCall(args, theme, _context) {
-      let text = theme.fg("toolTitle", theme.bold("WebSearch "));
-      text += theme.fg("accent", `"${args.query}"`);
-      if (args.provider) {
-        text += theme.fg("dim", ` via ${args.provider}`);
-      }
-      return new Text(text, 0, 0);
+    renderCall(args, theme) {
+      return renderCallLine(
+        theme,
+        "WebSearch",
+        `"${args.query}"`,
+        args.provider ? ` via ${args.provider}` : "",
+      );
     },
 
-    renderResult(result, { expanded, isPartial }, theme, _context) {
-      if (isPartial) {
-        return new Text(theme.fg("warning", "Searching..."), 0, 0);
-      }
+    renderResult(result, { expanded, isPartial }, theme, context) {
+      if (isPartial) return renderPartialLine(theme, "Searching...");
+      if (context.isError) return renderErrorLine(result, theme);
       const details = result.details as SearchDetails | undefined;
       const count = details?.resultCount ?? 0;
-      let text = theme.fg("success", `✓ ${count} result${count !== 1 ? "s" : ""}`);
       // The provider that answered, which is only the requested one when the
       // model named it — the result is the first place the real one is known.
-      if (details?.backend) text += theme.fg("muted", ` · ${details.backend}`);
+      let text = withBackend(
+        theme,
+        theme.fg("success", `✓ ${count} result${count !== 1 ? "s" : ""}`),
+        details?.backend,
+      );
       if (expanded && details?.results) {
         text += renderSearchResultsPreview(details.results, theme);
       }

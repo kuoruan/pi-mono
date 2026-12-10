@@ -8,7 +8,7 @@
  * one call without touching persisted state.
  */
 
-import { buildProvider, findProvider, searchableProviderNames } from "#src/catalog/registry.ts";
+import { buildProvider, findProvider, providerNamesFor } from "#src/catalog/registry.ts";
 import type {
   AnswerProvider,
   FetchProvider,
@@ -37,38 +37,40 @@ export interface VisibleProviderNames {
 }
 
 /**
- * The names `web_search`'s per-call `provider` may take: the search slot's
- * provider first, then every other usable search provider. Empty when nothing
- * in the catalog can search — the parameter is then left out entirely.
+ * The names a tool's per-call `provider` may take: the slot's provider first,
+ * then every other usable provider for that capability. Empty when nothing in
+ * the catalog can serve it — the parameter is then left out entirely.
  *
  * @param catalog - The providers this session loaded.
  * @param config - The parsed config.
- * @param active - The provider `web_search` is bound to in this session; the
+ * @param active - The provider the calling tool is bound to in this session; the
  *   caller passes the binding, so the enum can never disagree with the call.
+ * @param tool - The capability the override has to serve.
  * @returns The active provider and the names to advertise.
  */
 export function getVisibleProviderNames(
   catalog: ProviderCatalog,
   config: WebToolsConfig,
   active: ActiveProvider,
+  tool: ProviderTool,
 ): VisibleProviderNames {
   // Candidates come from the file (that is where credentials live); the active
   // provider and its tier come from the caller's session record, so the schema
   // and the next call cannot disagree.
   const configured = catalog.metas
-    // A provider is offered only if it declares search and its declaration is
-    // satisfied: choosing one must never depend on building an adapter.
+    // A provider is offered only if it declares the capability and its
+    // declaration is satisfied: choosing one must never depend on building an
+    // adapter.
     .filter(
-      (meta) =>
-        meta.capabilities.search && providerReadiness(catalog, meta, config, "search").ready,
+      (meta) => meta.capabilities[tool] && providerReadiness(catalog, meta, config, tool).ready,
     )
     .map((meta) => meta.name);
 
-  // Including the configured one: a fetch-only module in the search slot is
+  // Including the configured one: a provider that cannot serve the slot is
   // reported by `/webbox status`, not smuggled into the enum. No candidates
   // leaves the parameter out entirely (an empty literal union would be unusable).
   const activeIsUsable = catalog.metas.some(
-    (meta) => meta.name === active.name && meta.capabilities.search,
+    (meta) => meta.name === active.name && meta.capabilities[tool],
   );
   const names = configured.filter((name) => name !== active.name);
   if (activeIsUsable) names.unshift(active.name);
@@ -76,18 +78,23 @@ export function getVisibleProviderNames(
 }
 
 /**
- * Rejects a name `web_search`'s per-call `provider` cannot take: unknown, or
- * known but unable to search.
+ * Rejects a name a per-call `provider` cannot take: unknown, or known but unable
+ * to serve that capability.
  *
  * @param catalog - The providers this session loaded.
  * @param name - The name to check.
- * @throws Error naming the rejected provider and the search-capable alternatives.
+ * @param tool - The capability the call needs.
+ * @throws Error naming the rejected provider and the alternatives that serve it.
  */
-export function assertKnownProvider(catalog: ProviderCatalog, name: string): void {
+export function assertKnownProvider(
+  catalog: ProviderCatalog,
+  name: string,
+  tool: ProviderTool,
+): void {
   const meta = findProvider(catalog, name);
-  if (meta?.capabilities.search) return;
-  const names = searchableProviderNames(catalog);
-  throw new Error(`Unknown web_search provider: "${name}". Valid providers: ${names.join(", ")}`);
+  if (meta?.capabilities[tool]) return;
+  const names = providerNamesFor(catalog, tool);
+  throw new Error(`Unknown web_${tool} provider: "${name}". Valid providers: ${names.join(", ")}`);
 }
 
 /** What one call needs from the selection layer. */
@@ -96,7 +103,7 @@ export interface InstantiateOptions<T extends ProviderTool = ProviderTool> {
   tool: T;
   /** The provider this tool was registered with. */
   bound?: string;
-  /** The per-call `provider` override; `web_search` only. */
+  /** The per-call `provider` override, on any of the three tools. */
   override?: string;
   /** The page fetcher this load lends a provider that fetches pages. */
   pageFetcher?: PageFetcher;
@@ -141,7 +148,7 @@ export function instantiateProvider(
 ): InstantiatedProvider<ProviderAdapter> {
   let providerName: string;
   if (override !== undefined) {
-    assertKnownProvider(catalog, override);
+    assertKnownProvider(catalog, override, tool);
     providerName = override;
   } else if (bound !== undefined) {
     providerName = bound;

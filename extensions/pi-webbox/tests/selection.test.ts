@@ -10,7 +10,7 @@ import { HttpResponse } from "msw";
 import { beforeEach, describe, expect, it } from "vitest";
 
 import { loadProviderModules } from "#src/catalog/custom.ts";
-import { BUILTIN_PROVIDERS, searchableProviderNames } from "#src/catalog/registry.ts";
+import { BUILTIN_PROVIDERS, providerNamesFor } from "#src/catalog/registry.ts";
 import type { ProviderCatalog, ProviderMeta, ProviderTool } from "#src/catalog/types.ts";
 import { applyBaseUrlEdit } from "#src/config/base-urls.ts";
 import { readConfig } from "#src/config/config.ts";
@@ -653,7 +653,7 @@ describe("getVisibleProviderNames", () => {
       provider: { search: "exa", fetch: "tavily" },
       apiKeys: { tavily: "a", exa: "b", serper: "c" },
     };
-    expect(getVisibleProviderNames(catalog, config, boundTo(config)).names).toEqual([
+    expect(getVisibleProviderNames(catalog, config, boundTo(config), "search").names).toEqual([
       "exa",
       "tavily",
       "serper",
@@ -664,7 +664,7 @@ describe("getVisibleProviderNames", () => {
 
   it("advertises the caller's binding first", () => {
     const config: WebToolsConfig = { provider: { fetch: "exa" } };
-    expect(getVisibleProviderNames(catalog, config, boundTo(config))).toEqual({
+    expect(getVisibleProviderNames(catalog, config, boundTo(config), "search")).toEqual({
       active: { name: "brave", source: "default" },
       names: ["brave", "searxng", "ollama"],
     });
@@ -673,7 +673,7 @@ describe("getVisibleProviderNames", () => {
   it("never lists a configured provider that cannot search", () => {
     catalog = loadProviderModules({ builtin: [...BUILTIN_PROVIDERS, FETCH_ONLY] });
     const config: WebToolsConfig = { apiKeys: { fetchonly: "k" } };
-    const names = getVisibleProviderNames(catalog, config, BRAVE_DEFAULT).names;
+    const names = getVisibleProviderNames(catalog, config, BRAVE_DEFAULT, "search").names;
     expect(names).not.toContain("fetchonly");
   });
 
@@ -681,7 +681,7 @@ describe("getVisibleProviderNames", () => {
     catalog = loadProviderModules({
       builtin: [...BUILTIN_PROVIDERS.filter((meta) => meta.name !== "brave"), FETCH_ONLY],
     });
-    expect(getVisibleProviderNames(catalog, {}, BRAVE_DEFAULT).names).toEqual([
+    expect(getVisibleProviderNames(catalog, {}, BRAVE_DEFAULT, "search").names).toEqual([
       "searxng",
       "ollama",
     ]);
@@ -689,7 +689,7 @@ describe("getVisibleProviderNames", () => {
 
   it("offers nothing when the catalog has no search-capable provider", () => {
     catalog = loadProviderModules({ builtin: [FETCH_ONLY] });
-    expect(getVisibleProviderNames(catalog, {}, BRAVE_DEFAULT).names).toEqual([]);
+    expect(getVisibleProviderNames(catalog, {}, BRAVE_DEFAULT, "search").names).toEqual([]);
   });
 
   it("does not put a fetch-only provider in the slot back into the enum", () => {
@@ -697,7 +697,7 @@ describe("getVisibleProviderNames", () => {
     // back to the search-capable providers that are ready.
     catalog = loadProviderModules({ builtin: [...BUILTIN_PROVIDERS, FETCH_ONLY] });
     const config: WebToolsConfig = { provider: { search: "fetchonly" } };
-    const { active, names } = getVisibleProviderNames(catalog, config, BRAVE_DEFAULT);
+    const { active, names } = getVisibleProviderNames(catalog, config, BRAVE_DEFAULT, "search");
     expect(active).toEqual({ name: "brave", source: "default" });
     expect(names).toEqual(["brave", "searxng", "ollama"]);
   });
@@ -706,13 +706,37 @@ describe("getVisibleProviderNames", () => {
     // The search slot errors on an unknown name, so the enum advertises the
     // ready search providers and never the bogus one.
     const config: WebToolsConfig = { provider: "bogus", apiKeys: { tavily: "a" } };
-    const { active, names } = getVisibleProviderNames(catalog, config, BRAVE_DEFAULT);
+    const { active, names } = getVisibleProviderNames(catalog, config, BRAVE_DEFAULT, "search");
     expect(active).toEqual({ name: "brave", source: "default" });
     expect(names).toEqual(["brave", "tavily", "searxng", "ollama"]);
   });
 
+  it("offers the providers of the capability the call needs", () => {
+    const config: WebToolsConfig = { provider: { search: "brave", fetch: "http" } };
+    const fetchNames = getVisibleProviderNames(
+      catalog,
+      config,
+      boundTo(config, "fetch"),
+      "fetch",
+    ).names;
+    expect(fetchNames).toContain("http");
+    expect(fetchNames).not.toContain("perplexity");
+    expect(getVisibleProviderNames(catalog, config, boundTo(config), "search").names).not.toContain(
+      "http",
+    );
+  });
+
+  it("offers both answer providers once both are configured, the bound one first", () => {
+    const config: WebToolsConfig = { apiKeys: { grok: "x", gemini: "g" } };
+    const bound: ActiveProvider = { name: "gemini", source: "config" };
+    expect(getVisibleProviderNames(catalog, config, bound, "answer").names).toEqual([
+      "gemini",
+      "grok",
+    ]);
+  });
+
   it("never returns an empty list while a search provider is usable", () => {
-    expect(getVisibleProviderNames(catalog, {}, BRAVE_DEFAULT).names).toEqual([
+    expect(getVisibleProviderNames(catalog, {}, BRAVE_DEFAULT, "search").names).toEqual([
       "brave",
       "searxng",
       "ollama",
@@ -735,21 +759,27 @@ describe("assertKnownProvider", () => {
   it("names every search-capable provider in the error, never the fetch-only one", () => {
     // Written out rather than derived from the same helper the message uses, so
     // a name leaking into the list fails instead of blessing itself.
-    expect(messageOf(() => assertKnownProvider(catalog, "bogus"))).toBe(
+    expect(messageOf(() => assertKnownProvider(catalog, "bogus", "search"))).toBe(
       'Unknown web_search provider: "bogus". Valid providers: brave, tavily, serper, exa, youcom, jina, firecrawl, fastcrw, perplexity, kagi, parallel, linkup, searxng, ollama, deepseek, kimi, zai, baidu, doubao, minimax',
     );
     expect(catalog.metas.map((meta) => meta.name)).toContain("http");
   });
 
   it("rejects a known provider that cannot search, with the same shaped message", () => {
-    expect(messageOf(() => assertKnownProvider(catalog, "http"))).toBe(
+    expect(messageOf(() => assertKnownProvider(catalog, "http", "search"))).toBe(
       'Unknown web_search provider: "http". Valid providers: brave, tavily, serper, exa, youcom, jina, firecrawl, fastcrw, perplexity, kagi, parallel, linkup, searxng, ollama, deepseek, kimi, zai, baidu, doubao, minimax',
     );
   });
 
+  it("names the capability that rejected the override", () => {
+    expect(messageOf(() => assertKnownProvider(catalog, "perplexity", "fetch"))).toBe(
+      'Unknown web_fetch provider: "perplexity". Valid providers: tavily, serper, exa, youcom, jina, firecrawl, fastcrw, kagi, parallel, linkup, ollama, kimi, zai, http',
+    );
+  });
+
   it("accepts every search-capable name", () => {
-    for (const name of searchableProviderNames(catalog)) {
-      expect(() => assertKnownProvider(catalog, name)).not.toThrow();
+    for (const name of providerNamesFor(catalog, "search")) {
+      expect(() => assertKnownProvider(catalog, name, "search")).not.toThrow();
     }
   });
 });

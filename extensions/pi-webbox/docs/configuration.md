@@ -1,6 +1,6 @@
 # Configuration reference
 
-Where the config file lives, every key it accepts, how malformed values are handled, and the full `/webbox` command surface.
+Where the config file lives, every key it accepts, how malformed values are handled, and the full `/webbox` command surface. `/webbox config` writes this file for you; editing it by hand works too, and [when a change lands](#when-a-change-lands) says what each key affects.
 
 ## File location
 
@@ -13,7 +13,7 @@ The path is derived from Pi's agent directory, so `PI_CODING_AGENT_DIR` (or `pi 
 Two deliberate limits:
 
 - **Global only.** There is no project-level layer. The file holds provider API keys, and a `<project>/.pi/` layer is a directory people commit. Set the provider's key environment variable instead when a per-project key is needed — environment variables already win over this file.
-- **Not inside `extensions/`.** `<agent-dir>/extensions/` is Pi's extension discovery directory; a module dropped there can be executed by Pi itself. `webbox/` is not scanned, so nothing in it runs unless this extension loads it — which it does for `providers/`, on purpose. See [custom-providers.md](custom-providers.md).
+- **Not inside `extensions/`.** `<agent-dir>/extensions/` is Pi's extension discovery directory; a module dropped there can be executed by Pi itself. `webbox/` is not scanned, so nothing in it runs unless this extension loads it — which it does for `providers/`, on purpose. See [custom-providers.md](dev/custom-providers.md).
 
 The file is written with mode `0o600` (user read/write only). The chmod is best-effort: some filesystems ignore it, and it never gates whether the save succeeded. When the write itself fails, `/webbox` says so explicitly rather than claiming a save:
 
@@ -25,12 +25,12 @@ Failed to save web search config to ~/.pi/agent/webbox/config.json — disk writ
 
 | Key                                                          | Type                                                     | Default                                               | What it does                                                                                                                                                                                                                                                                                                |
 | ------------------------------------------------------------ | -------------------------------------------------------- | ----------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `provider`                                                   | `string \| { search?, fetch?, answer? }`                 | `search`: `"brave"`, `fetch`: `"http"`, `answer`: off | Backend per tool: a string is a shared choice (it never enables `answer`); an object names each slot, where an omitted field takes its default and `null` disables that tool — see [providers.md](providers.md#provider-selection)                                                                          |
+| `provider`                                                   | `string \| { search?, fetch?, answer? }`                 | `search`: `"brave"`, `fetch`: `"http"`, `answer`: off | Backend per tool: a string is a shared choice (it never enables `answer`); an object names each slot, where an omitted field takes its default and `null` disables that tool — see [providers.md](providers.md#choosing-a-provider)                                                                         |
 | `apiKeys`                                                    | `Record<string, string>`                                 | `{}`                                                  | Per-provider key map, keyed by provider name                                                                                                                                                                                                                                                                |
 | `baseUrls`                                                   | `Record<string, string \| { search?, fetch?, answer? }>` | `{}`                                                  | Base URL per provider; only consulted for providers that declare one (`fastcrw`, `firecrawl`, `jina`, `kimi`, `minimax`, `ollama`, `searxng`, `zai`, or a module that does). A string answers every capability; the object form names each capability, for a provider whose endpoints are separate services |
 | `headers`                                                    | `Record<string, { api?, target? }>`                      | `{}`                                                  | Per-provider request headers — see [Custom request headers](#custom-request-headers)                                                                                                                                                                                                                        |
 | `guidance.search.promptSnippet`                              | string                                                   | `"Search the web for up-to-date information"`         | One-line description the model sees for `web_search`                                                                                                                                                                                                                                                        |
-| `guidance.search.promptGuidelines`                           | string[]                                                 | 5 built-in lines                                      | Usage rules the model sees for `web_search`                                                                                                                                                                                                                                                                 |
+| `guidance.search.promptGuidelines`                           | string[]                                                 | 4 built-in lines                                      | Usage rules the model sees for `web_search`                                                                                                                                                                                                                                                                 |
 | `guidance.fetch.promptSnippet`                               | string                                                   | `"Fetch and read content from a specific URL"`        | One-line description the model sees for `web_fetch`                                                                                                                                                                                                                                                         |
 | `guidance.fetch.promptGuidelines`                            | string[]                                                 | 4 built-in lines                                      | Usage rules the model sees for `web_fetch`                                                                                                                                                                                                                                                                  |
 | `guidance.search.description` / `guidance.fetch.description` | string                                                   | one built-in line per tool                            | The tool's `description` — the paragraph the model reads before the parameters                                                                                                                                                                                                                              |
@@ -70,9 +70,9 @@ The split keeps a credential where it belongs: an `api` header never reaches a p
 
 Headers are merged over what the client builds for itself, matching names case-insensitively — a configured `authorization` replaces the adapter's `Authorization` rather than adding a second value. A configured header that replaces an authentication header does **not** satisfy a declared `connection.apiKey`: the provider still reports the key as missing until it is set.
 
-A configured entry is validated when it is read and dropped when it cannot be sent: a name must be an RFC 9110 field name, a value may not contain CR or LF, and both must be Latin-1 so the value can be serialized — a non-Latin-1 value would otherwise fail at the socket. A name may not be one the transport owns (`host`, `content-length`, `connection`, `transfer-encoding`), and one name may not appear twice in different case. Dropped entries never invalidate the rest; `/webbox status` reports how many are in effect and how many were dropped, and never a value.
+An entry that cannot be sent is dropped when it is read, and the rest still apply: the name must be an RFC 9110 field name and not one the transport owns (`host`, `content-length`, `connection`, `transfer-encoding`); the value may not contain CR or LF; both must be Latin-1; and one name may not appear twice in different case. `/webbox status` reports how many entries are in effect and how many were dropped — counts, never a name or a value.
 
-Vendor requests that carry `api` headers follow their redirects here, and the headers stop applying at the first hop that leaves the endpoint's origin. Page fetches re-resolve `target` headers per hop, so a redirect only receives what is configured for the origin it lands on.
+Headers stop at an origin boundary: an `api` set stops applying at the first redirect hop that leaves the endpoint's origin, and a `target` set is re-resolved per hop, so a redirect only receives what is configured for the origin it lands on.
 
 ## Network and proxies
 
@@ -109,15 +109,23 @@ An object decides them separately, where an omitted field is `direct` and never 
 
 **Not supported**: operating-system proxy settings (Windows registry, macOS network settings, GNOME), PAC files, `ALL_PROXY`, and SOCKS proxies.
 
-**Not routed here**: the extension never installs a global `fetch` dispatcher. `git` and `gh`, which the GitHub interceptor runs, keep their own proxy configuration, and a provider module's own requests are its own. A `direct` api path runs on the host's `fetch` and therefore inherits a proxy the host process enabled for it (Node started with `NODE_USE_ENV_PROXY=1`, for instance); with `api: "env"` the extension decides instead.
-
-`fetch` is read when the extension loads, so a change to it takes effect on the next load. `api` is read per call, together with the provider's credentials, so a change applies to the next request.
+**Not routed here**: the extension installs no global `fetch` dispatcher, so `git` and `gh` keep their own proxy configuration, and a provider module's own requests are its own. A `direct` api path runs on the host's `fetch` and therefore inherits a proxy the host process enabled for it (Node started with `NODE_USE_ENV_PROXY=1`, for instance); with `api: "env"` the extension decides instead.
 
 ## Failure behaviour
 
 When the file is missing, is not valid JSON, or is a directory, the whole file degrades to an empty config rather than crashing the session. A schema violation degrades per field: only the offending paths are dropped for the session (an empty config remains the floor when nothing salvageable is left).
 
 Guidance validation is independently fail-soft: an empty string, a wrong type, or an empty array in any `promptSnippet` / `promptGuidelines` / `description` field silently falls back to the built-in default for that field alone. The other fields are unaffected.
+
+## When a change lands
+
+| You changed                    | Takes effect                                     |
+| ------------------------------ | ------------------------------------------------ |
+| `provider`, `apiKeys`, headers | the next tool call (`api` proxy too)             |
+| `fetch` proxy                  | the next extension load — the next session start |
+| `guidance`, `interceptors`     | the next Pi session start                        |
+
+`/webbox status` prints `in effect now:` and `on next load:` when the file and the running session disagree.
 
 ## Executor guidance overrides
 
@@ -150,10 +158,6 @@ Guidance validation is independently fail-soft: an empty string, a wrong type, o
 
 Each field is independent: omit one and its built-in default is kept.
 
-**Guidance is read once, at registration time**, so guidance edits take effect on the next Pi session start. Provider and key config, by contrast, is re-read on every tool call — switching provider or key needs no restart.
-
-`interceptors.github` is read once too, when the session registers the extension: turning the GitHub interceptor on or off takes effect on the next session start.
-
 ## `/webbox`
 
 | Command             | What it does                                                                              |
@@ -168,7 +172,7 @@ Only `config` ever changes anything; the other four read and report. `config` is
 
 ### `/webbox config`
 
-Asks for a provider per tool — search, then fetch, then answer. Each prompt lists the slot's current provider first, then `(disabled)`, then the rest, and lists only providers that can serve that slot (so the built-in `http` provider is what "fetch" offers for plain HTTP). A provider is marked `(configured)` when its declaration is satisfied, or with what it still needs (`(no API key)`, `(no base URL)`) otherwise; pressing Enter keeps the current value. Picking the same provider for several slots asks for its fields once.
+Asks for a provider per tool — search, then fetch, then answer. Each prompt lists the slot's current provider first, then the row that turns it off (`None (disables web_search)`, `None (disables web_fetch)` or `None (disables web_answer)`), then the rest, and lists only providers that can serve that slot (so the built-in `http` provider is what "fetch" offers for plain HTTP). A provider is marked `(configured)` when its declaration is satisfied, or with what it still needs (`(no API key)`, `(no base URL)`) otherwise; pressing Enter keeps the current value. Picking the same provider for several slots asks for its fields once.
 
 What it then asks for comes from the provider's declaration, in this order: base URL, then API key. Three answers are distinct — **empty** keeps the stored value, **a single `-`** clears it, and **cancelling** (Esc) abandons the save. A field whose value comes from an environment variable is reported instead of asked for, because a value typed here would be shadowed by that variable. A provider whose required field is still missing is saved anyway with an error line naming it; the tool reports the same gap before it calls the provider.
 
@@ -211,4 +215,4 @@ Prints the resolved configuration without changing anything:
 | `MINIMAX_BASE_URL`                                                                                                                                                                                                                                                                                                                                                                                                                                                   | `https://api.minimax.io`    | MiniMax's regional host (`.io` or `.com`); wins over `baseUrls.minimax`                   |
 | `GITHUB_TOKEN`                                                                                                                                                                                                                                                                                                                                                                                                                                                       | —                           | Read only to display it masked in `/webbox status`; GitHub auth itself flows through `gh` |
 
-All values are trimmed, so an empty or whitespace-only variable counts as unset. A `Default` applies when neither the variable nor `baseUrls.<provider>` supplies a value.
+All values are trimmed, so an empty or whitespace-only variable counts as unset. A `Default` applies when neither the variable nor `baseUrls.<provider>` supplies a value. The tier order behind these, and what an unusable value does, is in [provider resolution](dev/provider-resolution.md).

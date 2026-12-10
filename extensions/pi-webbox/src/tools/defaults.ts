@@ -11,8 +11,7 @@ export const DEFAULT_WEB_SEARCH_GUIDELINES: string[] = [
   "Use web_search for information beyond your training data — recent events, current library versions, live API documentation.",
   'Use the current year from "Current date:" in your context when searching for recent information or documentation.',
   'After answering using search results, include a "Sources:" section listing relevant URLs as markdown hyperlinks: [Title](URL). Never skip this.',
-  "Domain filtering is supported to include or block specific websites.",
-  "If no API key is configured, ask the user to run /webbox config before proceeding.",
+  "If a call fails for a missing key, ask the user to run /webbox config before proceeding.",
 ];
 
 export const DEFAULT_WEB_FETCH_SNIPPET = "Fetch and read content from a specific URL";
@@ -24,7 +23,7 @@ export const DEFAULT_WEB_FETCH_GUIDELINES: string[] = [
 ];
 
 export const DEFAULT_WEB_ANSWER_SNIPPET =
-  "Web Answer: a grounded answer to a question, with citations. Costs a model call at the provider.";
+  "Answer a question from live web results, with citations; costs one model call at the vendor.";
 export const DEFAULT_WEB_ANSWER_GUIDELINES: string[] = [
   "Use web_answer for a direct question whose answer fits in a few sentences.",
   "Use web_search instead when you need the sources themselves, or to compare pages.",

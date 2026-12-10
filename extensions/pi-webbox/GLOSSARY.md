@@ -28,7 +28,7 @@ Web search, fetch and answers for Pi: three tools (`web_search`, `web_fetch`, `w
 
 **Slot resolution**: What one slot resolved to: `provider` (with `config` / `default` / `fallback` as its source), `disabled` (with `null` for an explicit `null` in the file, or `unset` for a slot nothing named and no default fills), or `invalid` (an unknown name or one without that capability). Only `provider` registers the tool.
 
-**Per-call provider**: The `web_search` parameter that targets a provider for one call without changing configuration. _Avoid_: override
+**Per-call provider**: The `provider` parameter on `web_search`, `web_fetch` or `web_answer` that targets a provider for one call without changing configuration. Offered only when another usable provider exists, so a single-provider setup carries no such parameter. _Avoid_: override
 
 ### Selection
 

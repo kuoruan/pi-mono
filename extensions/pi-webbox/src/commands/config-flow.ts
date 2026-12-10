@@ -37,7 +37,7 @@ import { sessionChange } from "#src/session.ts";
 import { isHttpUrl } from "#src/support/url.ts";
 
 const CONFIG_PATH = getConfigPath();
-const DISABLED_CHOICE = "(disabled)";
+
 // One prompt per slot, and each one says what the choice does. The answer slot
 // carries the warning because it is the one that spends a model call.
 const SLOT_TITLES: Record<ProviderTool, string> = {
@@ -51,6 +51,16 @@ export type SetupOutcome =
   | { kind: "saved"; config: WebToolsConfig; message: string; toolsChanged: boolean }
   | { kind: "cancelled" }
   | { kind: "failed"; message: string };
+
+/**
+ * The row that turns a slot off: picking it writes `null`, which unregisters the
+ * tool. It reads like the provider rows around it — a value, then what choosing
+ * it does — because this is a "which provider" list, and `None` is a value.
+ *
+ * @param tool - The slot whose tool the row turns off.
+ * @returns The row's label.
+ */
+const disabledChoice = (tool: ProviderTool) => `None (disables web_${tool})`;
 
 /**
  * Runs the whole picker: every slot, then each picked provider's fields.
@@ -178,7 +188,7 @@ async function chooseSlot(
   if (currentMeta) {
     entries.push({ name: currentMeta.name, label: slotLabel(session, currentMeta, current, tool) });
   }
-  entries.push({ label: DISABLED_CHOICE });
+  entries.push({ label: disabledChoice(tool) });
   for (const meta of metas) {
     if (meta.name !== currentMeta?.name)
       entries.push({ name: meta.name, label: slotLabel(session, meta, current, tool) });

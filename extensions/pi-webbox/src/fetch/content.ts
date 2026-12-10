@@ -48,6 +48,8 @@ export interface FetchPreview {
 
 export interface FetchDetails {
   url: string;
+  /** The provider that produced the body; absent when an interceptor answered. */
+  backend?: string;
   title?: string;
   contentType?: string;
   contentLength?: number;

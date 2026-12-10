@@ -55,12 +55,7 @@ const youcomSearchKey = async () => {
 
 /** The `provider` enum `web_search` bakes into its registered schema. */
 interface ProviderEnumSchema {
-  properties: { provider: { anyOf: ProviderEnumEntry[]; description: string } };
-}
-
-/** One literal of that enum. */
-interface ProviderEnumEntry {
-  const: string;
+  properties: { provider: { enum: string[]; description: string } };
 }
 
 /** The enum's names and its description, as a test reads them. */
@@ -85,7 +80,7 @@ function providerSchema(
 ): ProviderEnumView {
   const params = providerEnum(captured);
   return {
-    names: params.properties.provider.anyOf.map((e) => e.const),
+    names: params.properties.provider.enum,
     description: params.properties.provider.description,
   };
 }
@@ -218,7 +213,7 @@ describe("config round-trip with all providers", () => {
     ctx.ui.select
       .mockResolvedValueOnce("Firecrawl (configured)")
       .mockResolvedValueOnce("Built-in HTTP (configured)")
-      .mockResolvedValueOnce("(disabled)");
+      .mockResolvedValueOnce("None (disables web_answer)");
     // Firecrawl declares a base URL, and the URL is asked for before the key:
     // an empty answer keeps the declared default.
     ctx.ui.input.mockResolvedValueOnce("").mockResolvedValueOnce("new-firecrawl-key");
@@ -944,19 +939,19 @@ describe("web_search.execute — per-call provider override", () => {
     writeConfig({ provider: "exa" });
     const { captured } = registerAndCapture();
     const params = providerEnum(captured);
-    const literals = params.properties.provider?.anyOf?.map((e) => e.const) ?? [];
+    const literals = params.properties.provider?.enum ?? [];
     // The local providers satisfy their declaration out of the box (a default
     // URL, an optional key), so they are offered too.
     expect(literals).toEqual(["exa", "jina", "searxng", "ollama"]);
-    expect(params.properties.provider.description).toContain("Default: exa (source: config)");
+    expect(params.properties.provider.description).toContain("the call uses exa (config)");
   });
 
   it("schema keeps the built-in default when no provider is configured", () => {
     const { captured } = registerAndCapture();
     const params = providerEnum(captured);
-    const literals = params.properties.provider?.anyOf?.map((e) => e.const) ?? [];
+    const literals = params.properties.provider?.enum ?? [];
     expect(literals).toEqual(["brave", "searxng", "ollama"]);
-    expect(params.properties.provider.description).toContain("Default: brave (source: default)");
+    expect(params.properties.provider.description).toContain("the call uses brave (default)");
   });
 
   it("does not register web_search when the search slot names an unknown provider", () => {
@@ -979,7 +974,7 @@ describe("web_search provider schema tracks the configured providers (#204)", ()
     const schema = providerSchema(captured);
     expect(schema.names).toEqual(["tavily", "searxng", "ollama"]);
     expect(schema.description).not.toContain("brave");
-    expect(schema.description).toContain("Default: tavily (source: config)");
+    expect(schema.description).toContain("the call uses tavily (config)");
   });
 
   it("a /webbox save refreshes the schema without a restart", async () => {
@@ -988,13 +983,13 @@ describe("web_search provider schema tracks the configured providers (#204)", ()
 
     const ctx = createMockCtx({ hasUI: true });
     const input = ctx.ui.input;
-    answerSelects(ctx, "Tavily", "Built-in HTTP", "(disabled)");
+    answerSelects(ctx, "Tavily", "Built-in HTTP", "None (disables web_answer)");
     input.mockResolvedValueOnce("tvly-key").mockResolvedValueOnce("");
     await captured.commands.get("webbox")?.handler("config", ctx as never);
 
     const schema = providerSchema(captured);
     expect(schema.names).toEqual(["tavily", "searxng", "ollama"]);
-    expect(schema.description).toContain("Default: tavily (source: config)");
+    expect(schema.description).toContain("the call uses tavily (config)");
   });
 
   it("an unchanged /webbox run leaves the schema as registered", async () => {

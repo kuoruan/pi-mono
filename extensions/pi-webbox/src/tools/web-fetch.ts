@@ -10,12 +10,14 @@ import { Text } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
 
 import { readConfig } from "#src/config/config.ts";
-import { instantiateProvider } from "#src/config/instantiate.ts";
+import { getVisibleProviderNames, instantiateProvider } from "#src/config/instantiate.ts";
 import { type FetchDetails, fetchUrlContent } from "#src/fetch/content.ts";
 import { parseAndAssertHttpUrl } from "#src/fetch/url-guard.ts";
 import type { WebboxSession } from "#src/session.ts";
 
 import { DEFAULT_WEB_FETCH_GUIDELINES, DEFAULT_WEB_FETCH_SNIPPET } from "./defaults.ts";
+import { providerParameter } from "./provider-param.ts";
+import { renderCallLine, renderErrorLine, renderPartialLine, withBackend } from "./render.ts";
 import type { TextToolResult } from "./result.ts";
 
 /**
@@ -29,7 +31,14 @@ import type { TextToolResult } from "./result.ts";
 export function registerWebFetchTool(pi: ExtensionAPI, session: WebboxSession): void {
   if (!session.providers.fetch) return;
 
-  const guidance = readConfig().guidance?.fetch ?? {};
+  const config = readConfig();
+  const guidance = config.guidance?.fetch ?? {};
+  const visibleProviders = getVisibleProviderNames(
+    session.catalog,
+    config,
+    session.providers.fetch,
+    "fetch",
+  );
 
   pi.registerTool({
     name: "web_fetch",
@@ -43,16 +52,24 @@ export function registerWebFetchTool(pi: ExtensionAPI, session: WebboxSession): 
       url: Type.String({
         description: "The URL to fetch. Must be http or https.",
       }),
+      // A plain string enum for the same reason the `provider` parameter is one:
+      // every provider accepts it.
       format: Type.Optional(
-        Type.Union([Type.Literal("text"), Type.Literal("markdown"), Type.Literal("raw")], {
+        Type.Unsafe<"text" | "markdown" | "raw">({
+          type: "string",
+          enum: ["text", "markdown", "raw"],
           description:
-            "How to represent the page: 'text' extracts readable text, 'markdown' converts HTML to Markdown, 'raw' returns the body as received. Default: 'text'.",
+            "How to return the page: 'text' extracts readable text, 'markdown' converts HTML to Markdown, 'raw' returns the body as received. Default: 'text'.",
         }),
       ),
+      ...providerParameter(visibleProviders, "web_fetch"),
     }),
 
     async execute(_toolCallId, params, signal, onUpdate, _ctx) {
       const { url, format = "text" } = params;
+      // The parameter is absent when no other provider can fetch, so the static
+      // parameter type cannot promise a string here.
+      const override = typeof params.provider === "string" ? params.provider : undefined;
       parseAndAssertHttpUrl(url);
 
       onUpdate?.({
@@ -63,33 +80,48 @@ export function registerWebFetchTool(pi: ExtensionAPI, session: WebboxSession): 
       // The provider is resolved only once that chain needs it, so a missing
       // credential is reported by the provider that would use it rather than
       // pre-empting an interceptor that would have answered the URL.
+      let backend: string | undefined;
       const { text, details } = await fetchUrlContent(url, {
         format,
         signal,
-        provider: () =>
-          instantiateProvider(session.catalog, readConfig(), {
+        provider: () => {
+          const resolved = instantiateProvider(session.catalog, readConfig(), {
             tool: "fetch",
             bound: session.providers.fetch?.name,
+            override,
             pageFetcher: session.pageFetcher,
-          }).provider,
+          });
+          backend = resolved.providerName;
+          return resolved.provider;
+        },
         interceptors: session.interceptors.interceptors,
       });
-      return { content: [{ type: "text", text }], details } satisfies TextToolResult<FetchDetails>;
+      const finalDetails = backend === undefined ? details : { ...details, backend };
+      return {
+        content: [{ type: "text", text }],
+        details: finalDetails,
+      } satisfies TextToolResult<FetchDetails>;
     },
 
-    renderCall(args, theme, _context) {
-      let text = theme.fg("toolTitle", theme.bold("WebFetch "));
-      text += theme.fg("accent", args.url);
-      if (args.format && args.format !== "text") text += theme.fg("muted", ` (${args.format})`);
-      return new Text(text, 0, 0);
+    renderCall(args, theme) {
+      return renderCallLine(
+        theme,
+        "WebFetch",
+        args.url,
+        [
+          args.format && args.format !== "text" ? ` (${args.format})` : "",
+          args.provider ? ` via ${args.provider}` : "",
+        ].join(""),
+      );
     },
 
-    renderResult(result, { expanded, isPartial }, theme, _context) {
-      if (isPartial) {
-        return new Text(theme.fg("warning", "Fetching..."), 0, 0);
-      }
+    renderResult(result, { expanded, isPartial }, theme, context) {
+      if (isPartial) return renderPartialLine(theme, "Fetching...");
+      if (context.isError) return renderErrorLine(result, theme);
       const details = result.details as FetchDetails | undefined;
-      let text = theme.fg("success", "✓ Fetched");
+      // The provider that fetched it, which is the requested one only when the
+      // caller named it, or nothing when an interceptor answered.
+      let text = withBackend(theme, theme.fg("success", "✓ Fetched"), details?.backend);
       if (details?.title) text += theme.fg("muted", `: ${details.title}`);
       if (details?.truncation?.truncated) text += theme.fg("warning", " (truncated)");
       if (expanded) text += renderFetchedContentPreview(details, theme);

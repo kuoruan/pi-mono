@@ -39,14 +39,21 @@ function rendered(node: unknown): string {
   return (node as RenderedText).text;
 }
 
+/**
+ * The render context Pi hands a row. Only `isError` changes what a result row
+ * shows; the rest belongs to components this extension does not use.
+ *
+ * @param overrides - The field under test.
+ * @returns The context, typed loosely for the renderer signature.
+ */
+function context(overrides: { isError?: boolean } = {}) {
+  return { isError: false, ...overrides } as never;
+}
+
 describe("web_search renderCall", () => {
   it('emits "WebSearch" label and quoted query', () => {
     const { search } = setup();
-    const node = search.renderCall?.(
-      { query: "ai news" } as never,
-      theme,
-      undefined as never,
-    ) as Text;
+    const node = search.renderCall?.({ query: "ai news" } as never, theme, context()) as Text;
     const text = rendered(node);
     expect(text).toContain("WebSearch");
     expect(text).toContain('"ai news"');
@@ -60,7 +67,7 @@ describe("web_search renderResult", () => {
       { content: [], details: {} } as never,
       { isPartial: true } as never,
       theme,
-      undefined as never,
+      context(),
     ) as Text;
     expect(rendered(node)).toContain("Searching...");
   });
@@ -72,7 +79,7 @@ describe("web_search renderResult", () => {
         { content: [], details: { resultCount: count, results: [] } } as never,
         {} as never,
         theme,
-        undefined as never,
+        context(),
       ) as Text;
     expect(rendered(node(0))).toContain("0 results");
     expect(rendered(node(1))).toContain("1 result");
@@ -90,7 +97,7 @@ describe("web_search renderResult", () => {
       { content: [], details: { resultCount: results.length, results } } as never,
       { expanded: false } as never,
       theme,
-      undefined as never,
+      context(),
     ) as Text;
     const text = rendered(node);
     expect(text).toContain("2 results");
@@ -109,7 +116,7 @@ describe("web_search renderResult", () => {
       { content: [], details: { resultCount: 4, results } } as never,
       { expanded: true } as never,
       theme,
-      undefined as never,
+      context(),
     ) as Text;
     const text = rendered(node);
     expect(text).toContain("R1");
@@ -128,7 +135,7 @@ describe("web_search renderResult", () => {
       { content: [], details: { resultCount: 10, results } } as never,
       { expanded: true } as never,
       theme,
-      undefined as never,
+      context(),
     ) as Text;
     const text = rendered(node);
     // Two results with one title are told apart by where they point.
@@ -143,7 +150,7 @@ describe("web_search renderResult", () => {
       { content: [], details: { resultCount: 2, backend: "brave", results: [] } } as never,
       {} as never,
       theme,
-      undefined as never,
+      context(),
     ) as Text;
     expect(rendered(node)).toContain("✓ 2 results · brave");
   });
@@ -155,7 +162,7 @@ describe("web_search renderResult", () => {
       { content: [], details: { resultCount: 1, results } } as never,
       { expanded: true } as never,
       theme,
-      undefined as never,
+      context(),
     ) as Text;
     const text = rendered(node);
     expect(text).toContain("Broken");
@@ -169,7 +176,7 @@ describe("web_fetch renderCall", () => {
     const node = fetch.renderCall?.(
       { url: "https://example.com/page" } as never,
       theme,
-      undefined as never,
+      context(),
     ) as Text;
     const text = rendered(node);
     expect(text).toContain("WebFetch");
@@ -184,7 +191,7 @@ describe("web_fetch renderResult", () => {
       { content: [], details: { url: "https://x" } } as never,
       { isPartial: true } as never,
       theme,
-      undefined as never,
+      context(),
     ) as Text;
     expect(rendered(node)).toContain("Fetching...");
   });
@@ -195,7 +202,7 @@ describe("web_fetch renderResult", () => {
       { content: [{ type: "text", text: "body" }], details: { url: "https://x" } } as never,
       {} as never,
       theme,
-      undefined as never,
+      context(),
     ) as Text;
     const text = rendered(node);
     expect(text).toContain("✓ Fetched");
@@ -212,7 +219,7 @@ describe("web_fetch renderResult", () => {
       } as never,
       {} as never,
       theme,
-      undefined as never,
+      context(),
     ) as Text;
     expect(rendered(node)).toContain(": My Page");
   });
@@ -226,7 +233,7 @@ describe("web_fetch renderResult", () => {
       } as never,
       {} as never,
       theme,
-      undefined as never,
+      context(),
     ) as Text;
     expect(rendered(node)).toContain("(truncated)");
   });
@@ -240,7 +247,7 @@ describe("web_fetch renderResult", () => {
       } as never,
       {} as never,
       theme,
-      undefined as never,
+      context(),
     ) as Text;
     const text = rendered(node);
     expect(text).toContain(": T");
@@ -256,7 +263,7 @@ describe("web_fetch renderResult", () => {
       } as never,
       { expanded: true } as never,
       theme,
-      undefined as never,
+      context(),
     ) as Text;
     const text = rendered(node);
     expect(text).toContain("body");
@@ -273,7 +280,7 @@ describe("web_fetch renderResult", () => {
       } as never,
       { expanded: true } as never,
       theme,
-      undefined as never,
+      context(),
     ) as Text;
     const text = rendered(node);
     expect(text).toContain("line 1");
@@ -295,7 +302,7 @@ describe("web_fetch renderResult", () => {
       } as never,
       { expanded: true } as never,
       theme,
-      undefined as never,
+      context(),
     ) as Text;
     const text = rendered(node);
     expect(text).toContain("Full content: /tmp/pi-webbox-fetch-abc/content.txt");
@@ -308,7 +315,7 @@ describe("web_fetch renderResult", () => {
       { content: [{ type: "text", text: "body" }], details: { url: "https://x" } } as never,
       { expanded: true } as never,
       theme,
-      undefined as never,
+      context(),
     ) as Text;
     expect(rendered(node)).toBe("✓ Fetched");
   });
@@ -317,11 +324,7 @@ describe("web_fetch renderResult", () => {
 describe("web_answer renderCall", () => {
   it('emits "WebAnswer" label and the quoted question', () => {
     const answer = setupAnswer();
-    const node = answer.renderCall?.(
-      { query: "who won" } as never,
-      theme,
-      undefined as never,
-    ) as Text;
+    const node = answer.renderCall?.({ query: "who won" } as never, theme, context()) as Text;
     const text = rendered(node);
     expect(text).toContain("WebAnswer");
     expect(text).toContain('"who won"');
@@ -335,7 +338,7 @@ describe("web_answer renderResult", () => {
       { content: [], details: { query: "q", backend: "grok", citationCount: 0 } } as never,
       { isPartial: true } as never,
       theme,
-      undefined as never,
+      context(),
     ) as Text;
     expect(rendered(node)).toContain("Asking...");
   });
@@ -350,10 +353,52 @@ describe("web_answer renderResult", () => {
         } as never,
         {} as never,
         theme,
-        undefined as never,
+        context(),
       ) as Text;
-    expect(rendered(node(0))).toContain("✓ answer · grok · 0 sources");
+    expect(rendered(node(0))).toContain("✓ Answered · grok · 0 sources");
     expect(rendered(node(1))).toContain("1 source");
     expect(rendered(node(3))).toContain("3 sources");
+  });
+});
+
+describe("a failed call", () => {
+  it("shows the error text and no success marker, on all three tools", () => {
+    const { search, fetch } = setup();
+    const answer = setupAnswer();
+    const failed = {
+      content: [
+        { type: "text", text: 'Provider "brave" needs an API key (set BRAVE_SEARCH_API_KEY).' },
+      ],
+      isError: true,
+    } as never;
+    for (const tool of [search, fetch, answer]) {
+      const node = tool.renderResult?.(failed, {} as never, theme, context({ isError: true }));
+      expect(rendered(node)).toBe(
+        '✗ Provider "brave" needs an API key (set BRAVE_SEARCH_API_KEY).',
+      );
+    }
+  });
+
+  it("shows the first line only, so a long message cannot flood the row", () => {
+    const { search } = setup();
+    const failed = {
+      content: [
+        { type: "text", text: 'Validation failed for tool "web_search":\n  - query: Required' },
+      ],
+      isError: true,
+    } as never;
+    const node = search.renderResult?.(failed, {} as never, theme, context({ isError: true }));
+    expect(rendered(node)).toBe('✗ Validation failed for tool "web_search":');
+  });
+
+  it("still says something when the error result carries no text", () => {
+    const { fetch } = setup();
+    const node = fetch.renderResult?.(
+      { content: [], isError: true } as never,
+      {} as never,
+      theme,
+      context({ isError: true }),
+    );
+    expect(rendered(node)).toBe("✗ Failed");
   });
 });

@@ -1,6 +1,7 @@
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 
+import { Value } from "typebox/value";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { getConfigPath } from "#src/config/config.ts";
@@ -850,7 +851,7 @@ describe("web_fetch.execute — provider fetch", () => {
     );
     const { captured } = registerAndCapture();
     const ctx = createMockCtx({ hasUI: true });
-    answerSelects(ctx, "Brave", "Tavily", "(disabled)");
+    answerSelects(ctx, "Brave", "Tavily", "None (disables web_answer)");
     ctx.ui.input.mockResolvedValueOnce("brave-key");
     ctx.ui.input.mockResolvedValueOnce("tavily-key");
     await captured.commands.get("webbox")?.handler("config", ctx as never);
@@ -1169,6 +1170,89 @@ describe("web_fetch.execute — provider fetch", () => {
     // Had a conversion run over it, the <p> tag would be gone.
     expect(r?.content[0]).toMatchObject({
       text: expect.stringContaining("<p>vendor markdown</p>"),
+    });
+  });
+
+  describe("per-call provider", () => {
+    it("fetches through the provider the call names, not the bound one", async () => {
+      process.env.JINA_API_KEY = "k";
+      writeConfig({ provider: { search: "brave", fetch: "http" } });
+      stubProvider(
+        (u) => u.includes("r.jina.ai"),
+        () => new Response("# vendor body", { status: 200 }),
+      );
+      const { captured } = registerAndCapture();
+      const r = await captured.tools
+        .get("web_fetch")
+        ?.execute?.(
+          "tc",
+          { url: "https://example.com", provider: "jina" },
+          undefined as never,
+          undefined as never,
+          createMockCtx(),
+        );
+      expect(r?.content[0]).toMatchObject({ text: expect.stringContaining("# vendor body") });
+      const details = r?.details as FetchDetails | undefined;
+      expect(details?.backend).toBe("jina");
+    });
+
+    it("records the bound provider in the details", async () => {
+      writeConfig({ provider: { search: "brave", fetch: "http" } });
+      respondWith(
+        new Response("plain body", { status: 200, headers: { "content-type": "text/plain" } }),
+      );
+      const { captured } = registerAndCapture();
+      const r = await captured.tools
+        .get("web_fetch")
+        ?.execute?.(
+          "tc",
+          { url: "https://example.com" },
+          undefined as never,
+          undefined as never,
+          createMockCtx(),
+        );
+      const details = r?.details as FetchDetails | undefined;
+      expect(details?.backend).toBe("http");
+    });
+
+    it("offers every usable fetch provider, the bound one first", async () => {
+      process.env.JINA_API_KEY = "k";
+      writeConfig({ provider: { search: "brave", fetch: "http" } });
+      const { captured } = registerAndCapture();
+      const schema = captured.tools.get("web_fetch")?.parameters as unknown as {
+        properties: { provider: { enum: string[] } };
+      };
+      // `ollama` declares a default URL and an optional key, so it counts as
+      // usable without any setup — the same rule the search enum follows.
+      expect(schema.properties.provider.enum).toEqual(["http", "jina", "ollama"]);
+    });
+
+    it("validates the enum the way the host does: listed, omitted, unlisted", async () => {
+      process.env.JINA_API_KEY = "k";
+      writeConfig({ provider: { search: "brave", fetch: "http" } });
+      const { captured } = registerAndCapture();
+      const schema = captured.tools.get("web_fetch")?.parameters as never;
+      // The host validates tool arguments against this schema, so the plain
+      // string enum has to accept, default and reject exactly as it claims.
+      expect(Value.Check(schema, { url: "https://example.com", provider: "jina" })).toBe(true);
+      expect(Value.Check(schema, { url: "https://example.com" })).toBe(true);
+      expect(Value.Check(schema, { url: "https://example.com", provider: "brave" })).toBe(false);
+    });
+
+    it("rejects a name that cannot fetch", async () => {
+      writeConfig({ provider: { search: "brave", fetch: "http" } });
+      const { captured } = registerAndCapture();
+      await expect(
+        captured.tools
+          .get("web_fetch")
+          ?.execute?.(
+            "tc",
+            { url: "https://example.com", provider: "brave" },
+            undefined as never,
+            undefined as never,
+            createMockCtx(),
+          ),
+      ).rejects.toThrow('Unknown web_fetch provider: "brave"');
     });
   });
 

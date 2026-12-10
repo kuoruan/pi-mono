@@ -9,6 +9,7 @@
  * mutates, so two loads in one process cannot read each other's providers.
  */
 
+import type { ProviderTool } from "#src/catalog/types.ts";
 import { BAIDU_PROVIDER_META } from "#src/providers/baidu.ts";
 import { BRAVE_PROVIDER_META } from "#src/providers/brave.ts";
 import { DEEPSEEK_PROVIDER_META } from "#src/providers/deepseek.ts";
@@ -81,14 +82,15 @@ export function findProvider(catalog: ProviderCatalog, name: string): ProviderMe
 }
 
 /**
- * The names a search override may take: search-capable providers only, so the
- * error never offers a name the search slot could not use.
+ * The names a per-call override may take for one capability, so the error never
+ * offers a name that slot could not use.
  *
  * @param catalog - The providers this session loaded.
- * @returns The search-capable names, in registration order.
+ * @param tool - The capability the override has to serve.
+ * @returns The names that declare it, in registration order.
  */
-export function searchableProviderNames(catalog: ProviderCatalog): readonly string[] {
-  return catalog.metas.filter((meta) => meta.capabilities.search).map((meta) => meta.name);
+export function providerNamesFor(catalog: ProviderCatalog, tool: ProviderTool): readonly string[] {
+  return catalog.metas.filter((meta) => meta.capabilities[tool]).map((meta) => meta.name);
 }
 
 /**

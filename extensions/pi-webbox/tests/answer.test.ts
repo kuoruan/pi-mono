@@ -68,12 +68,18 @@ function stubProvider(match: (url: string) => boolean, json: unknown, status = 2
  * @param captured - The registered tool set.
  * @param query - The question to ask.
  * @param signal - Cancellation to pass through, for the abort test.
+ * @param params - Further parameters, such as a per-call `provider`.
  * @returns The tool result, or undefined when the tool is not registered.
  */
-async function ask(captured: Captured, query = "Who won Euro 2024?", signal?: AbortSignal) {
+async function ask(
+  captured: Captured,
+  query = "Who won Euro 2024?",
+  signal?: AbortSignal,
+  params: Record<string, unknown> = {},
+) {
   return captured.tools
     .get("web_answer")
-    ?.execute?.("tc", { query }, signal as never, undefined as never, createMockCtx());
+    ?.execute?.("tc", { query, ...params }, signal as never, undefined as never, createMockCtx());
 }
 
 const GROK_URL = "https://api.x.ai/v1/responses";
@@ -183,6 +189,58 @@ describe("web_answer registration", () => {
     expect(r?.content[0]).toMatchObject({
       text: expect.stringContaining("**Sources:**"),
     });
+  });
+});
+
+describe("web_answer provider parameter", () => {
+  it("answers with the provider the call names instead of the configured one", async () => {
+    process.env.XAI_API_KEY = "xai-key";
+    process.env.GEMINI_API_KEY = "gem-key";
+    writeConfig({ provider: { search: "brave", fetch: "http", answer: "grok" } });
+    const grok = stubProvider((u) => u === GROK_URL, GROK_BODY);
+    const gemini = stubProvider((u) => u === GEMINI_URL, GEMINI_BODY);
+    const { captured } = registerAndCapture();
+
+    const r = await ask(captured, undefined, undefined, { provider: "gemini" });
+
+    expect(gemini).toHaveLength(1);
+    expect(grok).toHaveLength(0);
+    const details = r?.details as AnswerDetails | undefined;
+    expect(details?.backend).toBe("gemini");
+  });
+
+  it("omits the parameter when the configured provider is the only one that can answer", async () => {
+    process.env.XAI_API_KEY = "xai-key";
+    writeConfig({ provider: { search: "brave", fetch: "http", answer: "grok" } });
+    const { captured } = registerAndCapture();
+    const schema = captured.tools.get("web_answer")?.parameters as unknown as {
+      properties: Record<string, unknown>;
+    };
+    // `gemini` has no key, so naming it could only fail: the parameter would
+    // advertise a choice the call does not have.
+    expect(Object.keys(schema.properties)).toEqual(["query"]);
+  });
+
+  it("offers both answer providers in the schema when both can answer", async () => {
+    process.env.XAI_API_KEY = "xai-key";
+    process.env.GEMINI_API_KEY = "gem-key";
+    writeConfig({ provider: { search: "brave", fetch: "http", answer: "grok" } });
+    const { captured } = registerAndCapture();
+    const schema = captured.tools.get("web_answer")?.parameters as unknown as {
+      properties: { provider: { enum: string[] } };
+    };
+    expect(schema.properties.provider.enum).toEqual(["grok", "gemini"]);
+  });
+
+  it("rejects a name that cannot answer", async () => {
+    process.env.XAI_API_KEY = "xai-key";
+    writeConfig({ provider: { search: "brave", fetch: "http", answer: "grok" } });
+    stubProvider(() => true, GROK_BODY);
+    const { captured } = registerAndCapture();
+
+    await expect(ask(captured, undefined, undefined, { provider: "brave" })).rejects.toThrow(
+      'Unknown web_answer provider: "brave".',
+    );
   });
 });
 
