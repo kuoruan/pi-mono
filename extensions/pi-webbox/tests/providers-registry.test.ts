@@ -74,7 +74,6 @@ describe("BUILTIN_PROVIDERS — the built-in catalog", () => {
       kagi: "KAGI_API_KEY",
       parallel: "PARALLEL_API_KEY",
       linkup: "LINKUP_API_KEY",
-      searxng: "SEARXNG_API_KEY",
       ollama: "OLLAMA_API_KEY",
     });
   });
@@ -130,7 +129,6 @@ describe("BUILTIN_PROVIDERS — the built-in catalog", () => {
       kagi: true,
       parallel: true,
       linkup: true,
-      searxng: false,
       ollama: false,
     });
   });

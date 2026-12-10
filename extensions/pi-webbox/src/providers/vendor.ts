@@ -11,6 +11,27 @@ import type { SearchResult } from "#src/catalog/types.ts";
 import type { VendorRequest } from "#src/support/http.ts";
 import { createVendorRequest } from "#src/support/http.ts";
 import type { ProxySetting } from "#src/support/proxy.ts";
+import { normalizedBaseUrl } from "#src/support/url.ts";
+
+/** What every adapter is constructed with: the key, the headers, the proxy. */
+export interface VendorProviderOptions {
+  /** The key the vendor authenticates; absent when the provider declared none. */
+  apiKey?: string;
+  /** The `api` headers configured for this provider. */
+  headers?: Readonly<Record<string, string>>;
+  /** The `api` proxy setting this call runs with; absent means `direct`. */
+  proxy?: ProxySetting;
+}
+
+/** An adapter that also talks to a configured endpoint. */
+export interface BaseUrlProviderOptions extends VendorProviderOptions {
+  /**
+   * The endpoint this call uses. Optional for the same reason `apiKey` is: the
+   * declaration marks it required and readiness refuses the call before the
+   * adapter is built, so the wiring carries what resolved, not what is missing.
+   */
+  baseUrl?: string;
+}
 
 export abstract class VendorBackedProvider {
   /** The key the vendor authenticates; empty when the provider declared none. */
@@ -19,9 +40,19 @@ export abstract class VendorBackedProvider {
   /** The call to make instead of `fetch`. */
   protected readonly request: VendorRequest;
 
-  constructor(apiKey: string, headers?: Readonly<Record<string, string>>, proxy?: ProxySetting) {
-    this.apiKey = apiKey;
-    this.request = createVendorRequest(headers, proxy);
+  constructor(options: VendorProviderOptions) {
+    this.apiKey = options.apiKey?.trim() ?? "";
+    this.request = createVendorRequest(options.headers, options.proxy);
+  }
+}
+
+/** Adds the normalized endpoint a base-URL adapter builds its paths from. */
+export abstract class BaseUrlProvider extends VendorBackedProvider {
+  protected readonly baseUrl: string;
+
+  constructor(options: BaseUrlProviderOptions) {
+    super(options);
+    this.baseUrl = normalizedBaseUrl(options.baseUrl);
   }
 }
 

@@ -17,7 +17,11 @@ export const PERPLEXITY_PROVIDER_META = {
   capabilities: { search: true, fetch: false },
   connection: { apiKey: { required: true, env: [PERPLEXITY_API_KEY_ENV_VAR] } },
   create: (creds: ProviderCredentials, runtime?: ProviderRuntime) =>
-    new PerplexityProvider(creds.apiKey ?? "", creds.headers?.api, runtime?.proxy),
+    new PerplexityProvider({
+      apiKey: creds.apiKey,
+      headers: creds.headers?.api,
+      proxy: runtime?.proxy,
+    }),
 } as const;
 
 interface PerplexityRawResult {

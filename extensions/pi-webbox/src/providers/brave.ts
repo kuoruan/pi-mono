@@ -17,7 +17,11 @@ export const BRAVE_PROVIDER_META = {
   capabilities: { search: true, fetch: false },
   connection: { apiKey: { required: true, env: [BRAVE_API_KEY_ENV_VAR] } },
   create: (creds: ProviderCredentials, runtime?: ProviderRuntime) =>
-    new BraveProvider(creds.apiKey ?? "", creds.headers?.api, runtime?.proxy),
+    new BraveProvider({
+      apiKey: creds.apiKey,
+      headers: creds.headers?.api,
+      proxy: runtime?.proxy,
+    }),
 } as const;
 
 interface BraveWebResult {

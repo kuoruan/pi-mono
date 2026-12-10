@@ -10,10 +10,8 @@ import type {
   SearchResponse,
   SearchResult,
 } from "#src/catalog/types.ts";
-import { toSearchResults } from "#src/providers/vendor.ts";
-import { createVendorRequest, emptyContentError, readApiJson } from "#src/support/http.ts";
-import type { ProxySetting } from "#src/support/proxy.ts";
-import { stripTrailingSlashes } from "#src/support/url.ts";
+import { BaseUrlProvider, toSearchResults } from "#src/providers/vendor.ts";
+import { emptyContentError, readApiJson } from "#src/support/http.ts";
 
 export const FASTCRW_DEFAULT_URL = "https://api.fastcrw.com";
 const FASTCRW_API_KEY_ENV_VAR = "FASTCRW_API_KEY";
@@ -40,7 +38,7 @@ export const FASTCRW_PROVIDER_META: ProviderMeta = {
   create: (creds: ProviderCredentials, runtime?: ProviderRuntime) =>
     new FastcrwProvider({
       apiKey: creds.apiKey,
-      baseUrl: creds.baseUrl ?? "",
+      baseUrl: creds.baseUrl,
       headers: creds.headers?.api,
       proxy: runtime?.proxy,
     }),
@@ -116,26 +114,9 @@ function normalizeFastcrwResults(rows: FastcrwSearchRow[]): SearchResult[] {
   }));
 }
 
-/** Credentials resolved for this provider: the instance, and the key when one applies. */
-interface FastcrwOptions {
-  apiKey?: string;
-  baseUrl: string;
-  headers?: Readonly<Record<string, string>>;
-  proxy?: ProxySetting;
-}
-
-export class FastcrwProvider implements FullProvider {
+export class FastcrwProvider extends BaseUrlProvider implements FullProvider {
   readonly name = FASTCRW_PROVIDER_META.name;
   readonly label = FASTCRW_PROVIDER_META.label;
-
-  private readonly baseUrl: string;
-  private readonly request;
-
-  /** @param options - The resolved base URL, key and configured headers. */
-  constructor(private readonly options: FastcrwOptions) {
-    this.baseUrl = stripTrailingSlashes(options.baseUrl);
-    this.request = createVendorRequest(options.headers, options.proxy);
-  }
 
   /**
    * The headers every request carries: JSON, plus the key when one resolved.
@@ -144,7 +125,7 @@ export class FastcrwProvider implements FullProvider {
    */
   private headers(): Record<string, string> {
     const headers: Record<string, string> = { "Content-Type": "application/json" };
-    if (this.options.apiKey) headers.Authorization = `Bearer ${this.options.apiKey}`;
+    if (this.apiKey) headers.Authorization = `Bearer ${this.apiKey}`;
     return headers;
   }
 

@@ -22,7 +22,11 @@ export const SERPER_PROVIDER_META = {
   capabilities: { search: true, fetch: true },
   connection: { apiKey: { required: true, env: [SERPER_API_KEY_ENV_VAR] } },
   create: (creds: ProviderCredentials, runtime?: ProviderRuntime) =>
-    new SerperProvider(creds.apiKey ?? "", creds.headers?.api, runtime?.proxy),
+    new SerperProvider({
+      apiKey: creds.apiKey,
+      headers: creds.headers?.api,
+      proxy: runtime?.proxy,
+    }),
 } as const;
 
 interface SerperOrganicResult {

@@ -22,7 +22,11 @@ export const KAGI_PROVIDER_META: ProviderMeta = {
   capabilities: { search: true, fetch: true },
   connection: { apiKey: { required: true, env: [KAGI_API_KEY_ENV_VAR] } },
   create: (creds: ProviderCredentials, runtime?: ProviderRuntime) =>
-    new KagiProvider(creds.apiKey ?? "", creds.headers?.api, runtime?.proxy),
+    new KagiProvider({
+      apiKey: creds.apiKey,
+      headers: creds.headers?.api,
+      proxy: runtime?.proxy,
+    }),
 };
 
 interface KagiSearchRow {

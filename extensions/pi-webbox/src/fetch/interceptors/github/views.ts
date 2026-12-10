@@ -318,6 +318,24 @@ function readReadme(localPath: string): string | null {
 }
 
 /**
+ * The view for a path the model asked for that the clone does not have: say so,
+ * then show the repository's structure instead, which is the closest thing it
+ * can still answer.
+ *
+ * @param path - The path as the model wrote it.
+ * @param localPath - The clone's root.
+ * @returns The lines, without the trailing hint the caller adds.
+ */
+function missingPathView(path: string, localPath: string): string[] {
+  return [
+    `Path \`${path}\` not found in clone. Showing repository root instead.`,
+    "",
+    "## Structure",
+    buildTree(localPath),
+  ];
+}
+
+/**
  * Renders what a cloned repository offers the model: the README plus the view
  * the URL named.
  *
@@ -348,10 +366,7 @@ export function generateCloneContent(localPath: string, info: GitHubUrlInfo): st
     const dirPath = info.path || "";
     const fullDirPath = resolveWithinRepo(localPath, dirPath);
     if (!fullDirPath || !existsSync(fullDirPath)) {
-      lines.push(`Path \`${dirPath}\` not found in clone. Showing repository root instead.`);
-      lines.push("");
-      lines.push("## Structure");
-      lines.push(buildTree(localPath));
+      lines.push(...missingPathView(dirPath, localPath));
     } else {
       lines.push(`## ${dirPath || "/"}`);
       lines.push(buildDirListing(localPath, dirPath));
@@ -365,10 +380,7 @@ export function generateCloneContent(localPath: string, info: GitHubUrlInfo): st
   const filePath = info.path || "";
   const fullFilePath = resolveWithinRepo(localPath, filePath);
   if (!fullFilePath || !existsSync(fullFilePath)) {
-    lines.push(`Path \`${filePath}\` not found in clone. Showing repository root instead.`);
-    lines.push("");
-    lines.push("## Structure");
-    lines.push(buildTree(localPath));
+    lines.push(...missingPathView(filePath, localPath));
     lines.push("");
     lines.push(EXPLORE_HINT);
     return lines.join("\n");

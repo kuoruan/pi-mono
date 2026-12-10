@@ -20,15 +20,11 @@ export interface ToolScope {
   fetch: SlotResolution;
 }
 
-export type ProviderSource = "config" | "default" | "fallback";
-
 /** The provider a call would use, and which tier decided it. */
-export interface ActiveProvider {
-  name: string;
-  source: ProviderSource;
-  /** For `fallback`: the shared choice that had no capability for this slot. */
-  fallbackFrom?: string;
-}
+export type ActiveProvider =
+  | { name: string; source: "config" | "default" }
+  /** `fallback` keeps the shared choice that had no capability for this slot. */
+  | { name: string; source: "fallback"; fallbackFrom: string };
 
 /**
  * One slot, resolved: what serves it, or why nothing does.

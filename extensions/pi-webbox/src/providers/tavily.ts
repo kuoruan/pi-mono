@@ -21,7 +21,11 @@ export const TAVILY_PROVIDER_META = {
   capabilities: { search: true, fetch: true },
   connection: { apiKey: { required: true, env: [TAVILY_API_KEY_ENV_VAR] } },
   create: (creds: ProviderCredentials, runtime?: ProviderRuntime) =>
-    new TavilyProvider(creds.apiKey ?? "", creds.headers?.api, runtime?.proxy),
+    new TavilyProvider({
+      apiKey: creds.apiKey,
+      headers: creds.headers?.api,
+      proxy: runtime?.proxy,
+    }),
 } as const;
 
 interface TavilyRawResult {

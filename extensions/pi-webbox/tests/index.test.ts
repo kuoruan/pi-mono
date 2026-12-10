@@ -591,7 +591,7 @@ describe("web_fetch.execute — happy path", () => {
 
 // Extraction providers — those with native fetch endpoints. Each entry drives
 // the per-provider error-path assertions below: no-key throw + labeled non-2xx.
-// Search-only providers (Brave/Serper/SearXNG) no longer have their own fetch()
+// Search-only providers (Brave, Serper, SearXNG) have no fetch() of their own
 // after the role split; their fallback path is asserted once in the
 // "search-only providers hand the URL to the http provider" block.
 const FETCH_ERROR_MATRIX: ReadonlyArray<{
@@ -695,12 +695,12 @@ describe.each(FETCH_ERROR_MATRIX)(
   },
 );
 
-// Brave/Serper/SearXNG are SearchProvider-only after the role split: the
-// orchestrator falls through to the page fetcher. The dispatch is
-// provider-agnostic — one assertion per behavior is enough.
+// Brave and Perplexity are SearchProvider-only after the role split (a longer
+// list lives with the matrix above): the orchestrator falls through to the page
+// fetcher. The dispatch is provider-agnostic — one assertion per behavior
+// is enough.
 describe.each([
   { provider: "brave", envVar: "BRAVE_SEARCH_API_KEY" },
-  { provider: "searxng", envVar: "SEARXNG_API_KEY" },
   { provider: "perplexity", envVar: "PERPLEXITY_API_KEY" },
 ])("web_fetch.execute — $provider hands the URL to the page fetcher", ({ provider, envVar }) => {
   it("does not throw on missing key (raw HTTP doesn't authenticate to the target)", async () => {
@@ -1737,6 +1737,54 @@ describe("custom request headers", () => {
         createMockCtx(),
       );
     expect(transportCalls[1]?.headers["X-Target"]).toBeUndefined();
+  });
+
+  it("sends the http provider's target headers, not the shared provider's", async () => {
+    // A shared provider that cannot fetch falls back to `http`, so the page
+    // fetch belongs to `http`: its target set applies, the search provider's
+    // one is accepted and reported but never sent.
+    writeConfig({
+      provider: "brave",
+      headers: {
+        brave: { target: { "*": { "X-Brave-Target": "from-search" } } },
+        http: { target: { "*": { "X-Http-Target": "from-http" } } },
+      },
+    });
+    const { captured } = registerAndCapture();
+
+    respondWith(
+      new Response("<p>a</p>", { status: 200, headers: { "content-type": "text/html" } }),
+    );
+    await captured.tools
+      .get("web_fetch")
+      ?.execute?.(
+        "tc",
+        { url: "https://ex.com/page" },
+        undefined as never,
+        undefined as never,
+        createMockCtx(),
+      );
+    expect(transportCalls[0]?.headers["X-Http-Target"]).toBe("from-http");
+    expect(transportCalls[0]?.headers["X-Brave-Target"]).toBeUndefined();
+  });
+
+  it("marks the header half a built-in provider never sends", async () => {
+    writeConfig({
+      provider: { search: "brave", fetch: "http" },
+      headers: {
+        brave: { target: { "*": { "X-Brave-Target": "s3cret-brave" } } },
+        http: { api: { "X-Http-Api": "s3cret-api" } },
+      },
+    });
+    const { captured } = registerAndCapture();
+    const ctx = createMockCtx({ hasUI: true });
+
+    await captured.commands.get("webbox")?.handler("status", ctx as never);
+    const report = String(ctx.ui.notify.mock.calls[0]?.[0] ?? "");
+
+    expect(report).toContain("headers 1 target origin (not used by this provider)");
+    expect(report).toContain("headers 1 api (not used by this provider)");
+    expect(report).not.toContain("s3cret");
   });
 
   it("reports headers for a provider that declares no connection", async () => {

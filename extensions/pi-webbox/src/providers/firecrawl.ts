@@ -9,10 +9,8 @@ import type {
   SearchResponse,
   SearchResult,
 } from "#src/catalog/types.ts";
-import { toSearchResults } from "#src/providers/vendor.ts";
-import { createVendorRequest, emptyContentError, readApiJson } from "#src/support/http.ts";
-import type { ProxySetting } from "#src/support/proxy.ts";
-import { stripTrailingSlashes } from "#src/support/url.ts";
+import { BaseUrlProvider, toSearchResults } from "#src/providers/vendor.ts";
+import { emptyContentError, readApiJson } from "#src/support/http.ts";
 
 export const FIRECRAWL_DEFAULT_URL = "https://api.firecrawl.dev";
 const FIRECRAWL_API_KEY_ENV_VAR = "FIRECRAWL_API_KEY";
@@ -29,8 +27,8 @@ export const FIRECRAWL_PROVIDER_META = {
   },
   create: (creds: ProviderCredentials, runtime?: ProviderRuntime) =>
     new FirecrawlProvider({
-      apiKey: creds.apiKey ?? "",
-      baseUrl: creds.baseUrl ?? "",
+      apiKey: creds.apiKey,
+      baseUrl: creds.baseUrl,
       headers: creds.headers?.api,
       proxy: runtime?.proxy,
     }),
@@ -83,24 +81,9 @@ function normalizeFirecrawlResults(results: FirecrawlSearchResult[]): SearchResu
   }));
 }
 
-export interface FirecrawlOptions {
-  apiKey: string;
-  baseUrl: string;
-  headers?: Readonly<Record<string, string>>;
-  proxy?: ProxySetting;
-}
-
-export class FirecrawlProvider implements FullProvider {
+export class FirecrawlProvider extends BaseUrlProvider implements FullProvider {
   readonly name = FIRECRAWL_PROVIDER_META.name;
   readonly label = FIRECRAWL_PROVIDER_META.label;
-
-  private readonly request;
-  private readonly baseUrl: string;
-
-  constructor(private readonly options: FirecrawlOptions) {
-    this.request = createVendorRequest(options.headers, options.proxy);
-    this.baseUrl = stripTrailingSlashes(options.baseUrl.trim());
-  }
 
   async search(query: string, context: SearchContext): Promise<SearchResponse> {
     const { maxResults, signal } = context;
@@ -108,7 +91,7 @@ export class FirecrawlProvider implements FullProvider {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        Authorization: `Bearer ${this.options.apiKey}`,
+        Authorization: `Bearer ${this.apiKey}`,
       },
       body: JSON.stringify({
         query,
@@ -128,7 +111,7 @@ export class FirecrawlProvider implements FullProvider {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        Authorization: `Bearer ${this.options.apiKey}`,
+        Authorization: `Bearer ${this.apiKey}`,
       },
       body: JSON.stringify({
         url,

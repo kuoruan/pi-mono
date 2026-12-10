@@ -427,7 +427,7 @@ describe("/webbox command", () => {
     const { captured } = registerAndCapture();
     const ctx = createMockCtx({ hasUI: true });
     answerSelects(ctx, "SearXNG", "(disabled)");
-    inputMock(ctx).mockResolvedValueOnce("http://fixed.test:8080").mockResolvedValueOnce("");
+    inputMock(ctx).mockResolvedValueOnce("http://fixed.test:8080");
     await captured.commands.get("webbox")?.handler("config", ctx as never);
 
     expect(readConfig().baseUrls).toEqual({ searxng: "http://fixed.test:8080" });
@@ -440,7 +440,7 @@ describe("/webbox command", () => {
     const { captured } = registerAndCapture();
     const ctx = createMockCtx({ hasUI: true });
     answerSelects(ctx, "SearXNG", "(disabled)");
-    inputMock(ctx).mockResolvedValueOnce("-").mockResolvedValueOnce("");
+    inputMock(ctx).mockResolvedValueOnce("-");
     await captured.commands.get("webbox")?.handler("config", ctx as never);
 
     expect(readConfig().baseUrls).toEqual({});
@@ -639,32 +639,31 @@ describe("/webbox command", () => {
   });
 });
 
-// SearXNG and Ollama declare a base URL (with a default) and an optional key;
-// the prompts follow the declaration instead of a per-provider callback.
+// Ollama declares a base URL (with a default) and an optional key, SearXNG only
+// the base URL; the prompts follow the declaration instead of a per-provider
+// callback.
 describe("/webbox command — self-hosted declarations", () => {
-  it("prompts URL then optional key, and persists both", async () => {
+  it("prompts the URL only, and persists it", async () => {
     const { captured } = registerAndCapture();
     const ctx = createMockCtx({ hasUI: true });
     answerSelects(ctx, "SearXNG", "(disabled)");
     const inputs = inputMock(ctx);
-    inputs.mockResolvedValueOnce("http://my-searx:8080").mockResolvedValueOnce("my-bearer");
+    inputs.mockResolvedValueOnce("http://my-searx:8080");
     await captured.commands.get("webbox")?.handler("config", ctx as never);
 
     expect(readConfig()).toMatchObject({
       provider: { search: "searxng", fetch: null },
       baseUrls: { searxng: "http://my-searx:8080" },
-      apiKeys: { searxng: "my-bearer" },
     });
-    expect(inputs.mock.calls).toHaveLength(2);
+    expect(inputs.mock.calls).toHaveLength(1);
     expect(String(inputs.mock.calls[0][0])).toMatch(/URL/i);
-    expect(String(inputs.mock.calls[1][0])).toMatch(/key/i);
   });
 
   it("empty URL input keeps the default and writes no URL", async () => {
     const { captured } = registerAndCapture();
     const ctx = createMockCtx({ hasUI: true });
     answerSelects(ctx, "SearXNG", "(disabled)");
-    inputMock(ctx).mockResolvedValueOnce("").mockResolvedValueOnce("");
+    inputMock(ctx).mockResolvedValueOnce("");
     await captured.commands.get("webbox")?.handler("config", ctx as never);
     const saved = readConfig();
     expect(saved.provider).toEqual({ search: "searxng", fetch: null });
@@ -678,7 +677,7 @@ describe("/webbox command — self-hosted declarations", () => {
     const { captured } = registerAndCapture();
     const ctx = createMockCtx({ hasUI: true });
     answerSelects(ctx, "SearXNG", "(disabled)");
-    inputMock(ctx).mockResolvedValueOnce("-").mockResolvedValueOnce("");
+    inputMock(ctx).mockResolvedValueOnce("-");
     await captured.commands.get("webbox")?.handler("config", ctx as never);
     expect(readConfig().baseUrls).toEqual({});
   });
@@ -695,27 +694,22 @@ describe("/webbox command — self-hosted declarations", () => {
 
   it("keeps existing URL and key when both inputs are empty", async () => {
     writeConfig({
-      provider: "searxng",
-      baseUrls: { searxng: "http://existing:8080" },
-      apiKeys: { searxng: "existing-key" },
+      provider: "firecrawl",
+      baseUrls: { firecrawl: "http://existing:8080" },
+      apiKeys: { firecrawl: "existing-key" },
     });
     const { captured } = registerAndCapture();
     const ctx = createMockCtx({ hasUI: true });
-    answerSelects(ctx, "SearXNG", "SearXNG");
-    inputMock(ctx)
-      .mockResolvedValueOnce("")
-      .mockResolvedValueOnce("")
-      .mockResolvedValueOnce("")
-      .mockResolvedValueOnce("");
+    answerSelects(ctx, "Firecrawl", "Firecrawl");
+    inputMock(ctx).mockResolvedValueOnce("").mockResolvedValueOnce("");
     await captured.commands.get("webbox")?.handler("config", ctx as never);
     const saved = readConfig();
-    expect(saved.baseUrls?.searxng).toBe("http://existing:8080");
-    expect(saved.apiKeys?.searxng).toBe("existing-key");
+    expect(saved.baseUrls?.firecrawl).toBe("http://existing:8080");
+    expect(saved.apiKeys?.firecrawl).toBe("existing-key");
   });
 
   it("reports a value supplied by the environment instead of asking for it", async () => {
     process.env.SEARXNG_URL = "http://env-searx:8080";
-    process.env.SEARXNG_API_KEY = "env-bearer";
     const { captured } = registerAndCapture();
     const ctx = createMockCtx({ hasUI: true });
     answerSelects(ctx, "SearXNG", "(disabled)");
@@ -723,7 +717,6 @@ describe("/webbox command — self-hosted declarations", () => {
 
     expect(inputMock(ctx).mock.calls).toHaveLength(0);
     expect(notifyMessages(ctx).some(([msg]) => msg.includes("SEARXNG_URL"))).toBe(true);
-    expect(notifyMessages(ctx).some(([msg]) => msg.includes("SEARXNG_API_KEY"))).toBe(true);
     // Nothing written: an env var would shadow it anyway.
     expect(readConfig().baseUrls).toBeUndefined();
     expect(readConfig().apiKeys).toBeUndefined();
@@ -794,7 +787,7 @@ describe("formatShowConfigMessage — provider report", () => {
     writeConfig({ baseUrls: { searxng: "not a url" } });
     const { captured } = registerAndCapture();
     const msg = await showReport(captured);
-    expect(msg).toContain("searxng: api key unset, base URL invalid (source: config)");
+    expect(msg).toContain("searxng: base URL invalid (source: config)");
     expect(msg).toContain("missing valid base URL");
     expect(msg).not.toContain("not a url");
   });
@@ -872,7 +865,7 @@ describe("formatShowConfigMessage — provider report", () => {
     process.env.SEARXNG_URL = "http://my-searx:8080";
     const { captured } = registerAndCapture();
     const msg = await showReport(captured);
-    expect(msg).toContain("searxng: api key unset, base URL set (source: env)");
+    expect(msg).toContain("searxng: base URL set (source: env)");
   });
 
   it("status surfaces the resolved searxng URL and its source (config)", async () => {
@@ -885,7 +878,7 @@ describe("formatShowConfigMessage — provider report", () => {
   it("reports the declared default as the source, without printing it", async () => {
     const { captured } = registerAndCapture();
     const msg = await showReport(captured);
-    expect(msg).toContain("searxng: api key unset, base URL set (source: default)");
+    expect(msg).toContain("searxng: base URL set (source: default)");
     expect(msg).toContain("ollama: api key unset, base URL set (source: default)");
     expect(msg).not.toContain(SEARXNG_DEFAULT_URL);
     expect(msg).not.toContain(OLLAMA_DEFAULT_URL);

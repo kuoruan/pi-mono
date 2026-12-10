@@ -4,13 +4,19 @@ Five of the built-in providers can talk to an instance you run yourself, so noth
 
 ## SearXNG
 
-[SearXNG](https://docs.searxng.org/) is a self-hosted metasearch engine. It needs a base URL; the API key is optional and only used when the instance sits behind a Bearer-auth reverse proxy.
+[SearXNG](https://docs.searxng.org/) is a self-hosted metasearch engine. It needs a base URL and nothing else: SearXNG has no authentication of its own, so the provider declares no key.
 
 ```sh
 export SEARXNG_URL=http://localhost:8080
-# Optional: only if your instance sits behind a Bearer-auth reverse proxy
-export SEARXNG_API_KEY=…
 ```
+
+If your instance sits behind a reverse proxy or gateway that demands a credential, configure it as a request header instead of a key — it travels with the provider's own API calls:
+
+```json
+{ "headers": { "searxng": { "api": { "Authorization": "Bearer …" } } } }
+```
+
+Basic auth works the same way, with `Basic <base64 of user:password>`. See [configuration.md](configuration.md#custom-request-headers).
 
 Base-URL resolution: `SEARXNG_URL` → `baseUrls.searxng` in the config file → the declared default in [configuration.md](configuration.md#environment-variables). That default counts, so SearXNG works without any setup. A value that is not an http(s) URL is refused rather than replaced: the call fails with `Provider "searxng" needs a valid http(s) base URL. Run /webbox config to configure it.`
 
@@ -18,8 +24,8 @@ Base-URL resolution: `SEARXNG_URL` → `baseUrls.searxng` in the config file →
 
 Your instance must have `json` listed under `search.formats` in `settings.yml`. Default SearXNG installs ship with JSON disabled and return `403 Forbidden` otherwise (see the [SearXNG search API docs](https://docs.searxng.org/dev/search_api.html)). The provider surfaces that case with an actionable hint appended to the error:
 
-- `403` → _the SearXNG instance may have JSON output disabled; enable 'json' under 'search.formats' in its settings.yml_
-- `401` → _the SearXNG instance's reverse-proxy rejected the Bearer token; check `SEARXNG_API_KEY` or `apiKeys.searxng`_
+- `403` → _JSON output disabled; enable 'json' under 'search.formats' in its settings.yml_
+- `401` → _rejected by a reverse proxy; set its credential under `headers.searxng.api`_
 
 ### Running SearXNG locally with Docker
 

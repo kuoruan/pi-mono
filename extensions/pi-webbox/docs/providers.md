@@ -20,7 +20,7 @@ Each tool has its own provider. Configuring one slot never discards the other pr
 | Kagi          | `kagi`          | `KAGI_API_KEY`                       | [kagi.com/api/pricing](https://kagi.com/api/pricing)  | search and fetch (Markdown)                    |
 | Parallel      | `parallel`      | `PARALLEL_API_KEY`                   | [platform.parallel.ai](https://platform.parallel.ai)  | search and fetch (Markdown)                    |
 | Linkup        | `linkup`        | `LINKUP_API_KEY`                     | [linkup.so](https://www.linkup.so)                    | search and fetch (Markdown or page HTML)       |
-| SearXNG       | `searxng`       | `SEARXNG_API_KEY` (optional)         | self-hosted — see [self-hosted.md](self-hosted.md)    | search only                                    |
+| SearXNG       | `searxng`       | — (no built-in auth)                 | self-hosted — see [self-hosted.md](self-hosted.md)    | search only                                    |
 | Ollama        | `ollama`        | `OLLAMA_API_KEY` (optional locally)  | local or [ollama.com](https://ollama.com)             | search and fetch (plain text)                  |
 | Built-in HTTP | `http`          | —                                    | —                                                     | fetch only                                     |
 
@@ -102,7 +102,7 @@ Unknown web_search provider: "bravo". Valid providers: brave, tavily, serper, ex
 
 Resolved per provider, under whichever provider name won above. Two tiers, first match wins:
 
-1. **The environment variables the provider declares**, in the order it declares them: `BRAVE_SEARCH_API_KEY`, `TAVILY_API_KEY`, `SERPER_API_KEY`, `EXA_API_KEY`, `YOUCOM_API_KEY` then `YDC_API_KEY`, `JINA_API_KEY`, `FIRECRAWL_API_KEY`, `FASTCRW_API_KEY` then `CRW_API_KEY`, `PERPLEXITY_API_KEY`, `KAGI_API_KEY`, `PARALLEL_API_KEY`, `LINKUP_API_KEY`, `SEARXNG_API_KEY`, `OLLAMA_API_KEY`.
+1. **The environment variables the provider declares**, in the order it declares them: `BRAVE_SEARCH_API_KEY`, `TAVILY_API_KEY`, `SERPER_API_KEY`, `EXA_API_KEY`, `YOUCOM_API_KEY` then `YDC_API_KEY`, `JINA_API_KEY`, `FIRECRAWL_API_KEY`, `FASTCRW_API_KEY` then `CRW_API_KEY`, `PERPLEXITY_API_KEY`, `KAGI_API_KEY`, `PARALLEL_API_KEY`, `LINKUP_API_KEY`, `OLLAMA_API_KEY`.
 2. **`apiKeys.<provider>`** in the config file.
 
 Every environment value is trimmed, so an empty or whitespace-only variable is treated as unset and resolution falls through to the next tier.

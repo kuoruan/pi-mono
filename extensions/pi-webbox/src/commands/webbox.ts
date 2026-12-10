@@ -23,15 +23,6 @@ const WEB_TOOLS_COMMAND_NAME = "webbox";
 const UNCHANGED_MESSAGE = "Web search config unchanged";
 
 /**
- * Prints the usage line for a malformed invocation, and never falls back to the
- * configuration flow: a typo must not start rewriting the file.
- *
- * @param ctx - The command context the message goes through.
- */
-function warnUsage(ctx: ExtensionCommandContext): void {
-  ctx.ui.notify(USAGE, "warning");
-}
-/**
  * The subcommands that only read and print, by the word that selects them.
  *
  * Typed against the table, so adding a read-only subcommand without a renderer
@@ -87,11 +78,12 @@ export function registerWebSearchConfigCommand(pi: ExtensionAPI, session: Webbox
       }
       const report = reportFor(action);
       if (report) {
-        if (rest.length > 0) return warnUsage(ctx);
+        // A typo must not start rewriting the file.
+        if (rest.length > 0) return ctx.ui.notify(USAGE, "warning");
         ctx.ui.notify(report(current, session), "info");
         return;
       }
-      if (action !== "config" || rest.length > 0) return warnUsage(ctx);
+      if (action !== "config" || rest.length > 0) return ctx.ui.notify(USAGE, "warning");
 
       if (!ctx.hasUI) {
         ctx.ui.notify(

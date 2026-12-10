@@ -321,22 +321,11 @@ describe("web_search.execute — searxng", () => {
     expect(new URL(sent[0].url).pathname).toBe("/search");
   });
 
-  it("sends Bearer Authorization only when an API key is configured", async () => {
+  it("sends no Authorization header, even when apiKeys.searxng is set", async () => {
+    // SearXNG has no authentication of its own: a proxy credential belongs in
+    // headers.searxng.api, applied by the request layer.
     process.env.SEARXNG_API_KEY = "env-bearer";
-    writeConfig({ provider: "searxng" });
-    const sent = stubProvider(
-      () => true,
-      () => new Response(SEARXNG_OK_BODY, { status: 200 }),
-    );
-    const { captured } = registerAndCapture();
-    await captured.tools
-      .get("web_search")
-      ?.execute?.("tc", { query: "x" }, undefined as never, undefined as never, createMockCtx());
-    expect(sent[0].headers.get("Authorization")).toBe("Bearer env-bearer");
-  });
-
-  it("omits Authorization when no API key is configured", async () => {
-    writeConfig({ provider: "searxng" });
+    writeConfig({ provider: "searxng", apiKeys: { searxng: "config-bearer" } });
     const sent = stubProvider(
       () => true,
       () => new Response(SEARXNG_OK_BODY, { status: 200 }),
@@ -348,8 +337,12 @@ describe("web_search.execute — searxng", () => {
     expect(sent[0].headers.get("Authorization")).toBeNull();
   });
 
-  it("falls back to config apiKeys.searxng when env is unset", async () => {
-    writeConfig({ provider: "searxng", apiKeys: { searxng: "config-bearer" } });
+  it("sends a proxy credential configured under headers.searxng.api", async () => {
+    // SearXNG has no auth of its own; a reverse proxy's credential is a header.
+    writeConfig({
+      provider: "searxng",
+      headers: { searxng: { api: { Authorization: "Bearer px" } } },
+    });
     const sent = stubProvider(
       () => true,
       () => new Response(SEARXNG_OK_BODY, { status: 200 }),
@@ -358,7 +351,7 @@ describe("web_search.execute — searxng", () => {
     await captured.tools
       .get("web_search")
       ?.execute?.("tc", { query: "x" }, undefined as never, undefined as never, createMockCtx());
-    expect(sent[0].headers.get("Authorization")).toBe("Bearer config-bearer");
+    expect(sent[0].headers.get("Authorization")).toBe("Bearer px");
   });
 
   it("slices results to max_results", async () => {
@@ -431,8 +424,8 @@ describe("web_search.execute — searxng", () => {
     ).rejects.toThrow(/JSON output disabled/);
   });
 
-  it("401 attaches the 'reverse-proxy rejected the Bearer token' hint", async () => {
-    writeConfig({ provider: "searxng", apiKeys: { searxng: "bad-bearer" } });
+  it("401 points at headers.searxng.api for the proxy's credential", async () => {
+    writeConfig({ provider: "searxng" });
     stubProvider(
       () => true,
       () => new Response("unauthorized", { status: 401 }),
@@ -442,7 +435,7 @@ describe("web_search.execute — searxng", () => {
       captured.tools
         .get("web_search")
         ?.execute?.("tc", { query: "x" }, undefined as never, undefined as never, createMockCtx()),
-    ).rejects.toThrow(/rejected the Bearer token.*SEARXNG_API_KEY/);
+    ).rejects.toThrow(/rejected by a reverse proxy.*headers\.searxng\.api/);
   });
 
   it("normalizes missing fields on result rows to empty strings", async () => {
@@ -462,11 +455,10 @@ describe("web_search.execute — searxng", () => {
 describe("SEARXNG_PROVIDER_META", () => {
   // The meta drives downstream introspection — which environment variables may
   // supply each field, what `status` prints, what the picker asks for — and
-  // SearXNG is the built-in whose key and base URL are both declared there.
-  it("declares SEARXNG_API_KEY as an optional key", () => {
-    expect(SEARXNG_PROVIDER_META.connection?.apiKey).toEqual({
-      required: false,
-      env: ["SEARXNG_API_KEY"],
+  // SearXNG is the built-in that declares a base URL and nothing else.
+  it("declares no key: SearXNG has no authentication of its own", () => {
+    expect(SEARXNG_PROVIDER_META.connection).toEqual({
+      baseUrl: { required: true, env: ["SEARXNG_URL"], default: SEARXNG_DEFAULT_URL },
     });
   });
 

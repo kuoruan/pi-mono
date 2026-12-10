@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { parseUrl, hostOf } from "#src/support/url.ts";
+import { hostOf, normalizedBaseUrl, parseUrl } from "#src/support/url.ts";
 
 describe("parseUrl", () => {
   it("returns the URL it can parse", () => {
@@ -23,5 +23,19 @@ describe("hostOf", () => {
 
   it("is undefined when the URL has no host", () => {
     expect(hostOf("file:///etc/passwd")).toBeUndefined();
+  });
+});
+
+describe("normalizedBaseUrl", () => {
+  it("drops every trailing slash, so a path can follow", () => {
+    expect(normalizedBaseUrl("https://api.example.com/v1///")).toBe("https://api.example.com/v1");
+  });
+
+  it("trims stray whitespace, which an adapter built directly may carry", () => {
+    expect(normalizedBaseUrl("  https://api.example.com/  ")).toBe("https://api.example.com");
+  });
+
+  it("is empty rather than undefined when nothing is configured", () => {
+    expect(normalizedBaseUrl(undefined)).toBe("");
   });
 });

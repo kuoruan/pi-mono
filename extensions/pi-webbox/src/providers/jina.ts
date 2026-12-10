@@ -9,15 +9,8 @@ import type {
   SearchResponse,
   SearchResult,
 } from "#src/catalog/types.ts";
-import { toSearchResults } from "#src/providers/vendor.ts";
-import {
-  createVendorRequest,
-  apiError,
-  emptyContentError,
-  readApiJson,
-} from "#src/support/http.ts";
-import type { ProxySetting } from "#src/support/proxy.ts";
-import { stripTrailingSlashes } from "#src/support/url.ts";
+import { BaseUrlProvider, toSearchResults } from "#src/providers/vendor.ts";
+import { apiError, emptyContentError, readApiJson } from "#src/support/http.ts";
 
 export const JINA_DEFAULT_SEARCH_URL = "https://s.jina.ai";
 export const JINA_DEFAULT_READER_URL = "https://r.jina.ai";
@@ -47,8 +40,8 @@ export const JINA_PROVIDER_META = {
   },
   create: (creds: ProviderCredentials, runtime?: ProviderRuntime) =>
     new JinaProvider({
-      apiKey: creds.apiKey ?? "",
-      baseUrl: creds.baseUrl ?? "",
+      apiKey: creds.apiKey,
+      baseUrl: creds.baseUrl,
       headers: creds.headers?.api,
       proxy: runtime?.proxy,
     }),
@@ -80,32 +73,15 @@ function normalizeJinaResults(results: JinaSearchResult[]): SearchResult[] {
   }));
 }
 
-/** What this provider was built with: the key, and this call's endpoint. */
-interface JinaOptions {
-  apiKey: string;
-  baseUrl: string;
-  headers?: Readonly<Record<string, string>>;
-  proxy?: ProxySetting;
-}
-
 /**
  * Jina's two services are separate hosts, so one instance is built per call for
  * the capability being called: `baseUrl` is the search host for a `web_search`
  * call and the reader host for a `web_fetch` one. Each method talks to that one
  * host, which is why a single instance is never reused across the two tools.
  */
-export class JinaProvider implements FullProvider {
+export class JinaProvider extends BaseUrlProvider implements FullProvider {
   readonly name = JINA_PROVIDER_META.name;
   readonly label = JINA_PROVIDER_META.label;
-
-  private readonly request;
-  private readonly baseUrl: string;
-
-  /** @param options - The resolved key, this call's endpoint and configured headers. */
-  constructor(private readonly options: JinaOptions) {
-    this.request = createVendorRequest(options.headers, options.proxy);
-    this.baseUrl = stripTrailingSlashes(options.baseUrl);
-  }
 
   async search(query: string, context: SearchContext): Promise<SearchResponse> {
     const { maxResults, signal } = context;
@@ -120,7 +96,7 @@ export class JinaProvider implements FullProvider {
       method: "GET",
       headers: {
         Accept: "application/json",
-        Authorization: `Bearer ${this.options.apiKey}`,
+        Authorization: `Bearer ${this.apiKey}`,
       },
       signal,
     });
@@ -140,7 +116,7 @@ export class JinaProvider implements FullProvider {
     const res = await this.request(`${this.baseUrl}/${url}`, {
       method: "GET",
       headers: {
-        Authorization: `Bearer ${this.options.apiKey}`,
+        Authorization: `Bearer ${this.apiKey}`,
       },
       signal,
     });

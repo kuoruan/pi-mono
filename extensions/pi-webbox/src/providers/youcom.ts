@@ -22,7 +22,11 @@ export const YOUCOM_PROVIDER_META = {
   capabilities: { search: true, fetch: true },
   connection: { apiKey: { required: true, env: [YOUCOM_API_KEY_ENV_VAR, YDC_API_KEY_ENV_VAR] } },
   create: (creds: ProviderCredentials, runtime?: ProviderRuntime) =>
-    new YouComProvider(creds.apiKey ?? "", creds.headers?.api, runtime?.proxy),
+    new YouComProvider({
+      apiKey: creds.apiKey,
+      headers: creds.headers?.api,
+      proxy: runtime?.proxy,
+    }),
 } as const;
 
 interface YouComWebResult {

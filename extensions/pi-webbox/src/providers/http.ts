@@ -29,8 +29,14 @@ export const HTTP_FETCH_PROVIDER_META = {
   // Nothing to declare: no key, no base URL, nothing that can be missing.
   capabilities: { search: false, fetch: true },
   create: (creds: ProviderCredentials, runtime?: ProviderRuntime) =>
-    new HttpFetchProvider(creds.headers, runtime?.pageFetcher),
+    new HttpFetchProvider({ headers: creds.headers, pageFetcher: runtime?.pageFetcher }),
 } as const;
+
+/** What this adapter is constructed with: target headers and the page fetcher. */
+export interface HttpFetchProviderOptions {
+  headers?: ProviderHeaders;
+  pageFetcher?: PageFetcher;
+}
 
 /** The provider adapter: it has no endpoint of its own, only the host's fetcher. */
 export class HttpFetchProvider implements FetchProvider {
@@ -38,15 +44,11 @@ export class HttpFetchProvider implements FetchProvider {
   readonly label = HTTP_FETCH_PROVIDER_META.label;
   readonly #fetcher;
 
-  /**
-   * @param headers - The headers configured for this provider's targets.
-   * @param pageFetcher - The page fetcher this load lends; the system one when absent.
-   */
-  constructor(
-    private readonly headers?: ProviderHeaders,
-    pageFetcher?: PageFetcher,
-  ) {
-    this.#fetcher = pageFetcher ?? systemPageFetcher;
+  private readonly headers?: ProviderHeaders;
+
+  constructor(options: HttpFetchProviderOptions) {
+    this.headers = options.headers;
+    this.#fetcher = options.pageFetcher ?? systemPageFetcher;
   }
 
   /**

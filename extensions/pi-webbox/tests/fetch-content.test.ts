@@ -96,7 +96,7 @@ afterEach(() => {
  * @returns A fresh adapter.
  */
 function httpProvider(): FetchProvider {
-  return new HttpFetchProvider(undefined, pageFetcher);
+  return new HttpFetchProvider({ pageFetcher });
 }
 
 function fullProvider(fetchImpl: FetchProvider["fetch"]): FetchProvider {

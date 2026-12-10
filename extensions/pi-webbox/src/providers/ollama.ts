@@ -10,15 +10,13 @@ import type {
   SearchResponse,
   SearchResult,
 } from "#src/catalog/types.ts";
-import { toSearchResults } from "#src/providers/vendor.ts";
 import {
-  capErrorBody,
-  createVendorRequest,
-  emptyContentError,
-  parseJsonBody,
-} from "#src/support/http.ts";
-import type { ProxySetting } from "#src/support/proxy.ts";
-import { isLoopbackUrl, stripTrailingSlashes } from "#src/support/url.ts";
+  BaseUrlProvider,
+  type BaseUrlProviderOptions,
+  toSearchResults,
+} from "#src/providers/vendor.ts";
+import { capErrorBody, emptyContentError, parseJsonBody } from "#src/support/http.ts";
+import { isLoopbackUrl } from "#src/support/url.ts";
 
 export const OLLAMA_DEFAULT_URL = "http://localhost:11434";
 const OLLAMA_API_KEY_ENV_VAR = "OLLAMA_API_KEY";
@@ -42,7 +40,7 @@ export const OLLAMA_PROVIDER_META: ProviderMeta = {
   create: (creds: ProviderCredentials, runtime?: ProviderRuntime) =>
     new OllamaProvider({
       apiKey: creds.apiKey,
-      baseUrl: creds.baseUrl ?? "",
+      baseUrl: creds.baseUrl,
       headers: creds.headers?.api,
       proxy: runtime?.proxy,
     }),
@@ -107,27 +105,15 @@ function connectionRefusedError(host: string): Error {
   );
 }
 
-interface OllamaProviderOptions {
-  apiKey?: string;
-  baseUrl: string;
-  headers?: Readonly<Record<string, string>>;
-  proxy?: ProxySetting;
-}
-
-export class OllamaProvider implements FullProvider {
+export class OllamaProvider extends BaseUrlProvider implements FullProvider {
   readonly name = OLLAMA_PROVIDER_META.name;
   readonly label = OLLAMA_PROVIDER_META.label;
-  private readonly apiKey?: string;
-  private readonly baseUrl: string;
-  private readonly request;
   private readonly local: boolean;
 
-  constructor(options: OllamaProviderOptions) {
-    this.apiKey = options.apiKey?.trim() || undefined;
-    const trimmed = stripTrailingSlashes(options.baseUrl?.trim() ?? "");
-    this.baseUrl = trimmed;
-    this.local = isLoopbackUrl(trimmed);
-    this.request = createVendorRequest(options.headers, options.proxy);
+  /** @param options - The resolved endpoint, key and configured headers. */
+  constructor(options: BaseUrlProviderOptions) {
+    super(options);
+    this.local = isLoopbackUrl(this.baseUrl);
   }
 
   async search(query: string, context: SearchContext): Promise<SearchResponse> {

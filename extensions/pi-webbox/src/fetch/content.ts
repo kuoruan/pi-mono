@@ -87,7 +87,11 @@ function formatTruncationFooter(truncation: TruncationResult, tempFile: string):
   );
 }
 
-function formatFetchHeader(url: string, title: string | undefined, contentType: string): string {
+function formatFetchHeader(
+  url: string,
+  title: string | undefined,
+  contentType: string | undefined,
+): string {
   const lines = [`**Fetched:** ${url}`];
   if (title) lines.push(`**Title:** ${title}`);
   if (contentType) lines.push(`**Content-Type:** ${contentType}`);
@@ -107,12 +111,6 @@ export async function fetchUrlContent(
 ): Promise<FetchContentResult> {
   let fetchResponse: FetchResponse | undefined;
 
-  // Resolved at most once, and only after an interceptor has declined: a
-  // provider that cannot run yet must not pre-empt a URL specialist.
-  let resolved: FetchProvider | undefined;
-  const resolveProvider = (): FetchProvider =>
-    (resolved ??= typeof opts.provider === "function" ? opts.provider() : opts.provider);
-
   // Step 1: URL interceptors (just GitHub) — opt-in specialists
   // that handle their own host pattern. Cheap-reject to null for unrelated
   // URLs; an empty chain (interceptor disabled) is a no-op.
@@ -126,7 +124,10 @@ export async function fetchUrlContent(
   // Step 2: the selected provider owns the answer; a failure or cancellation is
   // its result, not a reason to fetch the URL again (see the module note).
   if (!fetchResponse) {
-    fetchResponse = await resolveProvider().fetch(url, opts.format, { signal: opts.signal });
+    // Resolved only now, and only once: a provider that cannot run yet must not
+    // pre-empt a URL specialist.
+    const provider = typeof opts.provider === "function" ? opts.provider() : opts.provider;
+    fetchResponse = await provider.fetch(url, opts.format, { signal: opts.signal });
   }
 
   const { text: bodyText, title, contentType, contentLength } = fetchResponse;
@@ -158,7 +159,7 @@ export async function fetchUrlContent(
   }
 
   return {
-    text: formatFetchHeader(url, title, contentType ?? "") + output,
+    text: formatFetchHeader(url, title, contentType) + output,
     details,
   };
 }

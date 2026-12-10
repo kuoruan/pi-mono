@@ -7,7 +7,8 @@
  * in tests without a Pi context.
  */
 
-import type { ProviderTool } from "#src/catalog/types.ts";
+import { BUILTIN_PROVIDERS } from "#src/catalog/registry.ts";
+import type { ProviderHeaders, ProviderTool } from "#src/catalog/types.ts";
 import { getConfigPath } from "#src/config/config.ts";
 import type { ResolvedValue } from "#src/config/credentials.ts";
 import { resolveProviderHeaders } from "#src/config/headers.ts";
@@ -22,11 +23,12 @@ import type { WebToolsConfig } from "#src/config/schema.ts";
 import {
   activeProviderOf,
   isSlotEnabled,
+  resolveToolScope,
   type SlotResolution,
   type ToolScope,
 } from "#src/config/slots.ts";
 import { providerStatus, type ProviderStatusRow } from "#src/config/status.ts";
-import { GITHUB_TOKEN_ENV_VAR, PROVIDER_TOOLS } from "#src/constants.ts";
+import { DEFAULT_PROVIDER_NAMES, GITHUB_TOKEN_ENV_VAR, PROVIDER_TOOLS } from "#src/constants.ts";
 import { sessionChange, type WebboxSession } from "#src/session.ts";
 import type { ProxySetting } from "#src/support/proxy.ts";
 import { firstEnvVar } from "#src/support/values.ts";
@@ -67,10 +69,33 @@ function describeHeaders(config: WebToolsConfig, providerName: string): string |
   const targets = Object.keys(headers.target).length;
   if (api === 0 && targets === 0 && invalid === 0) return undefined;
   const parts: string[] = [];
-  if (api > 0) parts.push(`${api} api`);
-  if (targets > 0) parts.push(`${targets} target ${targets === 1 ? "origin" : "origins"}`);
+  if (api > 0) parts.push(`${api} api${describeUnusedHalf(providerName, "api")}`);
+  if (targets > 0) {
+    const noun = targets === 1 ? "origin" : "origins";
+    parts.push(`${targets} target ${noun}${describeUnusedHalf(providerName, "target")}`);
+  }
   if (invalid > 0) parts.push(`${invalid} dropped`);
   return `headers ${parts.join(", ")}`;
+}
+
+/**
+ * Says when one half of the configured headers will never be sent: both are
+ * accepted for every provider, so the report says which half that provider's
+ * requests can carry. A built-in's `api` requests reach its own endpoint, except
+ * for `http`, which has none; its page fetches go through the page pipeline,
+ * which only `http` uses — every other built-in fetches through its own API.
+ * A user module reads either half itself, so nothing is claimed about it.
+ *
+ * @param providerName - The provider the headers are configured for.
+ * @param half - The request half being described.
+ * @returns The suffix to append, or `""` when the provider does send it.
+ */
+function describeUnusedHalf(providerName: string, half: keyof ProviderHeaders): string {
+  const builtin = BUILTIN_PROVIDERS.some((provider) => provider.name === providerName);
+  if (!builtin) return "";
+  const sendsApi = providerName !== DEFAULT_PROVIDER_NAMES.fetch;
+  const sendsTarget = !sendsApi;
+  return (half === "api" ? sendsApi : sendsTarget) ? "" : " (not used by this provider)";
 }
 
 /**
@@ -289,7 +314,7 @@ function describeInterceptors(session: WebboxSession): string[] {
  * @returns The overview.
  */
 export function formatOverview(current: WebToolsConfig, session: WebboxSession): string {
-  const { scope } = providerStatus(session.catalog, current);
+  const scope = resolveToolScope(session.catalog, current);
   return [
     "Web tools:",
     ...slotLines(session, scope),
@@ -330,11 +355,11 @@ export function formatProviders(current: WebToolsConfig, session: WebboxSession)
 function describeSlot(slot: SlotResolution): string {
   switch (slot.kind) {
     case "provider": {
-      const { name, source, fallbackFrom } = slot.provider;
-      if (source === "fallback" && fallbackFrom) {
-        return `${name} (source: fallback — "${fallbackFrom}" cannot fetch)`;
+      const provider = slot.provider;
+      if (provider.source === "fallback") {
+        return `${provider.name} (source: fallback — "${provider.fallbackFrom}" cannot fetch)`;
       }
-      return `${name} (source: ${source})`;
+      return `${provider.name} (source: ${provider.source})`;
     }
     case "disabled":
       return "disabled (set to null)";

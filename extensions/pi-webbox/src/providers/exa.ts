@@ -21,7 +21,11 @@ export const EXA_PROVIDER_META = {
   capabilities: { search: true, fetch: true },
   connection: { apiKey: { required: true, env: [EXA_API_KEY_ENV_VAR] } },
   create: (creds: ProviderCredentials, runtime?: ProviderRuntime) =>
-    new ExaProvider(creds.apiKey ?? "", creds.headers?.api, runtime?.proxy),
+    new ExaProvider({
+      apiKey: creds.apiKey,
+      headers: creds.headers?.api,
+      proxy: runtime?.proxy,
+    }),
 } as const;
 const EXA_MAX_SNIPPET_CHARACTERS = 300;
 

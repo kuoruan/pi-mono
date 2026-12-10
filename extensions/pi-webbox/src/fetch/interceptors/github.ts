@@ -177,26 +177,30 @@ export class GitHubInterceptor implements UrlInterceptor {
     repo: string,
     ref: string,
   ): Promise<string | null> {
-    const stdout = await this.ghApi(
-      [`repos/${owner}/${repo}/readme?ref=${ref}`, "--jq", ".content"],
-      {
-        timeoutMs: 10_000,
-      },
-    );
-    if (!stdout) return null;
-    return truncateReadme(Buffer.from(stdout, "base64").toString("utf-8"));
+    const content = await this.fetchContentViaApi(`readme?ref=${ref}`, owner, repo);
+    return content === null ? null : truncateReadme(content);
   }
 
-  private async fetchFileViaApi(
+  /**
+   * Reads one file's text through the API. GitHub returns it base64-encoded;
+   * an empty answer means the file has no content, which is `null` here.
+   *
+   * @param endpoint - The repo-relative API endpoint, query included.
+   * @param owner - The repository owner.
+   * @param repo - The repository name.
+   * @param opts - The stdout ceiling, when the answer may be large.
+   * @returns The decoded text, or `null` when there is none.
+   */
+  private async fetchContentViaApi(
+    endpoint: string,
     owner: string,
     repo: string,
-    path: string,
-    ref: string,
+    opts: Pick<GhApiOptions, "maxBuffer"> = {},
   ): Promise<string | null> {
-    const stdout = await this.ghApi(
-      [`repos/${owner}/${repo}/contents/${path}?ref=${ref}`, "--jq", ".content"],
-      { timeoutMs: 10_000, maxBuffer: MAX_FILE_API_OUTPUT_BYTES },
-    );
+    const stdout = await this.ghApi([`repos/${owner}/${repo}/${endpoint}`, "--jq", ".content"], {
+      timeoutMs: 10_000,
+      ...opts,
+    });
     if (!stdout) return null;
     return Buffer.from(stdout, "base64").toString("utf-8");
   }
@@ -226,7 +230,12 @@ export class GitHubInterceptor implements UrlInterceptor {
     }
 
     if (info.type === "blob" && info.path) {
-      const content = await this.fetchFileViaApi(owner, repo, info.path, ref);
+      const content = await this.fetchContentViaApi(
+        `contents/${info.path}?ref=${ref}`,
+        owner,
+        repo,
+        { maxBuffer: MAX_FILE_API_OUTPUT_BYTES },
+      );
       if (!content) return null;
 
       lines.push(`## ${info.path}`);

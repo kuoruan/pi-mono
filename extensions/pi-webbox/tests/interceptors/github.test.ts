@@ -674,6 +674,21 @@ describe("fetchViaApi paths (gh mocked to return API responses)", () => {
     expect(r!.text).toContain("Hello World");
   });
 
+  it("truncates a README read through the API at 8192 chars", async () => {
+    const readmeB64 = Buffer.from("r".repeat(9_000)).toString("base64");
+    makeGhApiMock({
+      ".default_branch": "main",
+      ".tree[].path": "README.md",
+      "repos/owner/repo/readme": readmeB64,
+    });
+
+    const r = await make().intercept("https://github.com/owner/repo", { format: "text" });
+    expect(r).not.toBeNull();
+    expect(r!.text).toContain("[README truncated at 8K chars]");
+    expect(r!.text).toContain("r".repeat(8192));
+    expect(r!.text).not.toContain("r".repeat(8193));
+  });
+
   it("returns tree-only view when readme API call fails", async () => {
     makeGhApiMock({
       ".default_branch": "main",

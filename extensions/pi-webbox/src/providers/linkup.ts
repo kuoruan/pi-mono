@@ -22,7 +22,11 @@ export const LINKUP_PROVIDER_META: ProviderMeta = {
   capabilities: { search: true, fetch: true },
   connection: { apiKey: { required: true, env: [LINKUP_API_KEY_ENV_VAR] } },
   create: (creds: ProviderCredentials, runtime?: ProviderRuntime) =>
-    new LinkupProvider(creds.apiKey ?? "", creds.headers?.api, runtime?.proxy),
+    new LinkupProvider({
+      apiKey: creds.apiKey,
+      headers: creds.headers?.api,
+      proxy: runtime?.proxy,
+    }),
 };
 
 interface LinkupSearchRow {
