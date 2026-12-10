@@ -84,17 +84,3 @@ export function targetHeadersFor(
 ): Readonly<Record<string, string>> {
   return mergeHeaders(headers?.target[WILDCARD_ORIGIN] ?? {}, headers?.target[origin] ?? {});
 }
-
-/**
- * The origin of a URL, or `undefined` when it is not one yet.
- *
- * @param value - A URL as written, not yet validated.
- * @returns Its origin, when `URL` can parse it.
- */
-export function originOfUrl(value: string): string | undefined {
-  try {
-    return new URL(value).origin;
-  } catch {
-    return undefined;
-  }
-}

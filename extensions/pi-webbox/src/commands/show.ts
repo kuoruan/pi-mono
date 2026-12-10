@@ -29,11 +29,12 @@ import { providerStatus, type ProviderStatusRow } from "#src/config/status.ts";
 import { GITHUB_TOKEN_ENV_VAR, PROVIDER_TOOLS } from "#src/constants.ts";
 import { sessionChange, type WebboxSession } from "#src/session.ts";
 import type { ProxySetting } from "#src/support/proxy.ts";
+import { firstEnvVar } from "#src/support/values.ts";
+
+import { SUBCOMMANDS } from "./subcommands.ts";
 
 /** The two config paths, which are not the two tool names. */
 type ProxyPath = "api" | "fetch";
-
-import { SUBCOMMANDS } from "./subcommands.ts";
 
 const CONFIG_PATH = getConfigPath();
 
@@ -272,7 +273,7 @@ function describeInterceptors(session: WebboxSession): string[] {
     ];
   }
   const opts = githubInterceptor.resolvedOptions;
-  const token = process.env[GITHUB_TOKEN_ENV_VAR]?.trim();
+  const token = firstEnvVar([GITHUB_TOKEN_ENV_VAR])?.value;
   return [
     "URL interceptors:",
     `  github: enabled (${GITHUB_TOKEN_ENV_VAR}: ${maskApiKey(token)}, maxRepoSizeMB: ${opts.maxRepoSizeMB}, clonePath: ${opts.clonePath})`,

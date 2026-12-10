@@ -6,9 +6,8 @@ import type {
   SearchResponse,
   SearchResult,
 } from "#src/catalog/types.ts";
-import { createVendorRequest, readApiJson } from "#src/support/http.ts";
-import type { ProxySetting } from "#src/support/proxy.ts";
-import { toSearchResults } from "#src/support/search-result.ts";
+import { toSearchResults, VendorBackedProvider } from "#src/providers/vendor.ts";
+import { readApiJson } from "#src/support/http.ts";
 
 const PERPLEXITY_API_URL = "https://api.perplexity.ai/search";
 const PERPLEXITY_API_KEY_ENV_VAR = "PERPLEXITY_API_KEY";
@@ -39,19 +38,9 @@ function normalizePerplexityResults(results: PerplexityRawResult[]): SearchResul
   return toSearchResults(results, (r) => ({ title: r.title, url: r.url, snippet: r.snippet }));
 }
 
-export class PerplexityProvider implements SearchProvider {
+export class PerplexityProvider extends VendorBackedProvider implements SearchProvider {
   readonly name = PERPLEXITY_PROVIDER_META.name;
   readonly label = PERPLEXITY_PROVIDER_META.label;
-
-  private readonly request;
-
-  constructor(
-    private readonly apiKey: string,
-    headers?: Readonly<Record<string, string>>,
-    proxy?: ProxySetting,
-  ) {
-    this.request = createVendorRequest(headers, proxy);
-  }
 
   async search(query: string, context: SearchContext): Promise<SearchResponse> {
     const { maxResults, signal } = context;

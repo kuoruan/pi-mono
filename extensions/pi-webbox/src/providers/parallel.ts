@@ -10,9 +10,8 @@ import type {
   SearchResponse,
   SearchResult,
 } from "#src/catalog/types.ts";
-import { createVendorRequest, emptyContentError, readApiJson } from "#src/support/http.ts";
-import type { ProxySetting } from "#src/support/proxy.ts";
-import { toSearchResults } from "#src/support/search-result.ts";
+import { toSearchResults, VendorBackedProvider } from "#src/providers/vendor.ts";
+import { emptyContentError, readApiJson } from "#src/support/http.ts";
 
 const PARALLEL_API_URL = "https://api.parallel.ai";
 const PARALLEL_API_KEY_ENV_VAR = "PARALLEL_API_KEY";
@@ -57,19 +56,9 @@ function normalizeParallelResults(rows: ParallelResult[]): SearchResult[] {
   }));
 }
 
-export class ParallelProvider implements FullProvider {
+export class ParallelProvider extends VendorBackedProvider implements FullProvider {
   readonly name = PARALLEL_PROVIDER_META.name;
   readonly label = PARALLEL_PROVIDER_META.label;
-
-  private readonly request;
-
-  constructor(
-    private readonly apiKey: string,
-    headers?: Readonly<Record<string, string>>,
-    proxy?: ProxySetting,
-  ) {
-    this.request = createVendorRequest(headers, proxy);
-  }
 
   /**
    * The headers every request carries: JSON and the key. Parallel reads its key

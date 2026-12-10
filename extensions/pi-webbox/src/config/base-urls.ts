@@ -13,6 +13,7 @@ import {
   type ProviderTool,
 } from "#src/catalog/types.ts";
 import { PROVIDER_TOOLS } from "#src/constants.ts";
+import { ownValue } from "#src/support/values.ts";
 
 import type { WebToolsConfig } from "./schema.ts";
 
@@ -85,9 +86,7 @@ export function configuredBaseUrlEntry(
   config: WebToolsConfig,
   name: string,
 ): ConfiguredBaseUrl | undefined {
-  const map = config.baseUrls;
-  if (!map || !Object.hasOwn(map, name)) return undefined;
-  return map[name];
+  return ownValue(config.baseUrls, name);
 }
 
 /**
@@ -111,7 +110,7 @@ export function ownBaseUrl(
   const entry = configuredBaseUrlEntry(config, name);
   if (typeof entry === "string") return entry;
   if (!entry || typeof entry !== "object" || !split || scope === undefined) return undefined;
-  return Object.hasOwn(entry, scope) ? entry[scope] : undefined;
+  return ownValue(entry as Record<string, string>, scope);
 }
 
 /**

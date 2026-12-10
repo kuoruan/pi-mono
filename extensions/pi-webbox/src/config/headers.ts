@@ -12,6 +12,8 @@
 import type { ProviderHeaders } from "#src/catalog/types.ts";
 import { WILDCARD_ORIGIN } from "#src/constants.ts";
 import { isValidHeader } from "#src/support/headers.ts";
+import { isHttpScheme, parseUrl } from "#src/support/url.ts";
+import { ownValue } from "#src/support/values.ts";
 
 import type { WebToolsConfig } from "./schema.ts";
 
@@ -39,7 +41,7 @@ export function resolveProviderHeaders(
   config: WebToolsConfig,
   providerName: string,
 ): ResolvedProviderHeaders {
-  const declared = config.headers?.[providerName];
+  const declared = ownValue(config.headers, providerName);
 
   const api = splitEntries(declared?.api);
   const target: Record<string, Record<string, string>> = {};
@@ -109,13 +111,10 @@ function splitEntries(values: Readonly<Record<string, string>> | undefined): Hea
  * @returns The origin it denotes, when it is one.
  */
 function originKeyOf(key: string): string | undefined {
-  try {
-    const url = new URL(key);
-    if (url.protocol !== "http:" && url.protocol !== "https:") return undefined;
-    if (url.username || url.password) return undefined;
-    if (url.pathname !== "/" || url.search || url.hash) return undefined;
-    return url.origin;
-  } catch {
-    return undefined;
-  }
+  const url = parseUrl(key);
+  if (!url) return undefined;
+  if (!isHttpScheme(url.protocol)) return undefined;
+  if (url.username || url.password) return undefined;
+  if (url.pathname !== "/" || url.search || url.hash) return undefined;
+  return url.origin;
 }

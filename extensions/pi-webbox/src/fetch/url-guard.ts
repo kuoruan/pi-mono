@@ -20,7 +20,7 @@
 import { lookup as dnsLookup } from "node:dns/promises";
 import { isIP } from "node:net";
 
-const SUPPORTED_HTTP_PROTOCOLS = new Set(["http:", "https:"]);
+import { isHttpScheme, parseUrl } from "#src/support/url.ts";
 
 /** Resolves a hostname to its addresses; injectable so tests stay offline. */
 export type ResolveHost = (hostname: string) => Promise<string[]>;
@@ -173,13 +173,9 @@ export function isIpLiteral(hostname: string): boolean {
  * @throws Error naming what was refused.
  */
 export function parseAndAssertHttpUrl(raw: string): URL {
-  let parsed: URL;
-  try {
-    parsed = new URL(raw);
-  } catch {
-    throw new Error(`Invalid URL: ${raw}`);
-  }
-  if (!SUPPORTED_HTTP_PROTOCOLS.has(parsed.protocol)) {
+  const parsed = parseUrl(raw);
+  if (!parsed) throw new Error(`Invalid URL: ${raw}`);
+  if (!isHttpScheme(parsed.protocol)) {
     throw new Error(
       `Unsupported URL protocol: ${parsed.protocol}. Only http and https are supported.`,
     );

@@ -19,7 +19,7 @@ import { createJiti } from "jiti";
 
 import { getExtensionDir } from "#src/config/config.ts";
 import { PROVIDER_TOOLS } from "#src/constants.ts";
-import { isHttpUrl } from "#src/support/base-url.ts";
+import { isHttpUrl } from "#src/support/url.ts";
 
 import {
   providerMetaFor,

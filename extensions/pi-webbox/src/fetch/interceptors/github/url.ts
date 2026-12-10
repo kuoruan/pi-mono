@@ -6,6 +6,9 @@
  * page, a non-code repository tab — returns `null`, so the caller falls through
  * to the ordinary fetch path instead of being answered from a clone.
  */
+
+import { parseUrl } from "#src/support/url.ts";
+
 const NON_CODE_SEGMENTS = new Set([
   "issues",
   "pull",
@@ -81,12 +84,8 @@ function isSafeRef(ref: string): boolean {
  * @returns The parsed target, or `null` when this is not a code URL this interceptor handles.
  */
 export function parseGitHubUrl(url: string): GitHubUrlInfo | null {
-  let parsed: URL;
-  try {
-    parsed = new URL(url);
-  } catch {
-    return null;
-  }
+  const parsed = parseUrl(url);
+  if (!parsed) return null;
 
   const host = parsed.hostname.toLowerCase();
   if (host !== "github.com" && host !== "www.github.com") return null;

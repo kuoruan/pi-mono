@@ -6,6 +6,7 @@
 import { MAX_REDIRECTS, REDIRECT_STATUSES } from "#src/constants.ts";
 import { fetchViaRoute } from "#src/support/proxy-agents.ts";
 import { routeFor, type ProxySetting } from "#src/support/proxy.ts";
+import { isHttpScheme } from "#src/support/url.ts";
 
 export type ApiKind = "Search" | "Fetch";
 
@@ -80,7 +81,7 @@ function forwardedHeaders(original: RequestInit["headers"]): Headers {
 }
 
 /** One provider's outbound call: `fetch`, plus the headers configured for it. */
-type VendorRequest = (url: string, init: RequestInit) => Promise<Response>;
+export type VendorRequest = (url: string, init: RequestInit) => Promise<Response>;
 
 /** What one hop of that call carries. */
 interface VendorRequestInit {
@@ -166,7 +167,7 @@ async function requestVendor(
     if (!location) return response;
     const next = new URL(location, current);
     await response.body?.cancel();
-    if (next.protocol !== "http:" && next.protocol !== "https:") {
+    if (!isHttpScheme(next.protocol)) {
       throw new Error(`Refusing to follow a redirect to ${next.protocol} from ${url}`);
     }
     // The configured headers are gone with the rest: this is a host they were

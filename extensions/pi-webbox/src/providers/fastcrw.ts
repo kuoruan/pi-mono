@@ -10,10 +10,10 @@ import type {
   SearchResponse,
   SearchResult,
 } from "#src/catalog/types.ts";
-import { stripTrailingSlashes } from "#src/support/base-url.ts";
+import { toSearchResults } from "#src/providers/vendor.ts";
 import { createVendorRequest, emptyContentError, readApiJson } from "#src/support/http.ts";
 import type { ProxySetting } from "#src/support/proxy.ts";
-import { toSearchResults } from "#src/support/search-result.ts";
+import { stripTrailingSlashes } from "#src/support/url.ts";
 
 export const FASTCRW_DEFAULT_URL = "https://api.fastcrw.com";
 const FASTCRW_API_KEY_ENV_VAR = "FASTCRW_API_KEY";

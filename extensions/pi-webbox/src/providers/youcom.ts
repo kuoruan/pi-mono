@@ -9,9 +9,8 @@ import type {
   SearchResponse,
   SearchResult,
 } from "#src/catalog/types.ts";
-import { createVendorRequest, emptyContentError, readApiJson } from "#src/support/http.ts";
-import type { ProxySetting } from "#src/support/proxy.ts";
-import { toSearchResults } from "#src/support/search-result.ts";
+import { toSearchResults, VendorBackedProvider } from "#src/providers/vendor.ts";
+import { emptyContentError, readApiJson } from "#src/support/http.ts";
 
 const YOUCOM_SEARCH_URL = "https://ydc-index.io/v1/search";
 const YOUCOM_CONTENTS_URL = "https://ydc-index.io/v1/contents";
@@ -53,19 +52,9 @@ function normalizeYouComResults(results: YouComWebResult[]): SearchResult[] {
   }));
 }
 
-export class YouComProvider implements FullProvider {
+export class YouComProvider extends VendorBackedProvider implements FullProvider {
   readonly name = YOUCOM_PROVIDER_META.name;
   readonly label = YOUCOM_PROVIDER_META.label;
-
-  private readonly request;
-
-  constructor(
-    private readonly apiKey: string,
-    headers?: Readonly<Record<string, string>>,
-    proxy?: ProxySetting,
-  ) {
-    this.request = createVendorRequest(headers, proxy);
-  }
 
   async search(query: string, context: SearchContext): Promise<SearchResponse> {
     const { maxResults, signal } = context;

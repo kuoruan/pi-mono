@@ -7,7 +7,7 @@
 
 import { describe, expect, it } from "vitest";
 
-import { toSearchResults } from "#src/support/search-result.ts";
+import { toSearchResults } from "#src/providers/vendor.ts";
 
 describe("toSearchResults", () => {
   it("reads the fields a vendor offers, in vendor vocabulary", () => {

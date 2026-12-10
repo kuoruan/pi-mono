@@ -56,12 +56,26 @@ const EXPLORE_HINT = "Use `read` and `bash` tools at the path above to explore f
  * @returns The text to inline, with the note when it was cut.
  */
 export function truncateInlineFile(content: string, fullPath?: string): string {
-  if (content.length <= MAX_INLINE_FILE_CHARS) return content;
-  const at = limitLabel(MAX_INLINE_FILE_CHARS);
-  const note = fullPath
-    ? `[File truncated at ${at} chars. Full file: ${fullPath}]`
-    : `[File truncated at ${at} chars]`;
-  return `${content.slice(0, MAX_INLINE_FILE_CHARS)}\n\n${note}`;
+  return truncatedTo(content, MAX_INLINE_FILE_CHARS, (at) =>
+    fullPath
+      ? `File truncated at ${at} chars. Full file: ${fullPath}`
+      : `File truncated at ${at} chars`,
+  );
+}
+
+/**
+ * Keeps the first `limit` characters and appends a note saying what was cut —
+ * the one rule behind both truncations here, so they cannot word "truncated"
+ * differently.
+ *
+ * @param content - The text to keep.
+ * @param limit - The character budget.
+ * @param note - Writes the bracketed note, given the human-readable limit.
+ * @returns The text, unchanged when it already fits.
+ */
+function truncatedTo(content: string, limit: number, note: (at: string) => string): string {
+  if (content.length <= limit) return content;
+  return `${content.slice(0, limit)}\n\n[${note(limitLabel(limit))}]`;
 }
 
 const BINARY_EXTENSIONS = new Set([
@@ -153,9 +167,7 @@ const NOISE_DIRS = new Set([
  * @returns The text, cut at `MAX_README_CHARS` when it is longer.
  */
 export function truncateReadme(content: string): string {
-  return content.length > MAX_README_CHARS
-    ? `${content.slice(0, MAX_README_CHARS)}\n\n[README truncated at ${limitLabel(MAX_README_CHARS)} chars]`
-    : content;
+  return truncatedTo(content, MAX_README_CHARS, (at) => `README truncated at ${at} chars`);
 }
 
 /**

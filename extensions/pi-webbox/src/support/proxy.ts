@@ -12,6 +12,9 @@
  * `ALL_PROXY` are out of scope, and the docs say so.
  */
 
+import { isHttpScheme, parseUrl } from "./url.ts";
+import { readEnvVar } from "./values.ts";
+
 /** One path's proxy setting. `invalid` is a config the user has to fix. */
 export type ProxySetting =
   | { kind: "direct" }
@@ -29,18 +32,6 @@ const HTTPS_PROXY_ENV = "HTTPS_PROXY";
 const NO_PROXY_ENV = "NO_PROXY";
 
 /**
- * Reads a proxy variable in either case, as every tool that honours these does.
- *
- * @param name - The upper-case variable name.
- * @returns The trimmed value, or `undefined` when unset or blank.
- */
-function envValue(name: string): string | undefined {
-  const raw = process.env[name] ?? process.env[name.toLowerCase()];
-  const trimmed = raw?.trim();
-  return trimmed ? trimmed : undefined;
-}
-
-/**
  * Parses one config value into a setting.
  *
  * @param value - `"direct"`, `"env"`, a proxy URL, or nothing at all.
@@ -53,15 +44,13 @@ export function parseProxySetting(value: unknown): ProxySetting {
   if (typeof value !== "string") {
     return { kind: "invalid", reason: `expected a string or an object, got ${typeof value}` };
   }
-  let parsed: URL;
-  try {
-    parsed = new URL(value);
-  } catch {
+  const parsed = parseUrl(value);
+  if (!parsed) {
     // The value is not echoed: it can carry credentials in its userinfo, and a
     // reason travels into reports and tool output.
     return { kind: "invalid", reason: "not an http(s) URL" };
   }
-  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+  if (!isHttpScheme(parsed.protocol)) {
     return { kind: "invalid", reason: `unsupported proxy protocol: ${parsed.protocol}` };
   }
   if (!parsed.hostname) return { kind: "invalid", reason: "the proxy URL has no host" };
@@ -79,7 +68,7 @@ export function parseProxySetting(value: unknown): ProxySetting {
  * @returns Whether the request must go direct.
  */
 export function noProxyMatch(url: URL): boolean {
-  const list = envValue(NO_PROXY_ENV);
+  const list = readEnvVar(NO_PROXY_ENV);
   if (!list) return false;
   // The trailing dot is the same name: `example.com.` is what a FQDN looks like.
   const host = url.hostname
@@ -133,8 +122,8 @@ export function noProxyMatch(url: URL): boolean {
  * @returns The proxy URL, or `undefined` when none applies.
  */
 function envProxyUrl(url: URL): string | undefined {
-  const own = url.protocol === "https:" ? envValue(HTTPS_PROXY_ENV) : undefined;
-  return own ?? envValue(HTTP_PROXY_ENV);
+  const own = url.protocol === "https:" ? readEnvVar(HTTPS_PROXY_ENV) : undefined;
+  return own ?? readEnvVar(HTTP_PROXY_ENV);
 }
 
 /**

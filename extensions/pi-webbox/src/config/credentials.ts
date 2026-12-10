@@ -11,7 +11,8 @@
 
 import { findProvider } from "#src/catalog/registry.ts";
 import type { ProviderCatalog, ProviderTool } from "#src/catalog/types.ts";
-import { isHttpUrl } from "#src/support/base-url.ts";
+import { isHttpUrl } from "#src/support/url.ts";
+import { firstEnvVar, ownValue } from "#src/support/values.ts";
 
 import { baseUrlDeclarationFor, isBaseUrlsByCapability, ownBaseUrl } from "./base-urls.ts";
 import type { WebToolsConfig } from "./schema.ts";
@@ -30,41 +31,6 @@ export interface ResolvedValue {
   envVar?: string;
   /** Present when the winning value exists but cannot be used as it stands. */
   problem?: ValueProblem;
-}
-
-/** A non-blank value, and the declared variable that held it. */
-interface EnvValue {
-  value: string;
-  envVar: string;
-}
-
-/**
- * The first non-blank value among the declared environment variables.
- *
- * @param names - The variables to read, in declaration order.
- * @returns The value and the variable that held it, if one is set.
- */
-function envValue(names: readonly string[] | undefined): EnvValue | undefined {
-  for (const name of names ?? []) {
-    const value = process.env[name]?.trim();
-    if (value) return { value, envVar: name };
-  }
-  return undefined;
-}
-
-/**
- * Reads one provider's entry from a per-provider map.
- *
- * Own properties only: a name like `constructor` must not resolve to something
- * inherited from `Object.prototype`.
- *
- * @param map - The config map, if present.
- * @param name - The provider name.
- * @returns The configured value, or `undefined`.
- */
-function ownValue(map: Record<string, string> | undefined, name: string): string | undefined {
-  if (!map || !Object.hasOwn(map, name)) return undefined;
-  return map[name];
 }
 
 /**
@@ -86,7 +52,7 @@ export function resolveApiKey(
   const declared = findProvider(catalog, providerName)?.connection?.apiKey;
   if (!declared) return { source: "unset" };
 
-  const envKey = envValue(declared.env);
+  const envKey = firstEnvVar(declared.env);
   if (envKey) return { ...envKey, source: "env" };
 
   const configKey = ownValue(config.apiKeys, providerName)?.trim();
@@ -117,7 +83,7 @@ export function resolveBaseUrl(
   const declared = baseUrlDeclarationFor(spec, scope);
   if (!declared) return { source: "unset" };
 
-  const envUrl = envValue(declared.env);
+  const envUrl = firstEnvVar(declared.env);
   if (envUrl) return describeUrl(envUrl.value, "env", envUrl.envVar);
 
   const split = spec !== undefined && isBaseUrlsByCapability(spec);

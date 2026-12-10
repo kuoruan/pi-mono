@@ -75,25 +75,6 @@ export function getVisibleProviderNames(
 }
 
 /**
- * The `provider` parameter's description: what it overrides, which names it
- * accepts, and what a call does when the named provider is not set up.
- *
- * @param names - The selectable provider names, active one first.
- * @param active - The provider `web_search` is bound to in this session.
- * @returns The description text for the tool schema.
- */
-export function providerSelectionDescription(
-  names: readonly string[],
-  active: ActiveProvider,
-): string {
-  return (
-    "Provider to use for this call, overriding the one configured for web_search via /webbox. " +
-    `Selectable: ${names.join(", ")}. Default: ${active.name} (source: ${active.source}). ` +
-    "The named provider must be configured, or the call throws."
-  );
-}
-
-/**
  * Rejects a name `web_search`'s per-call `provider` cannot take: unknown, or
  * known but unable to search.
  *

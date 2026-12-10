@@ -10,7 +10,7 @@ import type {
   SearchResponse,
   SearchResult,
 } from "#src/catalog/types.ts";
-import { stripTrailingSlashes } from "#src/support/base-url.ts";
+import { toSearchResults } from "#src/providers/vendor.ts";
 import {
   capErrorBody,
   createVendorRequest,
@@ -18,7 +18,7 @@ import {
   parseJsonBody,
 } from "#src/support/http.ts";
 import type { ProxySetting } from "#src/support/proxy.ts";
-import { toSearchResults } from "#src/support/search-result.ts";
+import { isLoopbackUrl, stripTrailingSlashes } from "#src/support/url.ts";
 
 export const OLLAMA_DEFAULT_URL = "http://localhost:11434";
 const OLLAMA_API_KEY_ENV_VAR = "OLLAMA_API_KEY";
@@ -30,27 +30,6 @@ const CLOUD_SEARCH_PATH = "/api/web_search";
 const CLOUD_FETCH_PATH = "/api/web_fetch";
 const LOCAL_SEARCH_PATH = "/api/experimental/web_search";
 const LOCAL_FETCH_PATH = "/api/experimental/web_fetch";
-
-/**
- * Whether a base URL points at this machine, which selects the local API paths.
- *
- * @param baseUrl - The configured base URL.
- * @returns Whether the host is loopback (`true` for an unparseable URL, so the
- *   local paths stay the default).
- */
-function isLocalHost(baseUrl: string): boolean {
-  try {
-    const hostname = new URL(baseUrl).hostname;
-    return (
-      hostname === "localhost" ||
-      hostname === "127.0.0.1" ||
-      hostname === "0.0.0.0" ||
-      hostname === "[::1]"
-    );
-  } catch {
-    return true; // default to local paths if URL is somehow invalid
-  }
-}
 
 export const OLLAMA_PROVIDER_META: ProviderMeta = {
   name: "ollama",
@@ -147,7 +126,7 @@ export class OllamaProvider implements FullProvider {
     this.apiKey = options.apiKey?.trim() || undefined;
     const trimmed = stripTrailingSlashes(options.baseUrl?.trim() ?? "");
     this.baseUrl = trimmed;
-    this.local = isLocalHost(trimmed);
+    this.local = isLoopbackUrl(trimmed);
     this.request = createVendorRequest(options.headers, options.proxy);
   }
 

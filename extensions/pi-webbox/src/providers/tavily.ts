@@ -9,9 +9,8 @@ import type {
   SearchResponse,
   SearchResult,
 } from "#src/catalog/types.ts";
-import { createVendorRequest, emptyContentError, readApiJson } from "#src/support/http.ts";
-import type { ProxySetting } from "#src/support/proxy.ts";
-import { toSearchResults } from "#src/support/search-result.ts";
+import { toSearchResults, VendorBackedProvider } from "#src/providers/vendor.ts";
+import { emptyContentError, readApiJson } from "#src/support/http.ts";
 
 const TAVILY_API_URL = "https://api.tavily.com/search";
 const TAVILY_EXTRACT_API_URL = "https://api.tavily.com/extract";
@@ -57,19 +56,9 @@ function normalizeTavilyResults(results: TavilyRawResult[]): SearchResult[] {
   return toSearchResults(results, (r) => ({ title: r.title, url: r.url, snippet: r.content }));
 }
 
-export class TavilyProvider implements FullProvider {
+export class TavilyProvider extends VendorBackedProvider implements FullProvider {
   readonly name = TAVILY_PROVIDER_META.name;
   readonly label = TAVILY_PROVIDER_META.label;
-
-  private readonly request;
-
-  constructor(
-    private readonly apiKey: string,
-    headers?: Readonly<Record<string, string>>,
-    proxy?: ProxySetting,
-  ) {
-    this.request = createVendorRequest(headers, proxy);
-  }
 
   async search(query: string, context: SearchContext): Promise<SearchResponse> {
     const { maxResults, signal } = context;

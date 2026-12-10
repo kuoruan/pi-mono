@@ -10,9 +10,8 @@ import type {
   SearchResponse,
   SearchResult,
 } from "#src/catalog/types.ts";
-import { createVendorRequest, emptyContentError, readApiJson } from "#src/support/http.ts";
-import type { ProxySetting } from "#src/support/proxy.ts";
-import { toSearchResults } from "#src/support/search-result.ts";
+import { toSearchResults, VendorBackedProvider } from "#src/providers/vendor.ts";
+import { emptyContentError, readApiJson } from "#src/support/http.ts";
 
 const LINKUP_API_URL = "https://api.linkup.so/v1";
 const LINKUP_API_KEY_ENV_VAR = "LINKUP_API_KEY";
@@ -57,19 +56,9 @@ function normalizeLinkupResults(rows: LinkupSearchRow[]): SearchResult[] {
   return toSearchResults(pages, (row) => ({ title: row.name, url: row.url, snippet: row.content }));
 }
 
-export class LinkupProvider implements FullProvider {
+export class LinkupProvider extends VendorBackedProvider implements FullProvider {
   readonly name = LINKUP_PROVIDER_META.name;
   readonly label = LINKUP_PROVIDER_META.label;
-
-  private readonly request;
-
-  constructor(
-    private readonly apiKey: string,
-    headers?: Readonly<Record<string, string>>,
-    proxy?: ProxySetting,
-  ) {
-    this.request = createVendorRequest(headers, proxy);
-  }
 
   async search(query: string, context: SearchContext): Promise<SearchResponse> {
     const { maxResults, signal } = context;

@@ -1,0 +1,101 @@
+/**
+ * URL values as config, vendors and modules write them: what one parses to,
+ * which part of it a caller needs, and the two shapes an adapter relies on — an
+ * http(s) URL it can call, and a base URL without a trailing slash.
+ *
+ * Parsing here never throws. A caller that needs a bad URL to *fail* asks
+ * `fetch/url-guard.ts`, which is the guard, not a reader.
+ */
+
+/**
+ * Parses a URL without throwing.
+ *
+ * @param value - A URL as written, not yet validated.
+ * @returns The parsed URL, or `undefined` when `URL` rejects it.
+ */
+export function parseUrl(value: string): URL | undefined {
+  try {
+    return new URL(value);
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * The host of a URL — `host:port` as written — or `undefined` when it is not
+ * one. For display: two results with one title are told apart by where they
+ * point.
+ *
+ * @param value - A URL as written, not yet validated.
+ * @returns Its host, when `URL` can parse it and it has one.
+ */
+export function hostOf(value: string): string | undefined {
+  const host = parseUrl(value)?.host;
+  // `file:` and other hostless schemes parse to an empty host; there is no host
+  // to show, which is not the same fact as an empty one.
+  return host === "" ? undefined : host;
+}
+
+/**
+ * The origin of a URL, or `undefined` when it is not one yet.
+ *
+ * @param value - A URL as written, not yet validated.
+ * @returns Its origin, when `URL` can parse it.
+ */
+export function originOf(value: string): string | undefined {
+  return parseUrl(value)?.origin;
+}
+
+/**
+ * Removes the trailing slashes a configured base URL may end with, so a path
+ * can be appended without doubling them.
+ *
+ * @param url - The configured base URL.
+ * @returns The same URL without its trailing slashes.
+ */
+export function stripTrailingSlashes(url: string): string {
+  return url.replace(/\/+$/, "");
+}
+
+/**
+ * Whether a value is an http(s) URL: the only schemes an adapter built on
+ * `fetch` can talk to.
+ *
+ * @param url - The value to check.
+ * @returns True when it parses and uses http or https.
+ */
+export function isHttpUrl(url: string): boolean {
+  const protocol = parseUrl(url)?.protocol;
+  return protocol !== undefined && isHttpScheme(protocol);
+}
+
+/**
+ * Whether a parsed URL's protocol is one of the two this package speaks. For
+ * callers that already hold the `URL` and must not parse a second time.
+ *
+ * @param protocol - `URL.protocol`, such as `"https:"`.
+ * @returns True for `http:` and `https:`.
+ */
+export function isHttpScheme(protocol: string): boolean {
+  return protocol === "http:" || protocol === "https:";
+}
+
+/**
+ * Whether a URL points at the machine it runs on: the loopback names an
+ * adapter uses to decide it is talking to a local server (Ollama), not to a
+ * vendor.
+ *
+ * @param value - A URL as written, not yet validated.
+ * @returns True for a loopback host; an unparseable URL counts as one, so the
+ *   local defaults stay the default.
+ */
+export function isLoopbackUrl(value: string): boolean {
+  const hostname = parseUrl(value)?.hostname;
+  if (hostname === undefined) return true;
+  return (
+    hostname === "localhost" ||
+    hostname === "127.0.0.1" ||
+    hostname === "0.0.0.0" ||
+    hostname === "[::1]"
+  );
+}

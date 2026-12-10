@@ -10,9 +10,8 @@ import type {
   SearchResponse,
   SearchResult,
 } from "#src/catalog/types.ts";
-import { createVendorRequest, emptyContentError, readApiJson } from "#src/support/http.ts";
-import type { ProxySetting } from "#src/support/proxy.ts";
-import { toSearchResults } from "#src/support/search-result.ts";
+import { toSearchResults, VendorBackedProvider } from "#src/providers/vendor.ts";
+import { emptyContentError, readApiJson } from "#src/support/http.ts";
 
 const KAGI_API_URL = "https://kagi.com/api/v1";
 const KAGI_API_KEY_ENV_VAR = "KAGI_API_KEY";
@@ -60,19 +59,9 @@ function normalizeKagiResults(rows: KagiSearchRow[]): SearchResult[] {
   return toSearchResults(rows, (row) => ({ title: row.title, url: row.url, snippet: row.snippet }));
 }
 
-export class KagiProvider implements FullProvider {
+export class KagiProvider extends VendorBackedProvider implements FullProvider {
   readonly name = KAGI_PROVIDER_META.name;
   readonly label = KAGI_PROVIDER_META.label;
-
-  private readonly request;
-
-  constructor(
-    private readonly apiKey: string,
-    headers?: Readonly<Record<string, string>>,
-    proxy?: ProxySetting,
-  ) {
-    this.request = createVendorRequest(headers, proxy);
-  }
 
   async search(query: string, context: SearchContext): Promise<SearchResponse> {
     const { maxResults, signal } = context;

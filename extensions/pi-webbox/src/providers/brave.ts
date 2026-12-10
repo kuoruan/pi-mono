@@ -6,9 +6,8 @@ import type {
   SearchResponse,
   SearchResult,
 } from "#src/catalog/types.ts";
-import { createVendorRequest, readApiJson } from "#src/support/http.ts";
-import type { ProxySetting } from "#src/support/proxy.ts";
-import { toSearchResults } from "#src/support/search-result.ts";
+import { toSearchResults, VendorBackedProvider } from "#src/providers/vendor.ts";
+import { readApiJson } from "#src/support/http.ts";
 
 const BRAVE_SEARCH_API_URL = "https://api.search.brave.com/res/v1/web/search";
 const BRAVE_API_KEY_ENV_VAR = "BRAVE_SEARCH_API_KEY";
@@ -39,19 +38,9 @@ function normalizeBraveResults(raw: BraveRawResponse): SearchResult[] {
   }));
 }
 
-export class BraveProvider implements SearchProvider {
+export class BraveProvider extends VendorBackedProvider implements SearchProvider {
   readonly name = BRAVE_PROVIDER_META.name;
   readonly label = BRAVE_PROVIDER_META.label;
-
-  private readonly request;
-
-  constructor(
-    private readonly apiKey: string,
-    headers?: Readonly<Record<string, string>>,
-    proxy?: ProxySetting,
-  ) {
-    this.request = createVendorRequest(headers, proxy);
-  }
 
   async search(query: string, context: SearchContext): Promise<SearchResponse> {
     const { maxResults, signal } = context;

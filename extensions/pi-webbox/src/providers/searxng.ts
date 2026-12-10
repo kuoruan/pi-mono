@@ -7,10 +7,10 @@ import type {
   SearchResponse,
   SearchResult,
 } from "#src/catalog/types.ts";
-import { stripTrailingSlashes } from "#src/support/base-url.ts";
+import { toSearchResults } from "#src/providers/vendor.ts";
 import { capErrorBody, createVendorRequest, parseJsonBody } from "#src/support/http.ts";
 import type { ProxySetting } from "#src/support/proxy.ts";
-import { toSearchResults } from "#src/support/search-result.ts";
+import { stripTrailingSlashes } from "#src/support/url.ts";
 
 export const SEARXNG_DEFAULT_URL = "http://localhost:8080";
 const SEARXNG_API_KEY_ENV_VAR = "SEARXNG_API_KEY";

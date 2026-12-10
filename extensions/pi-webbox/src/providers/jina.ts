@@ -9,7 +9,7 @@ import type {
   SearchResponse,
   SearchResult,
 } from "#src/catalog/types.ts";
-import { stripTrailingSlashes } from "#src/support/base-url.ts";
+import { toSearchResults } from "#src/providers/vendor.ts";
 import {
   createVendorRequest,
   apiError,
@@ -17,7 +17,7 @@ import {
   readApiJson,
 } from "#src/support/http.ts";
 import type { ProxySetting } from "#src/support/proxy.ts";
-import { toSearchResults } from "#src/support/search-result.ts";
+import { stripTrailingSlashes } from "#src/support/url.ts";
 
 export const JINA_DEFAULT_SEARCH_URL = "https://s.jina.ai";
 export const JINA_DEFAULT_READER_URL = "https://r.jina.ai";

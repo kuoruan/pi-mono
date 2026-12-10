@@ -9,9 +9,8 @@ import type {
   SearchResponse,
   SearchResult,
 } from "#src/catalog/types.ts";
-import { createVendorRequest, emptyContentError, readApiJson } from "#src/support/http.ts";
-import type { ProxySetting } from "#src/support/proxy.ts";
-import { toSearchResults } from "#src/support/search-result.ts";
+import { toSearchResults, VendorBackedProvider } from "#src/providers/vendor.ts";
+import { emptyContentError, readApiJson } from "#src/support/http.ts";
 
 const SERPER_API_URL = "https://google.serper.dev/search";
 /** The scrape API answers at its host root — there is no path after it. */
@@ -67,19 +66,9 @@ function normalizeSerperResults(results: SerperOrganicResult[]): SearchResult[] 
   return toSearchResults(results, (r) => ({ title: r.title, url: r.link, snippet: r.snippet }));
 }
 
-export class SerperProvider implements FullProvider {
+export class SerperProvider extends VendorBackedProvider implements FullProvider {
   readonly name = SERPER_PROVIDER_META.name;
   readonly label = SERPER_PROVIDER_META.label;
-
-  private readonly request;
-
-  constructor(
-    private readonly apiKey: string,
-    headers?: Readonly<Record<string, string>>,
-    proxy?: ProxySetting,
-  ) {
-    this.request = createVendorRequest(headers, proxy);
-  }
 
   async search(query: string, context: SearchContext): Promise<SearchResponse> {
     const { maxResults, signal } = context;

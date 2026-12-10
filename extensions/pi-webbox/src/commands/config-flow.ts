@@ -33,7 +33,7 @@ import type { WebToolsConfig } from "#src/config/schema.ts";
 import { resolveSlot, resolveToolScope, storedSlotValue } from "#src/config/slots.ts";
 import type { WebboxSession } from "#src/session.ts";
 import { sessionChange } from "#src/session.ts";
-import { isHttpUrl } from "#src/support/base-url.ts";
+import { isHttpUrl } from "#src/support/url.ts";
 
 const CONFIG_PATH = getConfigPath();
 const DISABLED_CHOICE = "(disabled)";

@@ -24,12 +24,8 @@ import type {
   SearchResponse,
 } from "#src/catalog/types.ts";
 import { systemPageFetcher } from "#src/fetch/page.ts";
-import {
-  targetHeadersFor,
-  isValidHeader,
-  mergeHeaders,
-  originOfUrl,
-} from "#src/support/headers.ts";
+import { targetHeadersFor, isValidHeader, mergeHeaders } from "#src/support/headers.ts";
+import { originOf } from "#src/support/url.ts";
 
 // The one read of a module's export, taken while the per-file error boundary is
 // still open. Deduplication, the catalog and every adapter build work from this
@@ -116,7 +112,7 @@ function fetchPageFor(
     const target = options?.url ?? url;
     // The module's own headers belong to the page it asked for, not to wherever
     // a redirect takes the request — the same per-origin rule the config obeys.
-    const asked = originOfUrl(target);
+    const asked = originOf(target);
     return fetcher.fetch(target, options?.format ?? format, {
       signal,
       headersFor: (origin) =>
