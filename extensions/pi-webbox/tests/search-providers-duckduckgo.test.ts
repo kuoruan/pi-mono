@@ -7,13 +7,10 @@ import { describe, expect, it } from "vitest";
 
 import type { SearchDetails } from "#src/tools/web-search.ts";
 
-import {
-  createMockCtx,
-  registerAndCapture,
-  type Sent,
-  useProviderServer,
-  writeConfig,
-} from "./support/index.ts";
+import { writeConfig } from "./support/config.ts";
+import { type Sent, useProviderServer } from "./support/msw.ts";
+import { createMockCtx } from "./support/pi.ts";
+import { registerAndCapture } from "./support/register.ts";
 
 const { stub: stubOn } = useProviderServer();
 
@@ -33,11 +30,11 @@ function stubDdgHtml(html: string, status = 200): Sent[] {
 }
 
 async function executeSearch(query: string, maxResults?: number) {
-  const { captured } = registerAndCapture();
+  const { captured } = await registerAndCapture();
   const args = maxResults === undefined ? { query } : { query, max_results: maxResults };
   return captured.tools
     .get("web_search")
-    ?.execute?.("tc", args, undefined as never, undefined as never, createMockCtx());
+    ?.execute?.("tc", args, undefined, undefined, createMockCtx());
 }
 
 async function searchDetails(query: string, maxResults?: number): Promise<SearchDetails> {

@@ -1,41 +1,32 @@
 import type {
-  FetchContext,
+  FetchCallContext,
   FetchFormat,
   FetchResponse,
-  FullProvider,
-  ProviderCredentials,
-  ProviderRuntime,
-  SearchContext,
+  ProviderDefinition,
+  SearchCallContext,
   SearchResponse,
-  SearchResult,
 } from "#src/catalog/types.ts";
-import { toSearchResults, VendorBackedProvider } from "#src/providers/vendor.ts";
+import { providerApiKey, providerRequest, toSearchResults } from "#src/providers/vendor.ts";
 import { emptyContentError, readApiJson } from "#src/support/http.ts";
+import { defineSearchFilter } from "#src/support/search-filters.ts";
 
 const SERPER_API_URL = "https://google.serper.dev/search";
 /** The scrape API answers at its host root — there is no path after it. */
 const SERPER_SCRAPE_URL = "https://scrape.serper.dev";
 const SERPER_API_KEY_ENV_VAR = "SERPER_API_KEY";
-const SERPER_TIME_RANGE: Record<NonNullable<SearchContext["recency"]>, string> = {
+const SERPER_PROVIDER_NAME = "serper";
+const SERPER_PROVIDER_LABEL = "Serper";
+const SERPER_TIME_RANGE: Record<NonNullable<SearchCallContext["recency"]>, string> = {
   day: "qdr:d",
   week: "qdr:w",
   month: "qdr:m",
   year: "qdr:y",
 };
 
-export const SERPER_PROVIDER_META = {
-  name: "serper",
-  label: "Serper",
-  capabilities: { search: true, fetch: true },
-  searchFeatures: { recency: true },
-  connection: { apiKey: { required: true, env: [SERPER_API_KEY_ENV_VAR] } },
-  create: (creds: ProviderCredentials, runtime?: ProviderRuntime) =>
-    new SerperProvider({
-      apiKey: creds.apiKey,
-      headers: creds.headers?.api,
-      proxy: runtime?.proxy,
-    }),
-} as const;
+const serperFilter = defineSearchFilter(SERPER_PROVIDER_NAME, {
+  language: { aliases: { zh: "zh-cn" } },
+  region: { lowercase: true },
+});
 
 interface SerperOrganicResult {
   title?: string;
@@ -74,57 +65,75 @@ const SCRAPE_FORMATS: Record<FetchFormat, ScrapeFormat> = {
   raw: { wantsMarkdown: false, field: "text", contentType: "text/plain" },
 };
 
-function normalizeSerperResults(results: SerperOrganicResult[]): SearchResult[] {
-  return toSearchResults(results, (r) => ({ title: r.title, url: r.link, snippet: r.snippet }));
-}
+export const SERPER_PROVIDER_META = {
+  name: SERPER_PROVIDER_NAME,
+  label: SERPER_PROVIDER_LABEL,
+  connection: { apiKey: { required: true, env: [SERPER_API_KEY_ENV_VAR] } },
+  headers: { api: true },
+  search: {
+    features: {
+      recency: true,
+      language: true,
+      region: true,
+    },
+    validateOptions: (options) => serperFilter.assertOptions(options),
+    async run(query: string, context: SearchCallContext): Promise<SearchResponse> {
+      const { maxResults, signal, recency, language, region } = context;
+      const apiKey = providerApiKey(context);
+      const request = providerRequest(context);
+      const res = await request(SERPER_API_URL, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-API-KEY": apiKey,
+        },
+        body: JSON.stringify({
+          q: query,
+          num: maxResults,
+          ...(recency ? { tbs: SERPER_TIME_RANGE[recency] } : {}),
+          ...(language ? { hl: serperFilter.language(language) } : {}),
+          ...(region ? { gl: serperFilter.region(region) } : {}),
+        }),
+        signal,
+      });
 
-export class SerperProvider extends VendorBackedProvider implements FullProvider {
-  readonly name = SERPER_PROVIDER_META.name;
-  readonly label = SERPER_PROVIDER_META.label;
+      const raw = await readApiJson<SerperRawResponse>(res, SERPER_PROVIDER_LABEL, "Search");
+      return {
+        results: toSearchResults(raw.organic ?? [], (r) => ({
+          title: r.title,
+          url: r.link,
+          snippet: r.snippet,
+        })),
+      };
+    },
+  },
+  fetch: {
+    async run(url: string, format: FetchFormat, context: FetchCallContext): Promise<FetchResponse> {
+      const apiKey = providerApiKey(context);
+      const request = providerRequest(context);
+      const wants = SCRAPE_FORMATS[format];
+      const res = await request(SERPER_SCRAPE_URL, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-API-KEY": apiKey,
+        },
+        body: JSON.stringify({
+          url,
+          includeMarkdown: wants.wantsMarkdown || undefined,
+        }),
+        signal: context.signal,
+      });
 
-  async search(query: string, context: SearchContext): Promise<SearchResponse> {
-    const { maxResults, signal, recency } = context;
-    const res = await this.request(SERPER_API_URL, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "X-API-KEY": this.apiKey,
-      },
-      body: JSON.stringify({
-        q: query,
-        num: maxResults,
-        ...(recency ? { tbs: SERPER_TIME_RANGE[recency] } : {}),
-      }),
-      signal,
-    });
+      const raw = await readApiJson<SerperScrapeResponse>(res, SERPER_PROVIDER_LABEL, "Fetch");
+      const content = raw[wants.field];
+      if (!content) throw emptyContentError(SERPER_PROVIDER_LABEL, url);
 
-    const raw = await readApiJson<SerperRawResponse>(res, this.label, "Search");
-    return { results: normalizeSerperResults(raw.organic ?? []) };
-  }
-
-  async fetch(url: string, format: FetchFormat, context: FetchContext): Promise<FetchResponse> {
-    const wants = SCRAPE_FORMATS[format];
-    const res = await this.request(SERPER_SCRAPE_URL, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "X-API-KEY": this.apiKey,
-      },
-      body: JSON.stringify({
-        url,
-        includeMarkdown: wants.wantsMarkdown || undefined,
-      }),
-      signal: context.signal,
-    });
-
-    const raw = await readApiJson<SerperScrapeResponse>(res, this.label, "Fetch");
-    const content = raw[wants.field];
-    if (!content) throw emptyContentError(this.label, url);
-
-    return {
-      text: content,
-      title: raw.metadata?.title || undefined,
-      contentType: wants.contentType,
-    };
-  }
-}
+      return {
+        text: content,
+        title: raw.metadata?.title || undefined,
+        contentType: wants.contentType,
+      };
+    },
+  },
+} as const satisfies ProviderDefinition;

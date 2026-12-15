@@ -2,10 +2,10 @@
 
 Web tools for [Pi Agent](https://github.com/earendil-works/pi):
 
-- **`web_search`** — a search API, returned as titled results with URLs and snippets, with opt-in filters and batch queries.
-- **`web_fetch`** — one http/https page or a batch of pages as text, Markdown, raw body or locally extracted PDF text.
-- **`get_web_content`** — opt-in cache reader for paging through or searching fetched content.
-- **`web_answer`** — a synthesized answer with its cited sources, from Grok or Gemini.
+- **`web_search`** — search results with titles, URLs, and snippets, with optional filters and batch queries.
+- **`web_fetch`** — one http/https page or a batch of pages as text, Markdown, raw body, locally extracted PDF text or a saved binary file.
+- **`web_cached_content`** — cached page content from `web_fetch`, with paging and `findText` lookup.
+- **`web_answer`** — a synthesized answer with its cited sources, from an answer provider such as Grok or Gemini.
 
 Fork of [`@juicesharp/rpiv-web-tools`](https://www.npmjs.com/package/@juicesharp/rpiv-web-tools) (MIT).
 
@@ -16,15 +16,15 @@ pi install npm:pi-webbox                # once published
 pi install ./extensions/pi-webbox       # or from a checkout
 ```
 
-Restart the Pi session, then run `/webbox config` to pick a provider and paste its key; `/webbox` on its own shows what is bound now. Exporting the provider's key skips the command entirely.
+Restart the Pi session, then run `/webbox config` to pick a provider and enter its key; `/webbox` on its own shows what is bound now. Setting the provider's key environment variable skips the command entirely.
 
-`web_search` defaults to DuckDuckGo's keyless HTML endpoint; most other search providers need credentials, while SearXNG and a local Ollama can run without a key. `web_fetch` retrieves the page locally through the built-in `http` provider (no key, plain HTTP) unless you name a vendor that fetches pages for you — that vendor then bills the call. `web_answer` is off by default and registered only when `provider.answer` names an answer-capable provider, because each answer spends a model call at the vendor.
+`web_search` defaults to DuckDuckGo's keyless HTML endpoint; most other search providers need credentials, while SearXNG and a local Ollama can run without a key. `web_fetch` retrieves the page locally through the built-in `http` provider (no API key; fetches directly over HTTP/HTTPS) unless you name a remote provider that fetches pages for you; that provider may bill the call. `web_answer` is off by default and registered only when `provider.answer` names an answer-capable provider, because each answer spends a model call at the vendor.
 
 ## Configure
 
-The command is `/webbox` and the config file is `~/.pi/agent/webbox/config.json`. Provider selection is persisted there: `provider` names one backend for search and fetch, names each slot separately, or gives search/fetch an ordered fallback list; modules under `~/.pi/agent/webbox/providers/` add providers. Optional `cache` settings are explicit opt-ins; defaults keep single-provider dispatch and disable the content cache. A call to `web_search`, `web_fetch` or `web_answer` can name a different usable provider with its own `provider` parameter, which bypasses the chain and changes nothing on disk. Provider keys come from the provider's environment variable or from `/webbox config`.
+The command is `/webbox` and the config file is `~/.pi/agent/webbox/config.json`. Provider selection is persisted there: `provider` picks one provider for both search and fetch, a separate provider per slot, or an ordered fallback list for search and fetch. Provider modules under `~/.pi/agent/webbox/providers/` add more providers. Optional `fetch` settings are explicit opt-ins: `fetch.cache` enables the content cache, and `fetch.maxDownloadSize` sets the local download limit in bytes or a human-readable size such as `"10MB"`. Without these settings, each slot uses one provider and the content cache stays off. A call to `web_search`, `web_fetch` or `web_answer` can name another usable provider with its own `provider` parameter; this bypasses the chain and changes nothing on disk. Provider keys come from the provider's environment variable or from `/webbox config`. Provider-specific string options, such as the Grok or Gemini `web_answer` model, live under `options.<provider>.<option>`; the provider's declared environment variable wins over the config value.
 
-GitHub issues and pull requests are read through the opt-in GitHub interceptor when `gh` is available; `web_fetch` treats such URLs like any other URL when the interceptor is off or `gh` fails.
+GitHub issues and pull requests are read through the opt-in GitHub interceptor, which uses `gh` or `git`. When the interceptor is off, such URLs are fetched through the ordinary configured fetch provider.
 
 ## Using it
 
@@ -35,11 +35,11 @@ GitHub issues and pull requests are read through the opt-in GitHub interceptor w
 
 ## Self-hosting
 
-- [Self-hosted backends](docs/self-hosted.md) — SearXNG, Ollama, Firecrawl, FastCRW and Jina, including a Docker recipe.
+- [Self-hosted providers](docs/self-hosted.md) — SearXNG, Ollama, Firecrawl, FastCRW and Jina, including a Docker recipe.
 
 ## Developing
 
-- [Custom providers](docs/dev/custom-providers.md) — a module in `~/.pi/agent/webbox/providers/`: the contract and its connection declaration.
+- [Provider modules](docs/dev/custom-providers.md) — a module in `~/.pi/agent/webbox/providers/`: the contract and its connection declaration.
 - [Developer docs](docs/dev/) — internals, the resolution rules behind the config, and the ADRs.
 
 ## Requirements

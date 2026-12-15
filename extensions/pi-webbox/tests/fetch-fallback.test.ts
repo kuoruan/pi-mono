@@ -1,15 +1,13 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 
 import type { FetchDetails } from "#src/fetch/content.ts";
 
-import {
-  createMockCtx,
-  registerAndCapture,
-  resultText,
-  useProviderServer,
-  writeConfig,
-} from "./support/index.ts";
-import { resetTransport, respondWith, transportCalls } from "./support/transport.ts";
+import { writeConfig } from "./support/config.ts";
+import { useProviderServer } from "./support/msw.ts";
+import { createMockCtx } from "./support/pi.ts";
+import { registerAndCapture } from "./support/register.ts";
+import { resultText } from "./support/tool-result.ts";
+import { respondWith, transportCalls } from "./support/transport.ts";
 
 const { stub } = useProviderServer();
 
@@ -24,15 +22,11 @@ function stubJina() {
   );
 }
 
-beforeEach(() => {
-  resetTransport();
-});
-
 async function fetchUrl(args: Record<string, unknown>) {
-  const { captured } = registerAndCapture();
+  const { captured } = await registerAndCapture();
   return captured.tools
     .get("web_fetch")
-    ?.execute?.("tc", args, undefined as never, undefined as never, createMockCtx());
+    ?.execute?.("tc", args, undefined, undefined, createMockCtx());
 }
 
 function detailsOf(result: Awaited<ReturnType<typeof fetchUrl>>): FetchDetails {
@@ -119,9 +113,9 @@ describe("web_fetch provider-chain fallback", () => {
     expect(sent).toHaveLength(0);
   });
 
-  it("refuses an invalid configured chain before registering the tool", () => {
+  it("refuses an invalid configured chain before registering the tool", async () => {
     writeConfig({ provider: { fetch: ["http", "bogus"] } });
-    const { captured } = registerAndCapture();
+    const { captured } = await registerAndCapture();
     expect(captured.tools.has("web_fetch")).toBe(false);
     expect(transportCalls).toHaveLength(0);
   });

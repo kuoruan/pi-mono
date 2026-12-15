@@ -8,19 +8,17 @@
  */
 
 import { resolveCacheSettings } from "#src/cache/content-cache.ts";
-import { BUILTIN_PROVIDERS, findProvider } from "#src/catalog/registry.ts";
-import type { ProviderHeaders, ProviderTool } from "#src/catalog/types.ts";
-import { getConfigPath } from "#src/config/config.ts";
-import type { ResolvedValue } from "#src/config/credentials.ts";
+import { findProvider } from "#src/catalog/registry.ts";
+import type { ProviderDefinition, ProviderHeaders, ProviderTool } from "#src/catalog/types.ts";
 import { resolveProviderHeaders } from "#src/config/headers.ts";
 import { maskApiKey } from "#src/config/mask.ts";
-import { proxySettingsFor } from "#src/config/proxy.ts";
 import {
-  providerReadiness,
-  providerReadinessForAll,
   requirementNoun,
+  resolveProvider,
   type ProviderRequirement,
-} from "#src/config/readiness.ts";
+  type ResolvedValue,
+} from "#src/config/provider-resolution.ts";
+import { proxySettingsFor } from "#src/config/proxy.ts";
 import type { WebToolsConfig } from "#src/config/schema.ts";
 import {
   isSlotEnabled,
@@ -30,13 +28,10 @@ import {
   type ToolScope,
 } from "#src/config/slots.ts";
 import { providerStatus, type ProviderStatusRow } from "#src/config/status.ts";
-import { DEFAULT_PROVIDER_NAMES, GITHUB_TOKEN_ENV_VAR, PROVIDER_TOOLS } from "#src/constants.ts";
-import {
-  sessionChange,
-  bindingsOf,
-  type SessionProviders,
-  type WebboxSession,
-} from "#src/session.ts";
+import { GITHUB_TOKEN_ENV_VAR, PROVIDER_TOOLS } from "#src/constants.ts";
+import { bindingsOf, type SessionProviders, type WebboxSession } from "#src/session.ts";
+import { formatByteSize } from "#src/support/bytes.ts";
+import { formatDuration } from "#src/support/duration.ts";
 import type { ProxySetting } from "#src/support/proxy.ts";
 import { firstEnvVar } from "#src/support/values.ts";
 
@@ -44,8 +39,6 @@ import { SUBCOMMANDS } from "./subcommands.ts";
 
 /** The two proxy paths. `fetch` shares its name with a tool; `api` does not. */
 type ProxyPath = "api" | "fetch";
-
-const CONFIG_PATH = getConfigPath();
 
 /**
  * Renders a resolved value as `*** (source)`, or `unset`.
@@ -67,19 +60,24 @@ function describeValue(resolved: ResolvedValue, mask: boolean): string {
  * learn one.
  *
  * @param config - The config as loaded from disk.
- * @param providerName - The provider whose entry to summarise.
+ * @param providerName - The provider whose entry to summarize.
+ * @param definition - The provider definition, when the catalog knows it.
  * @returns The summary, or `undefined` when nothing is configured for it.
  */
-function describeHeaders(config: WebToolsConfig, providerName: string): string | undefined {
+function describeHeaders(
+  config: WebToolsConfig,
+  providerName: string,
+  definition: ProviderDefinition | undefined,
+): string | undefined {
   const { headers, invalid } = resolveProviderHeaders(config, providerName);
   const api = Object.keys(headers.api).length;
   const targets = Object.keys(headers.target).length;
   if (api === 0 && targets === 0 && invalid === 0) return undefined;
   const parts: string[] = [];
-  if (api > 0) parts.push(`${api} api${describeUnusedHalf(providerName, "api")}`);
+  if (api > 0) parts.push(`${api} api${describeUnusedHalf(definition, "api")}`);
   if (targets > 0) {
     const noun = targets === 1 ? "origin" : "origins";
-    parts.push(`${targets} target ${noun}${describeUnusedHalf(providerName, "target")}`);
+    parts.push(`${targets} target ${noun}${describeUnusedHalf(definition, "target")}`);
   }
   if (invalid > 0) parts.push(`${invalid} dropped`);
   return `headers ${parts.join(", ")}`;
@@ -88,19 +86,33 @@ function describeHeaders(config: WebToolsConfig, providerName: string): string |
 /**
  * Says when one half of the configured headers will never be sent: either map
  * is accepted for every provider, so the report says which half that provider's
- * requests can carry. A built-in's `api` requests reach its own endpoint, except
- * for `http`, which has none. Page fetches go through the page pipeline, which
- * only `http` uses — every other built-in fetches through its own API.
- * A user module reads either half itself, so nothing is claimed about it.
+ * requests can carry. A provider definition declares its header usage; when a
+ * custom module does not declare it, nothing is claimed about either half.
  *
- * @param providerName - The provider the headers are configured for.
+ * @param definition - The provider definition, when the catalog knows it.
  * @param half - The request half being described.
- * @returns The suffix to append, or `""` when the provider does send it.
+ * @returns The suffix to append, or `""` when the provider may send it.
  */
-function describeUnusedHalf(providerName: string, half: keyof ProviderHeaders): string {
-  if (!BUILTIN_PROVIDERS.some((provider) => provider.name === providerName)) return "";
-  const sendsApi = providerName !== DEFAULT_PROVIDER_NAMES.fetch;
-  return (half === "api" ? sendsApi : !sendsApi) ? "" : " (not used by this provider)";
+function describeUnusedHalf(
+  definition: ProviderDefinition | undefined,
+  half: keyof ProviderHeaders,
+): string {
+  const usage = definition?.headers;
+  if (!usage) return "";
+  const used = half === "api" ? usage.api === true : usage.target === true;
+  return used ? "" : " (not used by this provider)";
+}
+
+/**
+ * Renders one resolved provider option. Options are not secrets; its value is
+ * shown alongside the tier that supplied it.
+ *
+ * @param resolved - The value and the tier that supplied it.
+ * @returns The display form.
+ */
+function describeOptionValue(resolved: ResolvedValue): string {
+  if (resolved.value === undefined) return "unset";
+  return `${resolved.value} (source: ${resolved.source})`;
 }
 
 /**
@@ -133,14 +145,14 @@ function slotLines(session: WebboxSession, scope: ToolScope, current: WebToolsCo
     for (const name of providerChainOf(slot.provider).slice(1)) {
       const meta = findProvider(session.catalog, name);
       if (!meta) continue;
-      const readiness = providerReadiness(session.catalog, meta, current, tool);
+      const readiness = resolveProvider(meta, current, session.env).readiness(tool);
       const state = readiness.ready
         ? "ready"
         : `missing ${readiness.missing.map(describeRequirement).join(", ")}`;
       lines.push(`  ${tool} fallback ${name}: ${state}`);
     }
   }
-  const change = sessionChange(session, scope);
+  const change = session.sessionChange(scope);
   if (change.toolsChanged || change.bindingsChanged) {
     lines.push(`  in effect now: ${describeApplied(session.scope, session.providers)}`);
     lines.push(`  on next load: ${describeApplied(scope, bindingsOf(scope))}`);
@@ -159,18 +171,18 @@ function slotLines(session: WebboxSession, scope: ToolScope, current: WebToolsCo
  *   connection, module diagnostics, and which interceptors are on.
  */
 export function formatStatusReport(current: WebToolsConfig, session: WebboxSession): string {
-  const { scope, providers } = providerStatus(session.catalog, current);
+  const { scope, providers } = providerStatus(session.catalog, current, session.env);
   const lines = [
     "Web tools config:",
-    `  config file: ${CONFIG_PATH}`,
+    `  config file: ${session.store.paths.configFile}`,
     ...slotLines(session, scope, current),
   ];
   // Each section owns its own lines, not the blank line before it, so this order
   // is the only place the report's shape is stated.
   const sections = [
-    describeProviders(providers, current),
+    describeProviders(providers, current, session),
     describeNetwork(current),
-    describeCache(current),
+    describeCache(current, session.store.paths.rootDir),
     describeSkippedModules(session),
     describeInterceptors(session),
   ];
@@ -201,16 +213,17 @@ function describeNetwork(current: WebToolsConfig): string[] {
  * The persistent content cache state and location.
  *
  * @param current - The config as loaded.
+ * @param rootDir - Extension root whose cache directory receives entries.
  * @returns The section's lines.
  */
-function describeCache(current: WebToolsConfig): string[] {
-  const settings = resolveCacheSettings(current);
+function describeCache(current: WebToolsConfig, rootDir: string): string[] {
+  const settings = resolveCacheSettings(current, rootDir);
   if (!settings.enabled) {
-    return ["content cache:", "  status: disabled (opt-in via cache.enabled)"];
+    return ["content cache:", "  status: disabled (opt-in via fetch.cache.enabled)"];
   }
   return [
     "content cache:",
-    `  status: enabled (${settings.ttlMs / 60_000} min TTL, ${settings.maxEntries} entries, ${settings.maxBytes} bytes)`,
+    `  status: enabled (${settings.ttlMs / 60_000} min TTL, ${settings.maxEntries} entries, ${settings.maxSize} bytes)`,
     `  dir: ${settings.dir}`,
   ];
 }
@@ -238,21 +251,25 @@ function describeProxySetting(setting: ProxySetting, path: ProxyPath): string {
  *
  * @param providers - The rows, already resolved.
  * @param current - The config as loaded, for the header summary.
+ * @param session - The loaded session and its catalog.
  * @returns The section's lines.
  */
 function describeProviders(
   providers: readonly ProviderStatusRow[],
   current: WebToolsConfig,
+  session: WebboxSession,
 ): string[] {
   const lines = ["providers:"];
   for (const row of providers) {
-    lines.push(`  ${row.name}: ${describeProviderRow(row, current)}`);
+    lines.push(`  ${row.name}: ${describeProviderRow(row, current, session)}`);
   }
   // Headers can also be configured for a provider that declares no connection
   // (`http`, whose whole configuration is these headers), so it has no row yet.
   const listed = new Set(providers.map((row) => row.name));
   for (const name of Object.keys(current.headers ?? {})) {
-    const headers = listed.has(name) ? undefined : describeHeaders(current, name);
+    const headers = listed.has(name)
+      ? undefined
+      : describeHeaders(current, name, findProvider(session.catalog, name));
     if (headers) lines.push(`  ${name}: ${headers}`);
   }
   return lines;
@@ -269,9 +286,14 @@ function describeProviders(
  *
  * @param row - The provider's resolved connection.
  * @param current - The config as loaded, for the header summary.
+ * @param session - The loaded session and its catalog.
  * @returns The row's text, after the provider name.
  */
-function describeProviderRow(row: ProviderStatusRow, current: WebToolsConfig): string {
+function describeProviderRow(
+  row: ProviderStatusRow,
+  current: WebToolsConfig,
+  session: WebboxSession,
+): string {
   const parts: string[] = [];
   const unset = (field: ProviderRequirement["field"], tool?: ProviderTool): boolean =>
     row.missing.some(
@@ -286,8 +308,11 @@ function describeProviderRow(row: ProviderStatusRow, current: WebToolsConfig): s
     // declares the provider's own endpoint, and nothing needs naming.
     parts.push(`${tool ? `${tool} ` : ""}base URL ${describeValue(value, false)}`);
   }
+  for (const option of row.options ?? []) {
+    parts.push(`${option.name} ${describeOptionValue(option.value)}`);
+  }
   if (!row.ready) parts.push(`missing ${row.missing.map(describeRequirement).join(", ")}`);
-  const headers = describeHeaders(current, row.name);
+  const headers = describeHeaders(current, row.name, findProvider(session.catalog, row.name));
   if (headers) parts.push(headers);
   return parts.join(", ");
 }
@@ -316,8 +341,8 @@ function describeSkippedModules(session: WebboxSession): string[] {
  * @returns The section's lines.
  */
 function describeInterceptors(session: WebboxSession): string[] {
-  const githubInterceptor = session.interceptors.github;
-  if (!githubInterceptor) {
+  const github = session.interceptors.describe().find((entry) => entry.name === "github");
+  if (!github?.enabled) {
     return [
       "URL interceptors:",
       "  github: disabled",
@@ -325,11 +350,11 @@ function describeInterceptors(session: WebboxSession): string[] {
       '  ↳ disable: set "interceptors": { "github": false } in config.json to override a consumer-enabled default',
     ];
   }
-  const opts = githubInterceptor.resolvedOptions;
-  const token = firstEnvVar([GITHUB_TOKEN_ENV_VAR])?.value;
+  const opts = github.options;
+  const token = firstEnvVar([GITHUB_TOKEN_ENV_VAR], session.env)?.value;
   return [
     "URL interceptors:",
-    `  github: enabled (${GITHUB_TOKEN_ENV_VAR}: ${maskApiKey(token)}, maxRepoSizeMB: ${opts.maxRepoSizeMB}, clonePath: ${opts.clonePath})`,
+    `  github: enabled (${GITHUB_TOKEN_ENV_VAR}: ${maskApiKey(token)}, maxRepoSize: ${formatByteSize(opts.maxRepoSizeBytes)}, cloneTimeout: ${formatDuration(opts.cloneTimeoutMs)}, clonePath: ${opts.clonePath})`,
   ];
 }
 
@@ -346,7 +371,7 @@ export function formatOverview(current: WebToolsConfig, session: WebboxSession):
   return [
     "Web tools:",
     ...slotLines(session, scope, current),
-    `  config file: ${CONFIG_PATH}`,
+    `  config file: ${session.store.paths.configFile}`,
     `  commands: /webbox ${SUBCOMMANDS.map((command) => command.name).join(" · ")}`,
   ].join("\n");
 }
@@ -363,9 +388,9 @@ export function formatOverview(current: WebToolsConfig, session: WebboxSession):
 export function formatProviders(current: WebToolsConfig, session: WebboxSession): string {
   const lines = ["Providers:"];
   for (const meta of session.catalog.metas) {
-    const can = PROVIDER_TOOLS.filter((tool) => meta.capabilities[tool]);
+    const can = PROVIDER_TOOLS.filter((tool) => meta[tool] !== undefined);
     const parts = [can.join(", ")];
-    const readiness = providerReadinessForAll(session.catalog, meta, current);
+    const readiness = resolveProvider(meta, current, session.env).readinessAll;
     if (!readiness.ready) {
       parts.push(`missing ${readiness.missing.map(describeRequirement).join(", ")}`);
     }

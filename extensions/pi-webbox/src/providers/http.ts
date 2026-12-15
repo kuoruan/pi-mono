@@ -4,67 +4,52 @@
  * It is the fetch slot's default: plain HTTP through the guarded page
  * pipeline, with no key or endpoint to configure. The pipeline itself is the
  * page fetcher (`fetch/page.ts`: host guard, redirects, content-type checks,
- * text or Markdown extraction), which the host lends in and a user module
- * reaches as `CustomFetchContext.fetchPage`.
+ * text or Markdown extraction), which the host lends in as `FetchCallContext.fetchPage`.
  */
 
-import type {
-  FetchContext,
-  FetchFormat,
-  FetchProvider,
-  FetchResponse,
-  PageFetcher,
-  ProviderCredentials,
-  ProviderHeaders,
-  ProviderRuntime,
-} from "#src/catalog/types.ts";
-import { systemPageFetcher } from "#src/fetch/page.ts";
-import { targetHeadersFor } from "#src/support/headers.ts";
+import type { FetchFormat, FetchResponse, ProviderDefinition } from "#src/catalog/types.ts";
+import { classify } from "#src/fetch/content-type.ts";
 
 const HTTP_FETCH_PROVIDER_NAME = "http";
+const HTTP_FETCH_PROVIDER_LABEL = "Built-in HTTP";
+/** Extracted HTML shorter than this fails the candidate when a fallback chain is configured. */
+const SHORT_HTML_MIN_CHARS = 200;
+
+/**
+ * Flags an HTML extraction that came back too short to be useful.
+ *
+ * @param response - The fetched page.
+ * @param request - The URL and format the call asked for.
+ * @returns The failure message, or `undefined` when the page is acceptable.
+ */
+function shortHtmlMessage(
+  response: FetchResponse,
+  request: { url: string; format: FetchFormat },
+): string | undefined {
+  if (request.format === "raw") return undefined;
+  if (classify(response.contentType ?? "").kind !== "html") return undefined;
+  const length = response.text.trim().length;
+  if (length >= SHORT_HTML_MIN_CHARS) return undefined;
+  return `Fetch failed: extracted HTML content from ${request.url} was too short (${length} characters, minimum ${SHORT_HTML_MIN_CHARS})`;
+}
 
 export const HTTP_FETCH_PROVIDER_META = {
   name: HTTP_FETCH_PROVIDER_NAME,
-  label: "Built-in HTTP",
-  // No connection is declared: no key, no base URL, nothing that can be missing.
-  capabilities: { search: false, fetch: true },
-  create: (creds: ProviderCredentials, runtime?: ProviderRuntime) =>
-    new HttpFetchProvider({ headers: creds.headers, pageFetcher: runtime?.pageFetcher }),
-} as const;
-
-/** What this adapter is constructed with: target headers and the page fetcher. */
-export interface HttpFetchProviderOptions {
-  headers?: ProviderHeaders;
-  pageFetcher?: PageFetcher;
-}
-
-/** The provider adapter: it has no endpoint of its own, only the host's fetcher. */
-export class HttpFetchProvider implements FetchProvider {
-  readonly name = HTTP_FETCH_PROVIDER_META.name;
-  readonly label = HTTP_FETCH_PROVIDER_META.label;
-  readonly #fetcher;
-
-  private readonly headers?: ProviderHeaders;
-
-  constructor(options: HttpFetchProviderOptions) {
-    this.headers = options.headers;
-    this.#fetcher = options.pageFetcher ?? systemPageFetcher;
-  }
-
-  /**
-   * Fetches a URL over HTTP and converts the body for the requested format.
-   *
-   * @param url - The URL to fetch.
-   * @param format - `text` extracts readable text, `markdown` converts the HTML, `raw` returns the
-   *   body as received.
-   * @param context - The call parameters (cancellation).
-   * @returns The extracted content.
-   */
-  async fetch(url: string, format: FetchFormat, context: FetchContext): Promise<FetchResponse> {
-    const { signal } = context;
-    return this.#fetcher.fetch(url, format, {
-      signal,
-      headersFor: (origin) => targetHeadersFor(this.headers, origin),
-    });
-  }
-}
+  label: HTTP_FETCH_PROVIDER_LABEL,
+  headers: { target: true },
+  fetch: {
+    /**
+     * Fetches a URL over HTTP and converts the body for the requested format.
+     *
+     * @param url - The URL to fetch.
+     * @param format - `text` extracts readable text, `markdown` converts the HTML, `raw` returns the
+     *   body as received.
+     * @param context - The call parameters (credentials, runtime, cancellation).
+     * @returns The extracted content.
+     */
+    async run(url: string, format: FetchFormat, context): Promise<FetchResponse> {
+      return context.fetchPage(url, { format });
+    },
+    quality: shortHtmlMessage,
+  },
+} as const satisfies ProviderDefinition;

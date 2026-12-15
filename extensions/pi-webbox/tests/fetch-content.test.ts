@@ -13,20 +13,27 @@ import { dirname } from "node:path";
 import { DEFAULT_MAX_LINES } from "@earendil-works/pi-coding-agent";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { FetchProvider, FetchResponse } from "#src/catalog/types.ts";
+import type {
+  FetchFormat,
+  FetchResponse,
+  PageFetcher,
+  ProviderDefinition,
+} from "#src/catalog/types.ts";
 import { MAX_REDIRECTS } from "#src/constants.ts";
-import { fetchUrlContent } from "#src/fetch/content.ts";
+import type { FetchCache } from "#src/fetch/cache.ts";
+import type { FetchContentResult } from "#src/fetch/content.ts";
+import { executeFetch } from "#src/fetch/engine.ts";
 import type { UrlInterceptor } from "#src/fetch/interceptors/types.ts";
 import { createPageFetcher } from "#src/fetch/page.ts";
 import { parseAndAssertHttpUrl, type ResolveHost } from "#src/fetch/url-guard.ts";
-import { HttpFetchProvider } from "#src/providers/http.ts";
+import { HTTP_FETCH_PROVIDER_META } from "#src/providers/http.ts";
 
 import { resetVolume } from "./support/memfs.ts";
+import { fetchCandidateFor } from "./support/providers.ts";
 import {
   disposedCalls,
   publicResolveHost,
   requestTransport,
-  resetTransport,
   respondWith,
   transportCalls,
 } from "./support/transport.ts";
@@ -80,7 +87,6 @@ function createDeferredLookup(): DeferredLookup {
 }
 
 beforeEach(() => {
-  resetTransport();
   resetVolume();
   resolutions.length = 0;
 });
@@ -95,12 +101,64 @@ afterEach(() => {
  *
  * @returns A fresh adapter.
  */
-function httpProvider(): FetchProvider {
-  return new HttpFetchProvider({ pageFetcher });
+function httpProvider(): ProviderDefinition {
+  return HTTP_FETCH_PROVIDER_META;
 }
 
-function fullProvider(fetchImpl: FetchProvider["fetch"]): FetchProvider {
-  return { name: "fake", label: "Fake", fetch: fetchImpl };
+type SingleFetchImpl = (url: string, format: FetchFormat) => Promise<FetchResponse>;
+
+function fullProvider(fetchImpl: SingleFetchImpl): ProviderDefinition {
+  return {
+    name: "fake",
+    label: "Fake",
+    fetch: {
+      maxBatch: 1,
+      runMany: async (urls, context) =>
+        Promise.all(
+          urls.map(async (url) => ({
+            ok: true as const,
+            url,
+            response: await fetchImpl(url, context.format),
+          })),
+        ),
+    },
+  };
+}
+
+interface TestFetchOptions {
+  format: FetchFormat;
+  provider: ProviderDefinition | (() => ProviderDefinition);
+  interceptors: UrlInterceptor[];
+  signal?: AbortSignal;
+  fresh?: boolean;
+  cache?: FetchCache;
+  pageFetcher?: PageFetcher;
+}
+
+async function fetchUrlContent(
+  url: string,
+  options: TestFetchOptions,
+): Promise<FetchContentResult> {
+  const runtime = { pageFetcher: options.pageFetcher ?? pageFetcher };
+  const chain = [
+    () => {
+      const definition =
+        typeof options.provider === "function" ? options.provider() : options.provider;
+      if (!definition.fetch) throw new Error(`provider "${definition.name}" has no fetch`);
+      return fetchCandidateFor(definition.fetch, { name: definition.name, runtime });
+    },
+  ];
+  const [result] = await executeFetch([url], {
+    format: options.format,
+    fresh: options.fresh ?? false,
+    signal: options.signal,
+    chain,
+    interceptors: options.interceptors,
+    cache: options.cache,
+  });
+  if (!result) throw new Error("missing fetch result");
+  if (!result.ok) throw result.error;
+  return { text: result.text, bodyText: result.text, details: result.details };
 }
 
 function interceptor(result: FetchResponse | null, spy?: () => void): UrlInterceptor {
@@ -120,7 +178,7 @@ function html(body: string, title?: string): Response {
 
 describe("fetchUrlContent — dispatch order", () => {
   it("lets an interceptor answer first, without consulting the provider", async () => {
-    const providerFetch = vi.fn<FetchProvider["fetch"]>();
+    const providerFetch = vi.fn<SingleFetchImpl>();
     const { text } = await fetchUrlContent("https://example.com/repo", {
       format: "text",
       provider: fullProvider(providerFetch),
@@ -131,14 +189,14 @@ describe("fetchUrlContent — dispatch order", () => {
   });
 
   it("falls through to the provider's native fetch when no interceptor claims the URL", async () => {
-    const stub = vi.fn<FetchProvider["fetch"]>(async () => ({ text: "from provider" }));
+    const stub = vi.fn<SingleFetchImpl>(async () => ({ text: "from provider" }));
     const { text } = await fetchUrlContent("https://example.com/page", {
       format: "text",
       provider: fullProvider(stub),
       interceptors: [interceptor(null)],
     });
     expect(text).toContain("from provider");
-    expect(stub).toHaveBeenCalledWith("https://example.com/page", "text", { signal: undefined });
+    expect(stub).toHaveBeenCalledWith("https://example.com/page", "text");
   });
 
   it("does not fall back to the generic fetch when the provider's own fetch fails", async () => {
@@ -154,14 +212,14 @@ describe("fetchUrlContent — dispatch order", () => {
         }),
         interceptors: [],
       }),
-    ).rejects.toThrow(failure);
+    ).rejects.toThrow("extraction failed");
     expect(transportCalls).toHaveLength(0);
   });
 
   it("does not resolve the provider when an interceptor answers", async () => {
     // Resolving a provider can fail on a missing credential; a URL specialist
     // must get first refusal before that can happen.
-    const resolve = vi.fn<() => FetchProvider>(() => {
+    const resolve = vi.fn<() => ProviderDefinition>(() => {
       throw new Error('Provider "tavily" needs an API key');
     });
     const { text } = await fetchUrlContent("https://github.com/o/r/blob/main/a.ts", {
@@ -175,7 +233,7 @@ describe("fetchUrlContent — dispatch order", () => {
 
   it("resolves the provider once, after the interceptors decline", async () => {
     respondWith(html("<p>generic body</p>", "Generic"));
-    const resolve = vi.fn<() => FetchProvider>(() => httpProvider());
+    const resolve = vi.fn<() => ProviderDefinition>(() => httpProvider());
     await fetchUrlContent("https://example.com/page", {
       format: "text",
       provider: resolve,
@@ -385,12 +443,12 @@ const MEDIA_TYPE_CASES = [
   { type: "application/json", accepted: true },
   { type: "application/ld+json; charset=utf-8", accepted: true },
   { type: "application/atom+xml", accepted: true },
-  { type: "image/png", accepted: false },
-  { type: "application/octet-stream", accepted: false },
-  { type: "font/woff2", accepted: false },
+  { type: "image/png", accepted: false, extension: ".png" },
+  { type: "application/octet-stream", accepted: false, extension: ".bin" },
+  { type: "font/woff2", accepted: false, extension: ".woff2" },
 ] as const;
 
-function fetchTyped(type: string): Promise<{ text: string }> {
+function fetchTyped(type: string): Promise<FetchContentResult> {
   respondWith(new Response("body", { status: 200, headers: { "content-type": type } }));
   return fetchUrlContent("https://example.com/file", {
     format: "text",
@@ -417,15 +475,30 @@ describe("direct fetch — content-type gate", () => {
     });
   });
 
-  it.each(MEDIA_TYPE_CASES.filter((c) => !c.accepted))("$type is refused", async ({ type }) => {
-    await expect(fetchTyped(type)).rejects.toThrow(`Unsupported content type: ${type}`);
+  it.each(MEDIA_TYPE_CASES.filter((c) => !c.accepted))(
+    "$type is saved as a binary temp file",
+    async ({ type, extension }) => {
+      const { text, details } = await fetchTyped(type);
+      expect(text).toContain(`**Content-Type:** ${type}`);
+      expect(text).toContain("Binary content saved to:");
+      expect(details.contentType).toBe(type);
+      expect(details.savedPath).toBeDefined();
+      expect(details.savedPath).toMatch(new RegExp(`content\\${extension}$`));
+      expect(readFileSync(details.savedPath!)).toEqual(Buffer.from("body"));
+    },
+  );
+
+  it("echoes the header exactly as received when saving a binary file", async () => {
+    // The header is echoed verbatim, while the extension comes from its bare
+    // media type: casing and parameters do not change the file type.
+    const { text, details } = await fetchTyped("IMAGE/PNG; charset=binary");
+    expect(text).toContain("**Content-Type:** IMAGE/PNG; charset=binary");
+    expect(details.savedPath).toMatch(/content\.png$/);
   });
 
-  it("echoes the header exactly as received when it refuses", async () => {
-    // The message quotes the raw value, so the user can match it against their
-    // own server: no lowercasing, no parameter stripping.
-    await expect(fetchTyped("IMAGE/PNG; charset=binary")).rejects.toThrow(
-      "Unsupported content type: IMAGE/PNG; charset=binary",
+  it("refuses an unrecognized content type and echoes the header verbatim", async () => {
+    await expect(fetchTyped("IMAGE/X-UNKNOWN; charset=binary")).rejects.toThrow(
+      "Unsupported content type: IMAGE/X-UNKNOWN; charset=binary. web_fetch supports text, PDF and recognized binary types.",
     );
   });
 
@@ -478,11 +551,12 @@ describe("direct fetch — HTML extraction", () => {
     expect(await extractHtml("<p>&amp;lt;b&amp;gt;</p>")).toContain("&lt;b&gt;");
   });
 
-  it("leaves unknown entities and malformed code points untouched", async () => {
+  it("leaves unknown entities alone and replaces malformed numeric code points", async () => {
     const text = await extractHtml("<p>&bogus; &#xD800; &#1114112;</p>");
     expect(text).toContain("&bogus;");
-    expect(text).toContain("&#xD800;");
-    expect(text).toContain("&#1114112;");
+    expect(text).toContain("\uFFFD \uFFFD");
+    expect(text).not.toContain("&#xD800;");
+    expect(text).not.toContain("&#1114112;");
   });
 });
 
@@ -502,9 +576,18 @@ describe("direct fetch — releases every request it opens", () => {
     expect(disposedCalls).toHaveLength(2);
   });
 
-  it("releases the agent when the content type is refused", async () => {
+  it("releases the agent after saving a binary response", async () => {
     respondWith(new Response("binary", { status: 200, headers: { "content-type": "image/png" } }));
-    await expect(fetchPage("https://example.com/file.png")).rejects.toThrow(
+    const result = await pageFetcher.fetch("https://example.com/file.png", "text");
+    expect(result.binary?.bytes).toEqual(new TextEncoder().encode("binary"));
+    expect(disposedCalls).toHaveLength(1);
+  });
+
+  it("releases the agent when the content type is unsupported", async () => {
+    respondWith(
+      new Response("binary", { status: 200, headers: { "content-type": "image/x-unknown" } }),
+    );
+    await expect(fetchPage("https://example.com/file.xyz")).rejects.toThrow(
       /Unsupported content type/,
     );
     expect(disposedCalls).toHaveLength(1);
@@ -513,17 +596,120 @@ describe("direct fetch — releases every request it opens", () => {
   it("releases the agent when the status is not ok", async () => {
     respondWith(new Response("nope", { status: 404, statusText: "Not Found" }));
     await expect(fetchPage("https://example.com/missing")).rejects.toThrow(
-      "HTTP 404 Not Found for https://example.com/missing",
+      "HTTP 404 Not Found for https://example.com/missing (Content-Type: text/plain;charset=UTF-8; Response: nope)",
     );
     expect(disposedCalls).toHaveLength(1);
   });
 
   it("names the status alone when the response carries no reason phrase", async () => {
     // HTTP/2 responses never have one, so the common case is the bare code.
-    respondWith(new Response("nope", { status: 429 }));
+    respondWith(new Response(null, { status: 429 }));
     await expect(fetchPage("https://example.com/missing")).rejects.toThrow(
       "HTTP 429 for https://example.com/missing",
     );
+  });
+
+  it("reports content type, retry-after and a normalised text error snippet", async () => {
+    respondWith(
+      new Response("<p>Too\n many\t requests</p>", {
+        status: 429,
+        statusText: "Too Many Requests",
+        headers: {
+          "content-type": "text/html; charset=utf-8",
+          "retry-after": "120",
+        },
+      }),
+    );
+    await expect(fetchPage("https://example.com/limited")).rejects.toThrow(
+      "HTTP 429 Too Many Requests for https://example.com/limited (Content-Type: text/html; charset=utf-8; Retry-After: 120; Response: <p>Too many requests</p>)",
+    );
+    expect(disposedCalls).toHaveLength(1);
+  });
+
+  it("caps a long text error body and cancels the rest of the stream", async () => {
+    let cancelled = false;
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode("x".repeat(5000)));
+      },
+      cancel() {
+        cancelled = true;
+      },
+    });
+    respondWith(
+      new Response(stream, {
+        status: 500,
+        headers: { "content-type": "text/plain" },
+      }),
+    );
+    await expect(fetchPage("https://example.com/fail")).rejects.toThrow(
+      `HTTP 500 for https://example.com/fail (Content-Type: text/plain; Response: ${"x".repeat(300)}…)`,
+    );
+    expect(cancelled).toBe(true);
+    expect(disposedCalls).toHaveLength(1);
+  });
+
+  it("does not read a binary error body for a snippet", async () => {
+    respondWith(
+      new Response(new Uint8Array([1, 2, 3]), {
+        status: 403,
+        statusText: "Forbidden",
+        headers: { "content-type": "application/octet-stream" },
+      }),
+    );
+    await expect(fetchPage("https://example.com/denied")).rejects.toThrow(
+      "HTTP 403 Forbidden for https://example.com/denied (Content-Type: application/octet-stream)",
+    );
+    expect(disposedCalls).toHaveLength(1);
+  });
+
+  it("keeps the HTTP error when reading the error body fails", async () => {
+    const stream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        controller.error(new Error("connection reset"));
+      },
+    });
+    respondWith(
+      new Response(stream, {
+        status: 502,
+        statusText: "Bad Gateway",
+        headers: { "content-type": "text/plain" },
+      }),
+    );
+    await expect(fetchPage("https://example.com/bad")).rejects.toThrow(
+      "HTTP 502 Bad Gateway for https://example.com/bad (Content-Type: text/plain)",
+    );
+    expect(disposedCalls).toHaveLength(1);
+  });
+
+  it("does not wait indefinitely for a stalled error body", async () => {
+    vi.useFakeTimers();
+    try {
+      let cancelled = false;
+      const stream = new ReadableStream<Uint8Array>({
+        cancel() {
+          cancelled = true;
+        },
+      });
+      respondWith(
+        new Response(stream, {
+          status: 504,
+          statusText: "Gateway Timeout",
+          headers: { "content-type": "text/plain" },
+        }),
+      );
+      const pending = fetchPage("https://example.com/stalled").catch(
+        (error: unknown) => (error as Error).message,
+      );
+      await vi.advanceTimersByTimeAsync(1000);
+      await expect(pending).resolves.toBe(
+        "HTTP 504 Gateway Timeout for https://example.com/stalled (Content-Type: text/plain)",
+      );
+      expect(cancelled).toBe(true);
+      expect(disposedCalls).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("propagates the caller's cancellation signal to the transport", async () => {
@@ -583,8 +769,54 @@ describe("direct fetch — the body is read under a cap", () => {
     expect(contentLength).toBe(1024);
   });
 
+  it("truncates instead of failing when the limit equals the 4MB text cap", async () => {
+    const limit = 4 * 1024 * 1024;
+    const limitedFetcher = createPageFetcher({
+      request: requestTransport,
+      resolveHost: testResolveHost,
+      maxDownloadSize: limit,
+    });
+    const { stream, state } = endlessBody(new Uint8Array(1024 * 1024).fill(0x61), 100);
+    respondWith(
+      new Response(stream, {
+        status: 200,
+        headers: { "content-type": "text/plain" },
+      }),
+    );
+
+    const { text } = await limitedFetcher.fetch("https://example.com/capped", "text");
+
+    expect(state.produced).toBeLessThan(10);
+    expect(state.cancelled).toBe(true);
+    expect(text).toContain("[Body truncated at 4MB while downloading]");
+  });
+
   it("cancels the body it refuses to read", async () => {
     const { stream, state } = endlessBody(new TextEncoder().encode("binary"), 3);
+    respondWith(
+      new Response(stream, {
+        status: 200,
+        headers: { "content-type": "image/x-unknown" },
+      }),
+    );
+
+    await expect(fetchTyped("image/x-unknown")).rejects.toThrow(
+      "Unsupported content type: image/x-unknown",
+    );
+
+    // The stream may have prefetched one chunk; what matters is that it stops
+    // there and that the cancel reached it.
+    expect(state.produced).toBeLessThanOrEqual(1);
+    expect(state.cancelled).toBe(true);
+  });
+
+  it("cancels a binary body that exceeds a configured download limit", async () => {
+    const limitedFetcher = createPageFetcher({
+      request: requestTransport,
+      resolveHost: testResolveHost,
+      maxDownloadSize: 100,
+    });
+    const { stream, state } = endlessBody(new TextEncoder().encode("x".repeat(60)), 3);
     respondWith(
       new Response(stream, {
         status: 200,
@@ -592,13 +824,18 @@ describe("direct fetch — the body is read under a cap", () => {
       }),
     );
 
-    await expect(fetchTyped("application/octet-stream")).rejects.toThrow(
-      "Unsupported content type: application/octet-stream",
-    );
+    await expect(
+      fetchUrlContent("https://example.com/file", {
+        format: "text",
+        provider: httpProvider(),
+        pageFetcher: limitedFetcher,
+        interceptors: [],
+      }),
+    ).rejects.toThrow("Binary response exceeds the 100 bytes size limit");
 
     // The stream may have prefetched one chunk; what matters is that it stops
     // there and that the cancel reached it.
-    expect(state.produced).toBeLessThanOrEqual(1);
+    expect(state.produced).toBeLessThanOrEqual(3);
     expect(state.cancelled).toBe(true);
   });
 
@@ -615,10 +852,10 @@ describe("direct fetch — the body is read under a cap", () => {
 });
 
 describe("direct fetch — cancellation and release stay honest on the error path", () => {
-  it("reports the refusal, not a failure to cancel the body", async () => {
+  it("reports the size refusal, not a failure to cancel the body", async () => {
     const response = new Response("body", {
       status: 200,
-      headers: { "content-type": "application/octet-stream" },
+      headers: { "content-type": "application/pdf", "content-length": "999999999" },
     });
     // A body whose cancel itself rejects: the caller must still learn why the
     // fetch failed, and the agent must still be released.
@@ -629,8 +866,8 @@ describe("direct fetch — cancellation and release stay honest on the error pat
     });
     respondWith(response);
 
-    await expect(fetchTyped("application/octet-stream")).rejects.toThrow(
-      "Unsupported content type: application/octet-stream",
+    await expect(fetchPage("https://example.com/doc.pdf")).rejects.toThrow(
+      /PDF exceeds the 20MB size limit/,
     );
     expect(disposedCalls).toHaveLength(1);
   });

@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://raw.githubusercontent.com/kuoruan/pi-mono/master/extensions/pi-webbox/schemas/config.schema.json",
   "title": "pi-webbox configuration",
-  "description": "Configuration for pi-webbox, the web_search / web_fetch / web_answer extension for Pi. Lives at ~/.pi/agent/webbox/config.json — global only, written with mode 0600. Every key is optional and unknown keys round-trip untouched, because /webbox rewrites this file and must not drop what it does not recognise.",
+  "description": "Configuration for pi-webbox, the web_search / web_fetch / web_cached_content / web_answer extension for Pi. Lives at ~/.pi/agent/webbox/config.json — global only, written with mode 0600. Every key is optional and unknown keys round-trip untouched, because /webbox rewrites this file and must not drop what it does not recognize.",
   "type": "object",
   "properties": {
     "$schema": {
@@ -10,7 +10,7 @@
       "description": "Editor schema association, pointing at this file's $id — ignored at load."
     },
     "provider": {
-      "description": "Backend per tool. A string is one shared choice for search and fetch, and never enables answer; an object names each slot, where an omitted field takes that slot's default (search: duckduckgo, fetch: http, answer: off), null turns that tool off, and an ordered string array for search or fetch tries the first provider then the rest on eligible failures.",
+      "description": "Provider per tool. A string is one shared choice for search and fetch and never enables answer; an object names each slot, where an omitted field takes that slot's default (search: duckduckgo, fetch: http, answer: off) and null turns that tool off. An ordered string array for search or fetch tries the first provider, then the rest after fallback-eligible failures.",
       "oneOf": [
         {
           "type": "string"
@@ -34,14 +34,14 @@
     },
     "apiKeys": {
       "type": "object",
-      "description": "API key per provider, keyed by provider name. The provider's own key environment variable wins over this map; a blank value is no key.",
+      "description": "API key per provider, keyed by provider name. The provider's own key environment variable wins over this map; a blank value counts as no key.",
       "additionalProperties": {
         "type": "string"
       }
     },
     "baseUrls": {
       "type": "object",
-      "description": "Base URL per provider, keyed by provider name. Only consulted for a provider that declares one — the built-in fastcrw, firecrawl, jina, kimi, minimax, ollama, searxng and zai, or a module that does. An environment variable wins over this map, and a URL that is not http(s) is refused rather than replaced.",
+      "description": "Base URL per provider, keyed by provider name. Only consulted for a provider that declares one: the built-in fastcrw, firecrawl, jina, kimi, minimax, ollama, searxng, and zai, or a module that does. An environment variable wins over this map. A URL that is not http(s) is kept with its source and reported invalid rather than replaced by a lower tier.",
       "additionalProperties": {
         "$ref": "#/$defs/baseUrlEntry"
       }
@@ -54,7 +54,7 @@
         "properties": {
           "api": {
             "type": "object",
-            "description": "Headers for the provider's own requests — the call that searches, scrapes or answers.",
+            "description": "Headers for the provider's own API requests: search, fetch or answer.",
             "additionalProperties": {
               "type": "string"
             }
@@ -73,15 +73,87 @@
         "additionalProperties": true
       }
     },
+    "options": {
+      "type": "object",
+      "description": "Provider-specific options, keyed by provider name and declared option name (for example, provider grok with option model). Only options a provider declares are read; its declared environment variable wins over this map, then its declared default applies.",
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": {
+          "type": "string"
+        }
+      }
+    },
     "guidance": {
       "type": "object",
-      "description": "What the model reads about each tool, replacing the built-in text. Only search and fetch are overridable: web_answer registers only when the answer slot names a provider, and always uses its own wording.",
+      "description": "What the model reads about each tool, replacing the built-in text. Only search and fetch can be overridden; web_answer always uses its own wording.",
       "properties": {
         "search": {
           "$ref": "#/$defs/guidanceFields"
         },
         "fetch": {
           "$ref": "#/$defs/guidanceFields"
+        }
+      },
+      "additionalProperties": true
+    },
+    "fetch": {
+      "type": "object",
+      "description": "Settings for the built-in local fetch pipeline and web_fetch's content cache.",
+      "properties": {
+        "maxDownloadSize": {
+          "description": "Maximum size one local download may read, checked against Content-Length before the body and enforced while streaming. Applies to PDFs, binary responses and text pages; default: 20971520 bytes (20 MiB). Accepts a number of bytes or a human-readable size such as \"10MB\", \"1.5 MiB\" or \"512 KB\".",
+          "oneOf": [
+            {
+              "type": "integer",
+              "minimum": 1
+            },
+            {
+              "type": "string",
+              "pattern": "^\\s*\\d+(?:\\.\\d+)?\\s*(?:[bB](?:[yY][tT][eE][sS])?|[kKmMgGtTpP](?:[iI]?[bB])?)?\\s*$"
+            }
+          ]
+        },
+        "cache": {
+          "type": "object",
+          "description": "Persistent content cache for successful web_fetch results. Disabled unless enabled is true; when enabled, web_cached_content is also registered.",
+          "properties": {
+            "enabled": {
+              "type": "boolean",
+              "description": "Whether fetched content is cached and web_cached_content is registered. Default: false."
+            },
+            "ttl": {
+              "description": "How long a cache entry stays readable. A number is minutes; a string is a duration with units ms, s, m, h or d, such as \"30m\", \"1h\" or \"1.5h\". Default: 60 minutes (60m).",
+              "oneOf": [
+                {
+                  "type": "number",
+                  "minimum": 1
+                },
+                {
+                  "type": "string",
+                  "pattern": "^\\s*\\d+(?:\\.\\d+)?\\s*(?:[mM][sS]|[sSmMhHdD])\\s*$"
+                }
+              ]
+            },
+            "maxEntries": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "Maximum number of cached entries. Default: 128."
+            },
+            "maxSize": {
+              "description": "Maximum total size of cached content. Entries larger than this limit are not cached. Default: 134217728 bytes (128 MiB). Accepts a number of bytes or a human-readable size such as \"128 MiB\".",
+              "oneOf": [
+                {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                {
+                  "type": "string",
+                  "pattern": "^\\s*\\d+(?:\\.\\d+)?\\s*(?:[bB](?:[yY][tT][eE][sS])?|[kKmMgGtTpP](?:[iI]?[bB])?)?\\s*$"
+                }
+              ]
+            }
+          },
+          "additionalProperties": true
         }
       },
       "additionalProperties": true
@@ -106,32 +178,6 @@
         }
       ]
     },
-    "cache": {
-      "type": "object",
-      "description": "Persistent content cache for successful web_fetch results. Disabled unless enabled is true; when enabled, get_web_content is also registered.",
-      "properties": {
-        "enabled": {
-          "type": "boolean",
-          "description": "Whether fetched content is cached and get_web_content is registered. Default: false."
-        },
-        "ttlMinutes": {
-          "type": "number",
-          "minimum": 1,
-          "description": "How long a cache entry stays readable, in minutes. Default: 60."
-        },
-        "maxEntries": {
-          "type": "number",
-          "minimum": 1,
-          "description": "Maximum number of cached entries. Default: 128."
-        },
-        "maxBytes": {
-          "type": "number",
-          "minimum": 1,
-          "description": "Maximum total cached bytes. Default: 134217728 (128 MiB)."
-        }
-      },
-      "additionalProperties": true
-    },
     "interceptors": {
       "type": "object",
       "description": "Optional page-fetch interceptors.",
@@ -149,17 +195,19 @@
                   "type": "boolean",
                   "description": "Whether the interceptor runs at all — the object form's only switch."
                 },
-                "maxRepoSizeMB": {
-                  "type": "number",
-                  "description": "How large a repository may be, in megabytes, before the interceptor declines and the URL falls through to the provider."
+                "maxRepoSize": {
+                  "type": "string",
+                  "pattern": "^\\s*\\d+(?:\\.\\d+)?\\s*(?:[bB](?:[yY][tT][eE][sS])?|[kKmMgGtTpP](?:[iI]?[bB]))\\s*$",
+                  "description": "How large a repository may be before the interceptor uses the API view instead of cloning. Must include a unit such as 350MB."
                 },
-                "cloneTimeoutSeconds": {
-                  "type": "number",
-                  "description": "How long a clone may take, in seconds, before the interceptor declines."
+                "cloneTimeout": {
+                  "type": "string",
+                  "pattern": "^\\s*\\d+(?:\\.\\d+)?\\s*(?:[mM][sS]|[sSmMhHdD])\\s*$",
+                  "description": "How long a clone may take before the interceptor abandons it and falls back to the API view. Must include a unit such as 30s."
                 },
                 "clonePath": {
                   "type": "string",
-                  "description": "Where clones are kept. Must be a path on this machine; one that cannot be used is reported by /webbox status."
+                  "description": "Where clones are kept. Must be a usable path on this machine; an unusable path is reported by /webbox status."
                 }
               },
               "additionalProperties": true
@@ -202,7 +250,7 @@
       ]
     },
     "baseUrlEntry": {
-      "description": "One URL for every capability, or one per capability for a provider whose search, fetch and answer endpoints are separate services. Each capability resolves on its own: its environment variable, then this field, then the provider's declared default.",
+      "description": "One URL for every capability, or one per capability for a provider whose search, fetch and answer endpoints are separate services. Each capability resolves on its own: its environment variable, then baseUrls.<provider>, then the provider's declared default.",
       "oneOf": [
         {
           "type": "string"
@@ -251,7 +299,7 @@
       "additionalProperties": true
     },
     "proxyPath": {
-      "description": "\"direct\", \"env\", or an http(s) proxy URL with credentials in its userinfo. Anything else is reported as invalid at load.",
+      "description": "\"direct\", \"env\", or an http(s) proxy URL with credentials in its userinfo. Anything else is reported as invalid and fails closed.",
       "type": "string"
     }
   }

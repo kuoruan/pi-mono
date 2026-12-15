@@ -58,8 +58,7 @@ export function isAbortError(error: unknown): boolean {
   if (error instanceof DOMException && error.name === "AbortError") return true;
   if (error instanceof Error) {
     if (error.name === "AbortError") return true;
-    const code = (error as Error & { code?: unknown }).code;
-    return code === "ABORT_ERR";
+    return "code" in error && error.code === "ABORT_ERR";
   }
   return false;
 }

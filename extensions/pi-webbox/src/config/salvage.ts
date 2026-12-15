@@ -10,6 +10,8 @@
 
 import { Value } from "typebox/value";
 
+import { isNullOrUndef, isRecord } from "#src/support/values.ts";
+
 import { type WebToolsConfig, WebToolsConfigSchema } from "./schema.ts";
 
 /**
@@ -43,25 +45,26 @@ function errorPathKeys(instancePath: string): string[] {
  * @returns Whether something was deleted.
  */
 function deleteAtPath(root: Record<string, unknown>, keys: string[]): boolean {
+  const [first, ...rest] = keys;
+  if (first === undefined) return false;
   let owner: Record<string, unknown> = root;
-  let key = keys[0] as string;
-  for (let i = 1; i < keys.length; i++) {
+  let key = first;
+  for (const [index, childKey] of rest.entries()) {
     const next = owner[key];
-    if (next === null || typeof next !== "object") return false;
+    if (isNullOrUndef(next) || typeof next !== "object") return false;
     if (Array.isArray(next)) {
       delete owner[key];
       return true;
     }
-    const record = next as Record<string, unknown>;
-    const childKey = keys[i] as string;
-    if (childKey in record) {
-      owner = record;
+    if (!isRecord(next)) return false;
+    if (childKey in next) {
+      owner = next;
       key = childKey;
       continue;
     }
-    const joined = keys.slice(i).join("/");
-    if (joined !== childKey && joined in record) {
-      delete record[joined];
+    const joined = rest.slice(index).join("/");
+    if (joined !== childKey && joined in next) {
+      delete next[joined];
       return true;
     }
     return false;
@@ -81,10 +84,11 @@ function deleteAtPath(root: Record<string, unknown>, keys: string[]): boolean {
  * @returns The salvaged config, or `undefined` when it cannot be salvaged.
  */
 export const salvageConfig = (raw: object): WebToolsConfig | undefined => {
-  const cfg = structuredClone(raw) as Record<string, unknown>;
+  if (!isRecord(raw)) return undefined;
+  const cfg = structuredClone(raw);
   for (let pass = 0; pass < 5; pass++) {
     const errors = [...Value.Errors(WebToolsConfigSchema, cfg)];
-    if (errors.length === 0) return cfg as WebToolsConfig;
+    if (errors.length === 0) return Value.Check(WebToolsConfigSchema, cfg) ? cfg : undefined;
     let deleted = false;
     for (const e of errors) {
       const keys = errorPathKeys(e.instancePath);
@@ -93,5 +97,5 @@ export const salvageConfig = (raw: object): WebToolsConfig | undefined => {
     }
     if (!deleted) return undefined;
   }
-  return Value.Check(WebToolsConfigSchema, cfg) ? (cfg as WebToolsConfig) : undefined;
+  return Value.Check(WebToolsConfigSchema, cfg) ? cfg : undefined;
 };

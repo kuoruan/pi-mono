@@ -10,19 +10,21 @@ import { join } from "node:path";
 
 import { afterAll, afterEach, describe, expect, it } from "vitest";
 
-import { loadProviderModules, providerModulesDir } from "#src/catalog/custom.ts";
+import { createSearchCallContext } from "#src/catalog/context.ts";
+import { loadProviderModules, providerModulesDir } from "#src/catalog/module-loader.ts";
 import { BUILTIN_PROVIDERS } from "#src/catalog/registry.ts";
 import { getConfigPath } from "#src/config/config.ts";
 import { registerWebTools } from "#src/extension.ts";
 import type { SearchDetails } from "#src/tools/web-search.ts";
 
+import { writeConfig } from "./support/config.ts";
 import {
+  runWebboxCommand,
   answerSelects,
   createMockCtx,
   createMockPi,
-  writeConfig,
   type CapturedPi,
-} from "./support/index.ts";
+} from "./support/pi.ts";
 
 const ROOT = mkdtempSync(join(tmpdir(), "pi-webbox-providers-"));
 const CONFIG_PATH = getConfigPath();
@@ -57,7 +59,7 @@ async function saveSlots(
   answerSelects(ctx, search, fetch, "None (disables web_answer)");
   skipKeyPrompts(ctx, keyPrompts);
   const notify = ctx.ui.notify;
-  await captured.commands.get("webbox")?.handler("config", ctx as never);
+  await runWebboxCommand(captured, "config", ctx);
   return notify.mock.calls.map((call) => call[0] as string);
 }
 
@@ -75,7 +77,7 @@ function caseDir(name: string): string {
  */
 async function showReport(captured: CapturedPi) {
   const ctx = createMockCtx({ hasUI: true });
-  await captured.commands.get("webbox")?.handler("status", ctx as never);
+  await runWebboxCommand(captured, "status", ctx);
   return ctx.ui.notify.mock.calls[0]?.[0] as string;
 }
 
@@ -88,13 +90,7 @@ async function showReport(captured: CapturedPi) {
 async function runLocalFetch(captured: CapturedPi) {
   const result = await captured.tools
     .get("web_fetch")
-    ?.execute?.(
-      "tc",
-      { url: "https://example.com/page" },
-      undefined as never,
-      undefined as never,
-      createMockCtx(),
-    );
+    ?.execute?.("tc", { url: "https://example.com/page" }, undefined, undefined, createMockCtx());
   const block = result?.content[0];
   return block?.type === "text" ? block.text : "";
 }
@@ -112,8 +108,8 @@ async function runLocalSearch(captured: CapturedPi, provider?: string) {
     ?.execute?.(
       "tc",
       { query: "q", ...(provider === undefined ? {} : { provider }) },
-      undefined as never,
-      undefined as never,
+      undefined,
+      undefined,
       createMockCtx(),
     );
   const block = result?.content[0];
@@ -146,8 +142,15 @@ function writePair(): string {
         "export default {",
         `  name: "${label.toLowerCase()}",`,
         `  label: "${label}",`,
-        `  async search(query) { return { query, results: [{ title: "${label} hit", url: "https://x.test", snippet: "" }] }; },`,
-        `  async fetch() { return { text: "${body}" }; },`,
+        "  search: {",
+        `    async run(query) { return { query, results: [{ title: "${label} hit", url: "https://x.test", snippet: "" }] }; },`,
+        "  },",
+        "  fetch: {",
+        "    maxBatch: 1,",
+        "    async runMany(urls) {",
+        `      return urls.map((url) => ({ ok: true, url, response: { text: "${body}" } }));`,
+        "    },",
+        "  },",
         "};",
         "",
       ].join("\n"),
@@ -168,25 +171,73 @@ describe("loadProviderModules — jiti", () => {
         '  name: "echo",',
         '  label: "Echo",',
         '  connection: { apiKey: { required: true, env: ["ECHO_API_KEY"] } },',
-        "  async search(query: string, context: Context) {",
-        '    const suffix = context.creds.apiKey ?? "-";',
-        "    return { query: HEADER + ':' + query + ':' + context.maxResults + ':' + suffix, results: [] };",
+        "  search: {",
+        "    async run(query: string, context: Context) {",
+        '      const suffix = context.creds.apiKey ?? "-";',
+        "      return { query: HEADER + ':' + query + ':' + context.maxResults + ':' + suffix, results: [] };",
+        "    },",
         "  },",
         "};",
         "",
       ].join("\n"),
     );
 
-    const { metas, diagnostics } = loadProviderModules({ dir, builtin: BUILTIN_PROVIDERS });
+    const { metas, diagnostics } = await loadProviderModules({ dir, builtin: BUILTIN_PROVIDERS });
     expect(diagnostics).toEqual([]);
 
     const meta = metas.find((candidate) => candidate.name === "echo");
     expect(meta?.label).toBe("Echo");
     expect(meta?.connection?.apiKey?.env).toEqual(["ECHO_API_KEY"]);
-    const adapter = meta?.create({ apiKey: "k" });
-    const response =
-      adapter && "search" in adapter ? await adapter.search("pi", { maxResults: 2 }) : undefined;
+    const response = await meta?.search?.run(
+      "pi",
+      createSearchCallContext({
+        creds: { apiKey: "k" },
+        runtime: {},
+        maxResults: 2,
+      }),
+    );
     expect(response).toEqual({ query: "echo:pi:2:k", results: [] });
+  });
+
+  it("loads a module that imports a sibling TypeScript file", async () => {
+    const dir = caseDir("relative-import");
+    writeFileSync(join(dir, "_helper.ts"), 'export const LABEL: string = "Relative";\n');
+    writeFileSync(
+      join(dir, "local.ts"),
+      [
+        'import { LABEL } from "./_helper.ts";',
+        "export default {",
+        '  name: "relative",',
+        "  label: LABEL,",
+        '  search: { async run() { return { query: "q", results: [] }; } },',
+        "};",
+        "",
+      ].join("\n"),
+    );
+
+    const { metas, diagnostics } = await loadProviderModules({ dir, builtin: [] });
+    expect(diagnostics).toEqual([]);
+    expect(metas.map((meta) => meta.label)).toEqual(["Relative"]);
+  });
+
+  it("supports a module with top-level await", async () => {
+    const dir = caseDir("top-level-await");
+    writeFileSync(
+      join(dir, "tla.ts"),
+      [
+        'const label = await Promise.resolve("Await");',
+        "export default {",
+        '  name: "tla",',
+        "  label,",
+        '  search: { async run() { return { query: "q", results: [] }; } },',
+        "};",
+        "",
+      ].join("\n"),
+    );
+
+    const { metas, diagnostics } = await loadProviderModules({ dir, builtin: [] });
+    expect(diagnostics).toEqual([]);
+    expect(metas.map((meta) => meta.label)).toEqual(["Await"]);
   });
 
   it("is selectable end to end through web_search", async () => {
@@ -198,8 +249,10 @@ describe("loadProviderModules — jiti", () => {
         "export default {",
         '  name: "local",',
         '  label: "Local",',
-        "  async search(query) {",
-        '    return { query, results: [{ title: "custom hit", url: "https://x.test", snippet: "" }] };',
+        "  search: {",
+        "    async run(query) {",
+        '      return { query, results: [{ title: "custom hit", url: "https://x.test", snippet: "" }] };',
+        "    },",
         "  },",
         "};",
         "",
@@ -207,14 +260,14 @@ describe("loadProviderModules — jiti", () => {
     );
 
     const { pi, captured } = createMockPi();
-    registerWebTools(pi);
+    await registerWebTools(pi);
     const result = await captured.tools
       .get("web_search")
       ?.execute?.(
         "tc",
         { query: "custom", provider: "local" },
-        undefined as never,
-        undefined as never,
+        undefined,
+        undefined,
         createMockCtx(),
       );
 
@@ -235,9 +288,11 @@ describe("loadProviderModules — jiti", () => {
         '  name = "private";',
         '  label = "Private";',
         '  #prefix = "secret";',
-        "  async search(query: string) {",
-        '    return { query: `${this.#prefix}:${query}`, results: [{ title: "private hit", url: "https://x.test", snippet: "" }] };',
-        "  }",
+        "  search = {",
+        "    run: async (query: string) => {",
+        '      return { query: `${this.#prefix}:${query}`, results: [{ title: "private hit", url: "https://x.test", snippet: "" }] };',
+        "    },",
+        "  };",
         "}",
         "export default new Private();",
         "",
@@ -245,16 +300,10 @@ describe("loadProviderModules — jiti", () => {
     );
 
     const { pi, captured } = createMockPi();
-    registerWebTools(pi);
+    await registerWebTools(pi);
     const result = await captured.tools
       .get("web_search")
-      ?.execute?.(
-        "tc",
-        { query: "q", provider: "private" },
-        undefined as never,
-        undefined as never,
-        createMockCtx(),
-      );
+      ?.execute?.("tc", { query: "q", provider: "private" }, undefined, undefined, createMockCtx());
 
     const first = result?.content[0];
     expect(first?.type === "text" ? first.text : "").toContain("private hit");
@@ -268,18 +317,18 @@ describe("loadProviderModules — jiti", () => {
     // label alone, so the picker has to disambiguate them.
     writeFileSync(
       join(dir, "alpha.ts"),
-      'export default { name: "alpha", label: "Twin", async search() { return { results: [] }; } };\n',
+      'export default { name: "alpha", label: "Twin", search: { async run() { return { results: [] }; } } };\n',
     );
     writeFileSync(
       join(dir, "beta.ts"),
-      'export default { name: "beta", label: "Twin", async search() { return { results: [] }; } };\n',
+      'export default { name: "beta", label: "Twin", search: { async run() { return { results: [] }; } } };\n',
     );
 
     const { pi, captured } = createMockPi();
-    registerWebTools(pi);
+    await registerWebTools(pi);
     const ctx = createMockCtx({ hasUI: true });
     answerSelects(ctx, "Twin", "None (disables web_fetch)", "None (disables web_answer)");
-    await captured.commands.get("webbox")?.handler("config", ctx as never);
+    await runWebboxCommand(captured, "config", ctx);
 
     // Both rows share one display name, so the picker disambiguates by provider
     // name; "Twin" matches both, and the first one wins.
@@ -298,15 +347,15 @@ describe("loadProviderModules — jiti", () => {
     mkdirSync(dir, { recursive: true });
     writeFileSync(
       join(dir, "fetchy.ts"),
-      'export default { name: "fetchy", label: "Fetchy", async fetch() { return { text: "" }; } };\n',
+      'export default { name: "fetchy", label: "Fetchy", fetch: { maxBatch: 1, async runMany() { return []; } } };\n',
     );
 
     const { pi, captured } = createMockPi();
-    registerWebTools(pi);
+    await registerWebTools(pi);
     const ctx = createMockCtx({ hasUI: true });
     const select = ctx.ui.select;
     answerSelects(ctx, "Brave", undefined, "None (disables web_answer)");
-    await captured.commands.get("webbox")?.handler("config", ctx as never);
+    await runWebboxCommand(captured, "config", ctx);
 
     const searchLabels = select.mock.calls[0][1] as string[];
     const fetchLabels = select.mock.calls[1][1] as string[];
@@ -314,41 +363,41 @@ describe("loadProviderModules — jiti", () => {
     expect(fetchLabels.some((label) => label.startsWith("Fetchy"))).toBe(true);
   });
 
-  it("rejects a scanned TypeScript module without a default export", () => {
+  it("rejects a scanned TypeScript module without a default export", async () => {
     const dir = caseDir("named-only");
     writeFileSync(
       join(dir, "named.ts"),
-      'export const name = "named";\nexport const label = "Named";\nexport const search = async () => ({ results: [] });\n',
+      'export const name = "named";\nexport const label = "Named";\nexport const search = { async run() { return { results: [] }; } };\n',
     );
 
-    const { metas, diagnostics } = loadProviderModules({ dir, builtin: [] });
+    const { metas, diagnostics } = await loadProviderModules({ dir, builtin: [] });
     expect(metas).toEqual([]);
     expect(diagnostics).toEqual([{ file: "named.ts", reason: "import failed" }]);
   });
 
-  it("rejects a named-only .js module inside an ES module package", () => {
+  it("rejects a named-only .js module inside an ES module package", async () => {
     // A `"type": "module"` directory changes how Node treats the file; the
     // namespace it produces still has no default export.
     const dir = caseDir("esm-package");
     writeFileSync(join(dir, "package.json"), '{ "type": "module" }\n');
     writeFileSync(
       join(dir, "named.js"),
-      'export const name = "named";\nexport const label = "Named";\nexport const search = async () => ({ results: [] });\n',
+      'export const name = "named";\nexport const label = "Named";\nexport const search = { async run() { return { results: [] }; } };\n',
     );
 
-    const { metas, diagnostics } = loadProviderModules({ dir, builtin: [] });
+    const { metas, diagnostics } = await loadProviderModules({ dir, builtin: [] });
     expect(metas).toEqual([]);
     expect(diagnostics).toEqual([{ file: "named.js", reason: "import failed" }]);
   });
 
-  it("loads a scanned .js module that assigns module.exports", () => {
+  it("loads a scanned .js module that assigns module.exports", async () => {
     const dir = caseDir("commonjs");
     writeFileSync(
       join(dir, "cjs.js"),
-      'module.exports = { name: "cjs", label: "CJS", search: async () => ({ results: [] }) };\n',
+      'module.exports = { name: "cjs", label: "CJS", search: { async run() { return { results: [] }; } } };\n',
     );
 
-    const { metas, diagnostics } = loadProviderModules({ dir, builtin: [] });
+    const { metas, diagnostics } = await loadProviderModules({ dir, builtin: [] });
     expect(diagnostics).toEqual([]);
     expect(metas.map((meta) => meta.name)).toEqual(["cjs"]);
   });
@@ -365,11 +414,16 @@ describe("loadProviderModules — jiti", () => {
           "export default {",
           '  name: "local",',
           '  label: "Local",',
-          "  async search(query) {",
-          `    return { query, results: [{ title: "${hit}", url: "https://x.test", snippet: "" }] };`,
+          "  search: {",
+          "    async run(query) {",
+          `      return { query, results: [{ title: "${hit}", url: "https://x.test", snippet: "" }] };`,
+          "    },",
           "  },",
-          "  async fetch() {",
-          `    return { text: "${body}" };`,
+          "  fetch: {",
+          "    maxBatch: 1,",
+          "    async runMany(urls) {",
+          `      return urls.map((url) => ({ ok: true, url, response: { text: "${body}" } }));`,
+          "    },",
           "  },",
           "};",
           "",
@@ -378,17 +432,17 @@ describe("loadProviderModules — jiti", () => {
 
     writeLocal("first hit", "first body");
     const first = createMockPi();
-    registerWebTools(first.pi);
+    await registerWebTools(first.pi);
 
     writeLocal("second hit", "second body");
     const second = createMockPi();
-    registerWebTools(second.pi);
+    await registerWebTools(second.pi);
 
     // The second load sees a module the first never did; each session executes
     // against its own and reports its own skip list.
     writeFileSync(join(dir, "broken.ts"), 'throw new Error("nope");\n');
     const third = createMockPi();
-    registerWebTools(third.pi);
+    await registerWebTools(third.pi);
 
     expect(await runLocalSearch(first.captured, "local")).toContain("first hit");
     expect(await runLocalSearch(second.captured, "local")).toContain("second hit");
@@ -402,14 +456,15 @@ describe("loadProviderModules — jiti", () => {
       writePair();
       writeConfig({ provider: { search: "one", fetch: "one" } });
       const { pi, captured } = createMockPi();
-      registerWebTools(pi);
+      await registerWebTools(pi);
       expect(await runLocalFetch(captured)).toContain("one body");
 
       // Same set (both slots on), both slots moved: no restart needed.
       const [saved] = await saveSlots(captured, "Two", "Two", 1);
       expect(saved).toContain("Saved:");
 
-      // `web_fetch` was not re-registered; it reads the session's binding.
+      // A same-set save rebuilds `web_fetch`'s schema, but execution still reads
+      // the session's live binding at call time.
       expect(await runLocalFetch(captured)).toContain("two body");
       // No override: this proves the binding moved, not the parameter.
       expect(await runLocalSearch(captured)).toContain("Two hit");
@@ -420,7 +475,7 @@ describe("loadProviderModules — jiti", () => {
       // The fetch slot is explicitly off, so the set has one tool to change.
       writeConfig({ provider: { search: "one", fetch: null } });
       const first = createMockPi();
-      registerWebTools(first.pi);
+      await registerWebTools(first.pi);
       expect(first.captured.tools.has("web_fetch")).toBe(false);
 
       // Turning fetch on changes the set; registration cannot follow.
@@ -433,7 +488,7 @@ describe("loadProviderModules — jiti", () => {
 
       // A fresh load picks up the set the file now names.
       const second = createMockPi();
-      registerWebTools(second.pi);
+      await registerWebTools(second.pi);
       expect(second.captured.tools.has("web_fetch")).toBe(true);
       expect(await runLocalSearch(second.captured)).toContain("Two hit");
       expect(await runLocalFetch(second.captured)).toContain("two body");
@@ -443,7 +498,7 @@ describe("loadProviderModules — jiti", () => {
       writePair();
       writeConfig({ provider: { search: "one", fetch: "one" } });
       const { pi, captured } = createMockPi();
-      registerWebTools(pi);
+      await registerWebTools(pi);
 
       // A directory at the config path makes the write throw EISDIR.
       rmSync(CONFIG_PATH, { force: true });
@@ -458,11 +513,11 @@ describe("loadProviderModules — jiti", () => {
     });
   });
 
-  it("reports a module that throws while being imported", () => {
+  it("reports a module that throws while being imported", async () => {
     const dir = caseDir("broken");
     writeFileSync(join(dir, "broken.ts"), 'throw new Error("nope");\n');
 
-    const { metas, diagnostics } = loadProviderModules({ dir, builtin: [] });
+    const { metas, diagnostics } = await loadProviderModules({ dir, builtin: [] });
     expect(metas).toEqual([]);
     expect(diagnostics).toHaveLength(1);
     expect(diagnostics[0]?.file).toBe("broken.ts");

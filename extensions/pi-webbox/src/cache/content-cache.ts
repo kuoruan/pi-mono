@@ -3,7 +3,7 @@
  *
  * The cache lives outside the single-call spill path: every entry has its own
  * opaque id, a request fingerprint used only for cache hits, and a TTL. It is
- * disabled unless the user opts in through `cache.enabled`, and callers decide
+ * disabled unless the user opts in through `fetch.cache.enabled`, and callers decide
  * whether a request is eligible (for example, requests carrying configured
  * target headers are never stored).
  */
@@ -12,46 +12,51 @@ import { createHash, randomUUID } from "node:crypto";
 import { chmod, mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-import type { FetchFormat } from "#src/catalog/types.ts";
-import { getExtensionDir } from "#src/config/config.ts";
-import type { WebToolsConfig } from "#src/config/schema.ts";
+import { type Static, Type } from "typebox";
+import { Value } from "typebox/value";
 
-const CACHE_DIR_NAME = "cache";
-const CONTENT_DIR_NAME = "content";
+import type { FetchFormat } from "#src/catalog/types.ts";
+import { getExtensionDir, resolveWebboxPaths } from "#src/config/config.ts";
+import type { WebToolsConfig } from "#src/config/schema.ts";
+import { resolveByteSize } from "#src/support/bytes.ts";
+import { resolveDurationMs } from "#src/support/duration.ts";
+
 const META_FILE_NAME = "meta.json";
 const CONTENT_FILE_NAME = "content.txt";
 const CACHE_VERSION = 1;
 
-export const DEFAULT_CACHE_TTL_MINUTES = 60;
+export const DEFAULT_CACHE_TTL_MS = 60 * 60 * 1000;
 export const DEFAULT_CACHE_MAX_ENTRIES = 128;
-export const DEFAULT_CACHE_MAX_BYTES = 128 * 1024 * 1024;
+export const DEFAULT_CACHE_MAX_SIZE = 128 * 1024 * 1024;
 
 export interface ResolvedCacheSettings {
   enabled: boolean;
   ttlMs: number;
   maxEntries: number;
-  maxBytes: number;
+  maxSize: number;
   dir: string;
 }
 
-export interface ContentCacheMeta {
-  version: 1;
-  contentId: string;
-  requestKey: string;
-  url: string;
-  format: FetchFormat;
-  backend?: string;
-  title?: string;
-  contentType?: string;
-  contentLength?: number;
-  originalContentType?: string;
-  pageCount?: number;
-  finalUrl?: string;
-  createdAt: number;
-  expiresAt: number;
-  bytes: number;
-  lines: number;
-}
+const ContentCacheMetaSchema = Type.Object({
+  version: Type.Literal(CACHE_VERSION),
+  contentId: Type.String(),
+  requestKey: Type.String(),
+  url: Type.String(),
+  format: Type.Union([Type.Literal("text"), Type.Literal("markdown"), Type.Literal("raw")]),
+  backend: Type.Optional(Type.String()),
+  title: Type.Optional(Type.String()),
+  contentType: Type.Optional(Type.String()),
+  contentLength: Type.Optional(Type.Number()),
+  originalContentType: Type.Optional(Type.String()),
+  pageCount: Type.Optional(Type.Number()),
+  finalUrl: Type.Optional(Type.String()),
+  createdAt: Type.Number(),
+  expiresAt: Type.Number(),
+  bytes: Type.Number(),
+  lines: Type.Number(),
+});
+
+export type ContentCacheMeta = Static<typeof ContentCacheMetaSchema>;
 
 export interface CachedContent {
   meta: ContentCacheMeta;
@@ -75,7 +80,7 @@ export interface ContentCacheOptions {
   dir: string;
   ttlMs: number;
   maxEntries: number;
-  maxBytes: number;
+  maxSize: number;
   now?: () => number;
 }
 
@@ -91,18 +96,21 @@ export interface ContentCacheKey {
  * omitted fields. Invalid values were already dropped by schema salvage.
  *
  * @param config - The parsed extension config.
+ * @param rootDir - Extension root whose cache directory receives entries.
  * @returns Effective cache settings, including the cache directory.
  */
-export function resolveCacheSettings(config: WebToolsConfig): ResolvedCacheSettings {
-  const cache = config.cache;
-  const ttlMinutes = cache?.ttlMinutes ?? DEFAULT_CACHE_TTL_MINUTES;
+export function resolveCacheSettings(
+  config: WebToolsConfig,
+  rootDir: string = getExtensionDir(),
+): ResolvedCacheSettings {
+  const cache = config.fetch?.cache;
   return {
     // Off unless explicitly enabled: fetched pages can contain private data.
     enabled: cache?.enabled === true,
-    ttlMs: ttlMinutes * 60 * 1000,
+    ttlMs: resolveDurationMs(cache?.ttl, 60 * 1000, DEFAULT_CACHE_TTL_MS),
     maxEntries: cache?.maxEntries ?? DEFAULT_CACHE_MAX_ENTRIES,
-    maxBytes: cache?.maxBytes ?? DEFAULT_CACHE_MAX_BYTES,
-    dir: join(getExtensionDir(), CACHE_DIR_NAME, CONTENT_DIR_NAME),
+    maxSize: resolveByteSize(cache?.maxSize, DEFAULT_CACHE_MAX_SIZE),
+    dir: resolveWebboxPaths(rootDir).cacheDir,
   };
 }
 
@@ -121,13 +129,9 @@ export function createContentCache(
     dir: settings.dir,
     ttlMs: settings.ttlMs,
     maxEntries: settings.maxEntries,
-    maxBytes: settings.maxBytes,
+    maxSize: settings.maxSize,
     now,
   });
-}
-
-function entryDir(root: string, contentId: string): string {
-  return join(root, contentId);
 }
 
 function isContentId(value: string): boolean {
@@ -136,21 +140,8 @@ function isContentId(value: string): boolean {
 
 function parseMeta(raw: string): ContentCacheMeta | undefined {
   try {
-    const parsed = JSON.parse(raw) as Partial<ContentCacheMeta>;
-    if (
-      parsed.version !== CACHE_VERSION ||
-      typeof parsed.contentId !== "string" ||
-      typeof parsed.requestKey !== "string" ||
-      typeof parsed.url !== "string" ||
-      typeof parsed.format !== "string" ||
-      typeof parsed.createdAt !== "number" ||
-      typeof parsed.expiresAt !== "number" ||
-      typeof parsed.bytes !== "number" ||
-      typeof parsed.lines !== "number"
-    ) {
-      return undefined;
-    }
-    return parsed as ContentCacheMeta;
+    const parsed: unknown = JSON.parse(raw);
+    return Value.Check(ContentCacheMetaSchema, parsed) ? parsed : undefined;
   } catch {
     return undefined;
   }
@@ -164,21 +155,23 @@ async function bestEffort<T>(action: () => Promise<T>): Promise<T | undefined> {
   }
 }
 
+async function removeDirectoryBestEffort(path: string): Promise<void> {
+  await bestEffort(() => rm(path, { recursive: true, force: true }));
+}
+
 export class ContentCache {
   readonly #dir: string;
   readonly #ttlMs: number;
   readonly #maxEntries: number;
-  readonly #maxBytes: number;
+  readonly #maxSize: number;
   readonly #now: () => number;
-  readonly #hash: (key: ContentCacheKey) => Promise<string>;
 
   constructor(options: ContentCacheOptions) {
     this.#dir = options.dir;
     this.#ttlMs = options.ttlMs;
     this.#maxEntries = options.maxEntries;
-    this.#maxBytes = options.maxBytes;
+    this.#maxSize = options.maxSize;
     this.#now = options.now ?? Date.now;
-    this.#hash = hashCacheKey;
   }
 
   /**
@@ -188,27 +181,23 @@ export class ContentCache {
    * @returns The cached entry, or `undefined` when absent/expired/corrupt.
    */
   async lookup(key: ContentCacheKey): Promise<CachedContent | undefined> {
-    const requestKey = await this.#hash(key);
+    const requestKey = await hashCacheKey(key);
     const entries = await this.#listEntries();
     let chosen: ContentCacheMeta | undefined;
     for (const meta of entries) {
       if (meta.requestKey !== requestKey) continue;
       if (meta.expiresAt <= this.#now()) {
-        await bestEffort(() =>
-          rm(entryDir(this.#dir, meta.contentId), { recursive: true, force: true }),
-        );
+        await removeDirectoryBestEffort(join(this.#dir, meta.contentId));
         continue;
       }
       if (!chosen || meta.createdAt > chosen.createdAt) chosen = meta;
     }
     if (!chosen) return undefined;
     const text = await bestEffort(() =>
-      readFile(join(entryDir(this.#dir, chosen.contentId), CONTENT_FILE_NAME), "utf8"),
+      readFile(join(this.#dir, chosen.contentId, CONTENT_FILE_NAME), "utf8"),
     );
     if (text === undefined) {
-      await bestEffort(() =>
-        rm(entryDir(this.#dir, chosen.contentId), { recursive: true, force: true }),
-      );
+      await removeDirectoryBestEffort(join(this.#dir, chosen.contentId));
       return undefined;
     }
     return { meta: chosen, text };
@@ -222,21 +211,21 @@ export class ContentCache {
    */
   async getById(contentId: string): Promise<CachedContent | undefined> {
     if (!isContentId(contentId)) return undefined;
-    const dir = entryDir(this.#dir, contentId);
+    const dir = join(this.#dir, contentId);
     const rawMeta = await bestEffort(() => readFile(join(dir, META_FILE_NAME), "utf8"));
     if (rawMeta === undefined) return undefined;
     const meta = parseMeta(rawMeta);
     if (!meta || meta.contentId !== contentId) {
-      await bestEffort(() => rm(dir, { recursive: true, force: true }));
+      await removeDirectoryBestEffort(dir);
       return undefined;
     }
     if (meta.expiresAt <= this.#now()) {
-      await bestEffort(() => rm(dir, { recursive: true, force: true }));
+      await removeDirectoryBestEffort(dir);
       return undefined;
     }
     const text = await bestEffort(() => readFile(join(dir, CONTENT_FILE_NAME), "utf8"));
     if (text === undefined) {
-      await bestEffort(() => rm(dir, { recursive: true, force: true }));
+      await removeDirectoryBestEffort(dir);
       return undefined;
     }
     return { meta, text };
@@ -251,13 +240,13 @@ export class ContentCache {
   async put(input: ContentCachePutInput): Promise<ContentCacheMeta | undefined> {
     const contentId = randomUUID();
     const createdAt = this.#now();
-    const requestKey = await this.#hash({
+    const requestKey = await hashCacheKey({
       provider: input.backend,
       url: input.url,
       format: input.format,
     });
     const bytes = Buffer.byteLength(input.text, "utf8");
-    if (bytes > this.#maxBytes) return undefined;
+    if (bytes > this.#maxSize) return undefined;
     const meta: ContentCacheMeta = {
       version: CACHE_VERSION,
       contentId,
@@ -293,9 +282,9 @@ export class ContentCache {
         encoding: "utf8",
         mode: 0o600,
       });
-      await rename(tempDir, entryDir(root, contentId));
+      await rename(tempDir, join(root, contentId));
     } catch {
-      await bestEffort(() => rm(tempDir, { recursive: true, force: true }));
+      await removeDirectoryBestEffort(tempDir);
       return undefined;
     }
 
@@ -311,22 +300,18 @@ export class ContentCache {
     const live: ContentCacheMeta[] = [];
     for (const meta of entries) {
       if (meta.expiresAt <= now) {
-        await bestEffort(() =>
-          rm(entryDir(this.#dir, meta.contentId), { recursive: true, force: true }),
-        );
+        await removeDirectoryBestEffort(join(this.#dir, meta.contentId));
       } else {
         live.push(meta);
       }
     }
     live.sort((a, b) => a.createdAt - b.createdAt);
     let total = live.reduce((sum, meta) => sum + meta.bytes, 0);
-    while (live.length > this.#maxEntries || total > this.#maxBytes) {
+    while (live.length > this.#maxEntries || total > this.#maxSize) {
       const oldest = live.shift();
       if (!oldest) break;
       total -= oldest.bytes;
-      await bestEffort(() =>
-        rm(entryDir(this.#dir, oldest.contentId), { recursive: true, force: true }),
-      );
+      await removeDirectoryBestEffort(join(this.#dir, oldest.contentId));
     }
   }
 
@@ -334,9 +319,7 @@ export class ContentCache {
     const entries = await this.#listEntries();
     for (const meta of entries) {
       if (meta.requestKey === requestKey && meta.contentId !== keepContentId) {
-        await bestEffort(() =>
-          rm(entryDir(this.#dir, meta.contentId), { recursive: true, force: true }),
-        );
+        await removeDirectoryBestEffort(join(this.#dir, meta.contentId));
       }
     }
   }
@@ -351,12 +334,12 @@ export class ContentCache {
     const entries: ContentCacheMeta[] = [];
     for (const name of names) {
       if (name.startsWith(".")) continue;
-      const dir = entryDir(this.#dir, name);
+      const dir = join(this.#dir, name);
       const raw = await bestEffort(() => readFile(join(dir, META_FILE_NAME), "utf8"));
       if (raw === undefined) continue;
       const meta = parseMeta(raw);
       if (!meta || meta.contentId !== name) {
-        await bestEffort(() => rm(dir, { recursive: true, force: true }));
+        await removeDirectoryBestEffort(dir);
         continue;
       }
       entries.push(meta);
@@ -383,16 +366,7 @@ export class ContentCache {
    * @returns Resolves once the cache directory is removed.
    */
   async clear(): Promise<void> {
-    await bestEffort(() => rm(this.#dir, { recursive: true, force: true }));
-  }
-
-  /**
-   * The one place that says where entries live.
-   *
-   * @returns The cache directory path.
-   */
-  get dir(): string {
-    return this.#dir;
+    await removeDirectoryBestEffort(this.#dir);
   }
 }
 

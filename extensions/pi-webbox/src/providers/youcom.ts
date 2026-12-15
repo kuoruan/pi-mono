@@ -1,34 +1,35 @@
 import type {
-  FetchContext,
+  FetchCallContext,
   FetchFormat,
   FetchResponse,
-  FullProvider,
-  ProviderCredentials,
-  ProviderRuntime,
-  SearchContext,
+  ProviderDefinition,
+  SearchCallContext,
   SearchResponse,
-  SearchResult,
 } from "#src/catalog/types.ts";
-import { toSearchResults, VendorBackedProvider } from "#src/providers/vendor.ts";
+import { providerApiKey, providerRequest, toSearchResults } from "#src/providers/vendor.ts";
 import { emptyContentError, readApiJson } from "#src/support/http.ts";
+import {
+  defineSearchFilter,
+  SHARED_LANGUAGES,
+  SHARED_LOCATIONS,
+} from "#src/support/search-filters.ts";
 
 const YOUCOM_SEARCH_URL = "https://ydc-index.io/v1/search";
 const YOUCOM_CONTENTS_URL = "https://ydc-index.io/v1/contents";
 const YOUCOM_API_KEY_ENV_VAR = "YOUCOM_API_KEY";
 const YDC_API_KEY_ENV_VAR = "YDC_API_KEY";
-export const YOUCOM_PROVIDER_META = {
-  name: "youcom",
-  label: "You.com",
-  capabilities: { search: true, fetch: true },
-  searchFeatures: { recency: true, includeDomains: true, excludeDomains: true },
-  connection: { apiKey: { required: true, env: [YOUCOM_API_KEY_ENV_VAR, YDC_API_KEY_ENV_VAR] } },
-  create: (creds: ProviderCredentials, runtime?: ProviderRuntime) =>
-    new YouComProvider({
-      apiKey: creds.apiKey,
-      headers: creds.headers?.api,
-      proxy: runtime?.proxy,
-    }),
-} as const;
+const YOUCOM_PROVIDER_NAME = "youcom";
+const YOUCOM_PROVIDER_LABEL = "You.com";
+
+const youcomFilter = defineSearchFilter(YOUCOM_PROVIDER_NAME, {
+  language: {
+    allowed: new Set([...SHARED_LANGUAGES, "el"]),
+    uppercase: true,
+  },
+  region: {
+    allowed: new Set(SHARED_LOCATIONS.map((code) => code.toUpperCase())),
+  },
+});
 
 interface YouComWebResult {
   url?: string;
@@ -49,66 +50,93 @@ interface YouComContentsResponseItem {
   markdown?: string | null;
 }
 
-function normalizeYouComResults(results: YouComWebResult[]): SearchResult[] {
-  return toSearchResults(results, (r) => ({
-    title: r.title,
-    url: r.url,
-    snippet: r.snippets?.[0] ?? r.description,
-  }));
-}
+export const YOUCOM_PROVIDER_META = {
+  name: YOUCOM_PROVIDER_NAME,
+  label: YOUCOM_PROVIDER_LABEL,
+  connection: { apiKey: { required: true, env: [YOUCOM_API_KEY_ENV_VAR, YDC_API_KEY_ENV_VAR] } },
+  headers: { api: true },
+  search: {
+    features: {
+      recency: true,
+      includeDomains: true,
+      excludeDomains: true,
+      language: true,
+      region: true,
+    },
+    validateOptions: (options) => youcomFilter.assertOptions(options),
+    async run(query: string, context: SearchCallContext): Promise<SearchResponse> {
+      const { maxResults, signal, recency, includeDomains, excludeDomains, language, region } =
+        context;
+      const apiKey = providerApiKey(context);
+      const request = providerRequest(context);
+      const languageParameter = language ? youcomFilter.language(language) : undefined;
+      const regionParameter = region ? youcomFilter.region(region) : undefined;
+      const res = await request(YOUCOM_SEARCH_URL, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-API-Key": apiKey,
+        },
+        body: JSON.stringify({
+          query,
+          count: maxResults,
+          ...(recency ? { freshness: recency } : {}),
+          ...(includeDomains?.length ? { include_domains: includeDomains } : {}),
+          ...(excludeDomains?.length ? { exclude_domains: excludeDomains } : {}),
+          ...(languageParameter ? { language: languageParameter } : {}),
+          ...(regionParameter ? { country: regionParameter } : {}),
+        }),
+        signal,
+      });
 
-export class YouComProvider extends VendorBackedProvider implements FullProvider {
-  readonly name = YOUCOM_PROVIDER_META.name;
-  readonly label = YOUCOM_PROVIDER_META.label;
+      const raw = await readApiJson<YouComSearchResponse>(res, YOUCOM_PROVIDER_LABEL, "Search");
+      return {
+        results: toSearchResults(raw.results?.web ?? [], (r) => ({
+          title: r.title,
+          url: r.url,
+          snippet: r.snippets?.[0] ?? r.description,
+        })),
+      };
+    },
+  },
+  fetch: {
+    async run(
+      url: string,
+      _format: FetchFormat,
+      context: FetchCallContext,
+    ): Promise<FetchResponse> {
+      const { signal } = context;
+      const apiKey = providerApiKey(context);
+      const request = providerRequest(context);
+      const res = await request(YOUCOM_CONTENTS_URL, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-API-Key": apiKey,
+        },
+        body: JSON.stringify({
+          urls: [url],
+          formats: ["markdown"],
+        }),
+        signal,
+      });
 
-  async search(query: string, context: SearchContext): Promise<SearchResponse> {
-    const { maxResults, signal, recency, includeDomains, excludeDomains } = context;
-    const res = await this.request(YOUCOM_SEARCH_URL, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "X-API-Key": this.apiKey,
-      },
-      body: JSON.stringify({
-        query,
-        count: maxResults,
-        ...(recency ? { freshness: recency } : {}),
-        ...(includeDomains?.length ? { include_domains: includeDomains } : {}),
-        ...(excludeDomains?.length ? { exclude_domains: excludeDomains } : {}),
-      }),
-      signal,
-    });
+      const raw = await readApiJson<YouComContentsResponseItem[]>(
+        res,
+        YOUCOM_PROVIDER_LABEL,
+        "Fetch",
+      );
+      const item = raw[0];
 
-    const raw = await readApiJson<YouComSearchResponse>(res, this.label, "Search");
-    return { results: normalizeYouComResults(raw.results?.web ?? []) };
-  }
+      if (!item?.markdown) {
+        throw emptyContentError(YOUCOM_PROVIDER_LABEL, url);
+      }
 
-  async fetch(url: string, _format: FetchFormat, context: FetchContext): Promise<FetchResponse> {
-    const { signal } = context;
-    const res = await this.request(YOUCOM_CONTENTS_URL, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "X-API-Key": this.apiKey,
-      },
-      body: JSON.stringify({
-        urls: [url],
-        formats: ["markdown"],
-      }),
-      signal,
-    });
-
-    const raw = await readApiJson<YouComContentsResponseItem[]>(res, this.label, "Fetch");
-    const item = raw[0];
-
-    if (!item?.markdown) {
-      throw emptyContentError(this.label, url);
-    }
-
-    return {
-      text: item.markdown,
-      title: item.title || undefined,
-      contentType: "text/markdown",
-    };
-  }
-}
+      return {
+        text: item.markdown,
+        title: item.title || undefined,
+        contentType: "text/markdown",
+      };
+    },
+  },
+} as const satisfies ProviderDefinition;

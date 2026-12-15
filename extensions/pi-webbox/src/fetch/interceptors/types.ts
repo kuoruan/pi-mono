@@ -4,10 +4,10 @@ import type { FetchFormat, FetchResponse } from "#src/catalog/types.ts";
  * What every interceptor is handed for one request: the flags the model asked
  * for, and the cancellation.
  *
- * `format` describes the call, not the interceptor's obligations — today's only
- * interceptor answers `text/plain` whatever it was asked for, and says so in its
- * reply's `contentType`. Passing it through keeps the request intact at the
- * seam, so an interceptor that can honour the format need not change the
+ * `format` describes the call, not the interceptor's obligations — the GitHub
+ * interceptor answers `text/plain` whatever it was asked for, and says so in
+ * its reply's `contentType`. Passing it through keeps the request intact at
+ * the seam, so an interceptor that can honor the format need not change the
  * signature to say so.
  */
 export interface InterceptorOpts {

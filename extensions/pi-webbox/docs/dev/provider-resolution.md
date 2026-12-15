@@ -14,14 +14,14 @@ The schema rule that decides whether the parameter is offered at all, and what t
 
 ## The string form and its fallback
 
-`"exa"` speaks for the search and fetch slots. If the shared provider cannot fetch (Brave, DuckDuckGo, Perplexity, SearXNG), the fetch slot resolves to the built-in `http` provider — decided at selection time, before any request, and reported by `/webbox status` as `source: fallback`. That selection-time substitution is separate from the runtime fallback chains configured as provider lists:
+`"exa"` speaks for the search and fetch slots. If the shared provider cannot fetch (Brave, DuckDuckGo, Perplexity, SearXNG), the fetch slot resolves to the built-in `http` provider. This happens at selection time, before any request, and `/webbox status` reports it as `source: fallback`. This selection-time substitution is separate from the runtime fallback chains configured as provider lists:
 
 - an unknown name is a slot error;
 - a shared provider that cannot search (the built-in `http`) is a search-slot error while the fetch slot still uses it;
 - a provider list is validated entry by entry: empty lists, duplicates and capability mismatches are slot errors, and `answer` does not accept a list;
 - explicit naming never substitutes a provider for a capability gap.
 
-A configured chain falls back only for typed eligible failures (retryable network/HTTP errors, provider errors, and short local HTML extraction); configuration errors, invalid requests, guard refusals, unsupported content and cancellation stop the chain. A missing key on a provider in the chain is a configuration error, not a reason to borrow another provider's credential.
+A configured chain falls back only for typed eligible failures: retryable network/HTTP errors, provider errors, and short local HTML extraction. Configuration errors, invalid requests, guard refusals, unsupported content and cancellation stop the chain. A missing key on a provider in the chain is a configuration error, not a reason to borrow another provider's credential. Multi-URL fetch calls batch automatically when an adapter declares a verified multi-URL limit; no configuration switch controls batching. See [native batching](native-batching.md).
 
 ## Slot errors
 
@@ -54,7 +54,7 @@ Every provider uses its own key: there is **no cross-provider key fallback**, an
 Provider "exa" needs an API key (set EXA_API_KEY). Run /webbox config to configure it.
 ```
 
-That is deliberate — an agent can detect the misconfiguration instead of silently getting results from a backend it did not ask for.
+That is deliberate: an agent can detect the misconfiguration instead of silently getting results from a provider it did not ask for.
 
 ## Base URLs
 
@@ -65,6 +65,16 @@ Only resolved for providers that declare one — and, for a provider that declar
 3. The provider's declared default, per capability where the declaration is split. A default counts as resolved: a provider with one is usable without any setup.
 
 The first non-empty value wins even when it is unusable, and that holds whether or not the field is required — `required` decides whether the field may be absent, not whether a broken value is acceptable. A value that is not an http(s) URL keeps its source and is reported as invalid: `/webbox` refuses to save one, the picker says `(no valid base URL)`, `/webbox status` prints `base URL invalid (source: …)`, and the tool refuses to run the provider. It does not fall through to the next tier: an endpoint typo must not silently activate a different server.
+
+## Provider options
+
+A provider declaration may expose string options, each with optional environment variables and a default. Tiers, first match wins:
+
+1. **The environment variables the option declares**, in order. An empty or whitespace-only value is unset and falls through.
+2. **`options.<provider>.<option>`** in the config file, trimmed the same way.
+3. **The option's declared `default`**, when non-empty.
+
+Only declared options are resolved and injected as `context.options`; an unresolved option is omitted, and extra keys under `options.<provider>` are retained in the file but never passed to a provider. `/webbox status` reports each declared option with its value and source. Provider options are independent of credentials and are not prompted by `/webbox config`. The current built-ins with options are `grok` and `gemini` (`model`).
 
 ## One declaration, every reader
 

@@ -35,7 +35,7 @@ export function parseHtml(html: string): HtmlDocument {
  * @returns Its children.
  */
 export function childNodes(node: HtmlNode): readonly HtmlNode[] {
-  return "children" in node ? (node.children as HtmlNode[]) : [];
+  return "children" in node ? node.children : [];
 }
 
 /**
@@ -47,7 +47,7 @@ export function childNodes(node: HtmlNode): readonly HtmlNode[] {
  */
 export function getAttribute(node: HtmlNode, name: string): string | undefined {
   if (!("attribs" in node)) return undefined;
-  return (node.attribs as Record<string, string | undefined>)[name];
+  return node.attribs[name];
 }
 
 /**
@@ -75,6 +75,22 @@ export function getText(node: HtmlNode): string {
 
 const NON_VISIBLE_TAGS = new Set(["script", "style", "noscript", "template"]);
 
+/** Visits nodes in document order; `false` skips children, `true` stops. */
+type Visit = (node: HtmlNode) => boolean | void;
+
+function walkDocument(nodes: readonly HtmlNode[], visit: Visit): void {
+  const stack = nodes.toReversed();
+  while (stack.length > 0) {
+    const node = stack.pop();
+    if (node === undefined) continue;
+    const action = visit(node);
+    if (action === true) return;
+    if (action === false) continue;
+    const children = childNodes(node);
+    for (let index = children.length - 1; index >= 0; index--) stack.push(children[index]);
+  }
+}
+
 /**
  * Reads a node's visible text content, skipping elements such as scripts and
  * styles whose text is not rendered on the page.
@@ -84,18 +100,13 @@ const NON_VISIBLE_TAGS = new Set(["script", "style", "noscript", "template"]);
  */
 export function getVisibleText(node: HtmlNode): string {
   const parts: string[] = [];
-  const stack: HtmlNode[] = [node];
-  while (stack.length > 0) {
-    const current = stack.pop();
-    if (current === undefined) continue;
+  walkDocument([node], (current) => {
     if (current.type === "text") {
       parts.push(current.data);
-      continue;
+      return;
     }
-    if ("name" in current && NON_VISIBLE_TAGS.has(current.name.toLowerCase())) continue;
-    const children = childNodes(current);
-    for (let index = children.length - 1; index >= 0; index--) stack.push(children[index]);
-  }
+    if ("name" in current && NON_VISIBLE_TAGS.has(current.name.toLowerCase())) return false;
+  });
   return parts.join(" ").replace(/\s+/g, " ").trim();
 }
 
@@ -113,17 +124,11 @@ export function findAllByClass(
   options: FindOptions = {},
 ): HtmlNode[] {
   const found: HtmlNode[] = [];
-  const stack = nodes.toReversed();
-  while (stack.length > 0) {
-    const node = stack.pop();
-    if (node === undefined) continue;
-    if (hasClass(node, className)) {
-      found.push(node);
-      if (options.stopAtMatch) continue;
-    }
-    const children = childNodes(node);
-    for (let index = children.length - 1; index >= 0; index--) stack.push(children[index]);
-  }
+  walkDocument(nodes, (node) => {
+    if (!hasClass(node, className)) return;
+    found.push(node);
+    if (options.stopAtMatch) return false;
+  });
   return found;
 }
 
@@ -138,13 +143,11 @@ export function findFirstByClass(
   nodes: readonly HtmlNode[],
   className: string,
 ): HtmlNode | undefined {
-  const stack = nodes.toReversed();
-  while (stack.length > 0) {
-    const node = stack.pop();
-    if (node === undefined) continue;
-    if (hasClass(node, className)) return node;
-    const children = childNodes(node);
-    for (let index = children.length - 1; index >= 0; index--) stack.push(children[index]);
-  }
-  return undefined;
+  let found: HtmlNode | undefined;
+  walkDocument(nodes, (node) => {
+    if (!hasClass(node, className)) return;
+    found = node;
+    return true;
+  });
+  return found;
 }

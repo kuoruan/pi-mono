@@ -6,7 +6,7 @@ Accepted.
 
 ## Context
 
-Node's `fetch` ignores `HTTP_PROXY`/`HTTPS_PROXY`; it honours them only when the process is started with `NODE_USE_ENV_PROXY=1` or `--use-env-proxy`, and `fetch()` gained that in Node 22.21 / 24.0. Every tool that grows a network stack meets this the same way, and the issue trackers of the MCP servers and agent clients that skipped it are full of `fetch failed` reports from proxy-only networks. `pi-webbox` reaches the network on paths that fail differently there:
+Node's `fetch` ignores `HTTP_PROXY`/`HTTPS_PROXY`; it honors them only when the process is started with `NODE_USE_ENV_PROXY=1` or `--use-env-proxy`, and `fetch()` gained that in Node 22.21 / 24.0. Without that flag, requests on proxy-only networks can fail with `fetch failed`. `pi-webbox` reaches the network on paths that fail differently there:
 
 - a provider's own API call, made with the host's `fetch` — fixable by the host's flag, but only if the host is started correctly;
 - the built-in page pipeline, which passes its own undici `Agent` so the socket connects only to the addresses it validated — and an explicit dispatcher overrides whatever global proxy the host installed, so that path never uses a proxy.
@@ -36,7 +36,7 @@ The page pipeline's guard has static checks (protocol, credentials, private lite
 - A user who needs a proxy writes one key instead of relaunching the host with a Node flag. The `http` provider and `fetchPage()` work in proxy-only networks; before, they failed at connect time.
 - The address guard is weaker for the hops that go through a proxy: a hostname that resolves to a private address reaches whatever the proxy can reach. This is the accepted cost of routing the page path, disclosed in the status report and in [configuration.md](../configuration.md#network-and-proxies). A deployment that cannot accept it leaves `fetch` at `direct`.
 - A `direct` api path still inherits a proxy the host process installed for `fetch`; the docs say so. With `api: "env"` the extension decides instead, and that is the setting to use when the process-wide flag is not under the user's control.
-- `NO_PROXY` matching is this package's own: `*`, hosts, domain suffixes and ports, not CIDR, and a scheme-bearing entry is not matched. It is documented rather than inferred from another tool's behaviour.
-- An `api` path under a proxy follows redirects through this package's own loop, so it caps redirects and forwards only the whitelisted headers across origins, where the host's `fetch` allows more hops and drops only `Authorization`. The stricter behaviour applies, and only once a proxy is configured.
+- `NO_PROXY` matching is this package's own: `*`, hosts, domain suffixes and ports, not CIDR, and a scheme-bearing entry is not matched. It is documented rather than inferred from another tool's behavior.
+- An `api` path under a proxy follows redirects through this package's own loop, so it caps redirects and forwards only the allowed headers across origins, where the host's `fetch` allows more hops and drops only `Authorization`. The stricter behavior applies, and only once a proxy is configured.
 - The proxy URL is a credential: it can carry userinfo, so no report, error or tool output prints it.
 - `fetch` and `api` take a config change at different times, matching what each already does: `fetch` is resolved when the extension loads (next load), while `api` is resolved per call, with the credentials.

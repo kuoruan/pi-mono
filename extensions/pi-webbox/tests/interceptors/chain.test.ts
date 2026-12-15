@@ -13,10 +13,13 @@ import { rmSync } from "node:fs";
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { getConfigPath } from "#src/config/config.ts";
+import { getConfigPath, readConfig } from "#src/config/config.ts";
 import { createInterceptorChain } from "#src/fetch/interceptors/index.ts";
-import { createMockCtx, registerAndCapture, resultText, writeConfig } from "#test/support/index.ts";
-import { resetTransport, respondWith } from "#test/support/transport.ts";
+import { writeConfig } from "#test/support/config.ts";
+import { createMockCtx } from "#test/support/pi.ts";
+import { registerAndCapture } from "#test/support/register.ts";
+import { resultText } from "#test/support/tool-result.ts";
+import { respondWith } from "#test/support/transport.ts";
 
 import { createExecFileFake, type FakeExecFile } from "./github-fake.ts";
 
@@ -54,17 +57,16 @@ vi.mock("node:child_process", () => ({
  * @param url - The URL to fetch.
  * @returns The tool result.
  */
-function runWebFetch(url: string) {
-  const { captured } = registerAndCapture();
+async function runWebFetch(url: string) {
+  const { captured } = await registerAndCapture();
   return captured.tools
     .get("web_fetch")
-    ?.execute?.("tc", { url }, undefined as never, undefined as never, createMockCtx());
+    ?.execute?.("tc", { url }, undefined, undefined, createMockCtx());
 }
 
 const CONFIG_PATH = getConfigPath();
 
 beforeEach(() => {
-  resetTransport();
   ghAvailable = false;
   rmSync(CONFIG_PATH, { force: true });
 });
@@ -72,7 +74,7 @@ beforeEach(() => {
 describe("interceptor opt-in resolution", () => {
   const cases: Array<{
     name: string;
-    user?: boolean | { maxRepoSizeMB?: number };
+    user?: boolean | { maxRepoSize?: string };
     consumer?: boolean;
     enabled: boolean;
   }> = [
@@ -81,7 +83,7 @@ describe("interceptor opt-in resolution", () => {
     { name: "user config true enables it", user: true, enabled: true },
     {
       name: "an object form implies opt-in",
-      user: { maxRepoSizeMB: 999 },
+      user: { maxRepoSize: "999MB" },
       enabled: true,
     },
     {
@@ -96,21 +98,88 @@ describe("interceptor opt-in resolution", () => {
   it.each(cases)("$name", ({ user, consumer, enabled }) => {
     writeConfig({ interceptors: user === undefined ? undefined : { github: user } });
 
-    const chain = createInterceptorChain({ github: consumer });
+    const chain = createInterceptorChain({
+      config: readConfig().interceptors,
+      consumer: consumer === undefined ? undefined : { github: consumer },
+    });
 
-    expect(chain.github !== null).toBe(enabled);
+    const github = chain.describe().find((entry) => entry.name === "github");
+    expect(github?.enabled).toBe(enabled);
     expect(chain.interceptors.map((interceptor) => interceptor.name)).toEqual(
       enabled ? ["github"] : [],
     );
   });
 
-  it("carries the user's object options into the built interceptor", () => {
-    writeConfig({ interceptors: { github: { maxRepoSizeMB: 42, cloneTimeoutSeconds: 7 } } });
+  it("carries the user's object options into the status report", () => {
+    writeConfig({
+      interceptors: {
+        github: { maxRepoSize: "42MB", cloneTimeout: "7s" },
+      },
+    });
 
+    const chain = createInterceptorChain({ config: readConfig().interceptors });
+    const github = chain.describe().find((entry) => entry.name === "github");
+
+    expect(github).toMatchObject({
+      enabled: true,
+      options: {
+        enabled: true,
+        maxRepoSizeBytes: 42 * 1024 * 1024,
+        cloneTimeoutMs: 7000,
+      },
+    });
+  });
+
+  it("ignores removed maxRepoSizeMB and cloneTimeoutSeconds config keys", () => {
+    writeConfig({
+      interceptors: {
+        github: { maxRepoSizeMB: 42, cloneTimeoutSeconds: 7 } as never,
+      },
+    });
+
+    const chain = createInterceptorChain({ config: readConfig().interceptors });
+    const github = chain.describe().find((entry) => entry.name === "github");
+
+    expect(github).toMatchObject({
+      enabled: true,
+      options: {
+        maxRepoSizeBytes: 350 * 1024 * 1024,
+        cloneTimeoutMs: 30_000,
+      },
+    });
+  });
+
+  it("reports the disabled status with no entry or interceptor", () => {
     const chain = createInterceptorChain();
-    const options = chain.github?.resolvedOptions;
 
-    expect(options).toMatchObject({ enabled: true, maxRepoSizeMB: 42, cloneTimeoutSeconds: 7 });
+    expect(chain.describe()).toEqual([{ name: "github", enabled: false }]);
+    expect(chain.entries).toEqual([]);
+    expect(chain.interceptors).toEqual([]);
+  });
+
+  it("reads the options it is given rather than the config on disk", () => {
+    writeConfig({ interceptors: { github: true } });
+
+    const chain = createInterceptorChain({
+      config: { github: false },
+      consumer: { github: true },
+    });
+
+    expect(chain.describe()).toEqual([{ name: "github", enabled: false }]);
+    expect(chain.interceptors).toEqual([]);
+  });
+
+  it("resets every entry the chain created", () => {
+    const chain = createInterceptorChain({ config: { github: true } });
+    const entry = chain.entries[0];
+    if (!entry) throw new Error("expected the github entry");
+    const original = entry.reset!;
+    const reset = vi.fn<() => void>(original);
+    entry.reset = reset;
+
+    chain.reset();
+
+    expect(reset).toHaveBeenCalledTimes(1);
   });
 });
 

@@ -1,13 +1,11 @@
 import type {
-  ProviderCredentials,
-  ProviderRuntime,
-  SearchContext,
-  SearchProvider,
+  ProviderDefinition,
+  SearchCallContext,
   SearchResponse,
   SearchResult,
 } from "#src/catalog/types.ts";
 import { USER_AGENT } from "#src/constants.ts";
-import { VendorBackedProvider } from "#src/providers/vendor.ts";
+import { providerRequest } from "#src/providers/vendor.ts";
 import {
   childNodes,
   findAllByClass,
@@ -19,11 +17,13 @@ import {
   parseHtml,
   type HtmlDocument,
 } from "#src/support/html.ts";
-import { apiError } from "#src/support/http.ts";
+import { apiError, readResponseText } from "#src/support/http.ts";
 import { isHostWithinDomain, resolveHttpUrl } from "#src/support/url.ts";
 
 const DUCKDUCKGO_SEARCH_URL = "https://html.duckduckgo.com/html/";
 const DUCKDUCKGO_DOMAIN = "duckduckgo.com";
+const DUCKDUCKGO_PROVIDER_NAME = "duckduckgo";
+const DUCKDUCKGO_PROVIDER_LABEL = "DuckDuckGo";
 
 // Strong challenge-page markers. Text patterns are checked separately against
 // visible page text with the query removed, so a query or result that merely
@@ -42,14 +42,6 @@ const CHALLENGE_TEXT_PATTERNS = [
   "captcha",
   "unfortunately, bots use duckduckgo too",
 ] as const;
-
-export const DUCKDUCKGO_PROVIDER_META = {
-  name: "duckduckgo",
-  label: "DuckDuckGo",
-  capabilities: { search: true, fetch: false },
-  create: (creds: ProviderCredentials, runtime?: ProviderRuntime) =>
-    new DuckduckgoProvider({ headers: creds.headers?.api, proxy: runtime?.proxy }),
-} as const;
 
 function isDuckduckgoHost(hostname: string): boolean {
   return isHostWithinDomain(hostname, DUCKDUCKGO_DOMAIN);
@@ -154,25 +146,28 @@ function parseDuckduckgoResults(html: string, maxResults: number, query: string)
   return rows.slice(0, maxResults);
 }
 
-export class DuckduckgoProvider extends VendorBackedProvider implements SearchProvider {
-  readonly name = DUCKDUCKGO_PROVIDER_META.name;
-  readonly label = DUCKDUCKGO_PROVIDER_META.label;
-
-  async search(query: string, context: SearchContext): Promise<SearchResponse> {
-    const { maxResults, signal } = context;
-    const body = new URLSearchParams({ q: query, b: "" }).toString();
-    const res = await this.request(DUCKDUCKGO_SEARCH_URL, {
-      method: "POST",
-      headers: {
-        Accept: "text/html",
-        "Content-Type": "application/x-www-form-urlencoded",
-        "User-Agent": USER_AGENT,
-      },
-      body,
-      signal,
-    });
-    if (!res.ok) throw await apiError(this.label, "Search", res);
-    const html = await res.text();
-    return { results: parseDuckduckgoResults(html, maxResults, query) };
-  }
-}
+export const DUCKDUCKGO_PROVIDER_META = {
+  name: DUCKDUCKGO_PROVIDER_NAME,
+  label: DUCKDUCKGO_PROVIDER_LABEL,
+  headers: { api: true },
+  search: {
+    async run(query: string, context: SearchCallContext): Promise<SearchResponse> {
+      const { maxResults, signal } = context;
+      const request = providerRequest(context);
+      const body = new URLSearchParams({ q: query, b: "" }).toString();
+      const res = await request(DUCKDUCKGO_SEARCH_URL, {
+        method: "POST",
+        headers: {
+          Accept: "text/html",
+          "Content-Type": "application/x-www-form-urlencoded",
+          "User-Agent": USER_AGENT,
+        },
+        body,
+        signal,
+      });
+      if (!res.ok) throw await apiError(DUCKDUCKGO_PROVIDER_LABEL, "Search", res);
+      const html = await readResponseText(res, DUCKDUCKGO_PROVIDER_LABEL, "Search");
+      return { results: parseDuckduckgoResults(html, maxResults, query) };
+    },
+  },
+} as const satisfies ProviderDefinition;

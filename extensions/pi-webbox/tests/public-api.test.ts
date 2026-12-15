@@ -14,30 +14,44 @@ import { describe, expect, it } from "vitest";
 import {
   createInterceptorChain,
   defineProvider,
+  type AnswerCallContext,
   type AnswerCitation,
   type AnswerContext,
+  type AnswerOperation,
   type AnswerResponse,
-  type CustomAnswerContext,
-  type CustomFetchContext,
-  type CustomProvider,
-  type CustomSearchContext,
-  type FetchContext,
+  type BatchFetchOperation,
+  type FetchBatchCallContext,
+  type FetchBatchContext,
+  type FetchCallContext,
   type FetchFormat,
+  type FetchItemOutcome,
+  type FetchOperation,
+  type FetchPage,
   type FetchPageOptions,
   type FetchResponse,
   type GitHubInterceptor,
   type InterceptorChain,
   type PageFetcher,
   type PageRequestOptions,
+  type ProviderCallContext,
   type ProviderConnection,
   type ProviderCredentials,
+  type ProviderDefinition,
   type ProviderHeaders,
+  type ProviderOptionDeclaration,
+  type ProviderOptions,
+  type ProviderRuntime,
   type RegisterOptions,
+  type SearchCallContext,
   type SearchContext,
+  type SearchOperation,
   type SearchResponse,
   type SearchResult,
+  type SingleUrlFetchOperation,
 } from "#root/index.ts";
 import * as publicSurface from "#root/index.ts";
+
+const fetchPageDouble: FetchPage = async (url: string) => ({ text: url });
 
 describe("the package's public surface", () => {
   it("exports exactly the values an embedder or a provider module consumes", () => {
@@ -62,48 +76,100 @@ describe("the package's public surface", () => {
       apiKey: { required: true, env: ["LOCAL_SEARCH_KEY"] },
       baseUrl: { required: false, default: "https://search.internal" },
     };
+    const optionDeclaration: ProviderOptionDeclaration = {
+      env: ["LOCAL_ANSWER_MODEL"],
+      default: "local-model",
+    };
+    const providerOptions: ProviderOptions = { model: "local-model" };
     const format: FetchFormat = "markdown";
     const search: SearchResult = { title: "hit", url: "https://example.com", snippet: "text" };
     const searchResponse: SearchResponse = { results: [search] };
     const fetchResponse: FetchResponse = { text: "body", contentType: "text/plain" };
+    const runtime: ProviderRuntime = {};
 
     const baseSearch: SearchContext = { maxResults: 3 };
-    const baseFetch: FetchContext = { signal: new AbortController().signal };
-    const customSearch: CustomSearchContext = { ...baseSearch, creds: credentials };
-    const pageOptions: FetchPageOptions = { url: "https://example.com", format, headers: {} };
+    const baseFetch: FetchBatchContext = { format, signal: new AbortController().signal };
+    const searchContext: SearchCallContext = {
+      ...baseSearch,
+      creds: credentials,
+      runtime,
+      options: providerOptions,
+    };
+    const pageOptions: FetchPageOptions = { format, headers: {} };
     const requestOptions: PageRequestOptions = { signal: baseFetch.signal };
-    const customFetch: CustomFetchContext = {
+    const fetchContext: FetchBatchCallContext = {
       ...baseFetch,
       creds: credentials,
-      fetchPage: async (options?: FetchPageOptions) => ({ text: options?.url ?? "own URL" }),
+      runtime,
+      options: providerOptions,
+      fetchPage: fetchPageDouble,
+    };
+    const singleFetchContext: FetchCallContext = fetchContext;
+    const providerCallContext: ProviderCallContext = {
+      creds: credentials,
+      runtime,
+      options: providerOptions,
+    };
+    const outcome: FetchItemOutcome = {
+      ok: true,
+      url: "https://example.com",
+      response: fetchResponse,
     };
     const citation: AnswerCitation = { url: "https://example.com", title: "Example" };
     const answerResponse: AnswerResponse = { answer: "text", citations: [citation] };
     const baseAnswer: AnswerContext = { signal: baseFetch.signal };
-    const customAnswer: CustomAnswerContext = { ...baseAnswer, creds: credentials };
-    const answering: CustomProvider = defineProvider({
-      name: "answering",
-      label: "Answering",
-      async answer(_query: string, _context: CustomAnswerContext) {
+    const answerContext: AnswerCallContext = {
+      ...baseAnswer,
+      creds: credentials,
+      runtime,
+      options: providerOptions,
+    };
+    const answerOperation: AnswerOperation = {
+      async run(_query: string, _context: AnswerCallContext) {
         return answerResponse;
       },
+    };
+    const answering: ProviderDefinition = defineProvider({
+      name: "answering",
+      label: "Answering",
+      answer: answerOperation,
     });
+    const searchOperation: SearchOperation = {
+      async run(_query: string, _context: SearchCallContext) {
+        return searchResponse;
+      },
+    };
+    const batchFetchOperation: BatchFetchOperation = {
+      maxBatch: 2,
+      async runMany(urls: readonly string[], context: FetchBatchCallContext) {
+        const text = await context.fetchPage(urls[0]!);
+        return [{ ok: true as const, url: urls[0]!, response: text }];
+      },
+    };
+    const singleFetchOperation: SingleUrlFetchOperation = {
+      async run(url: string, _format: FetchFormat, context: FetchCallContext) {
+        return context.fetchPage(url);
+      },
+    };
+    const fetchOperation: FetchOperation = batchFetchOperation;
+    const singleProvider: ProviderDefinition = {
+      name: "single",
+      label: "Single",
+      fetch: singleFetchOperation,
+    };
 
     const fetcher: PageFetcher = {
       fetch: async (_url: string, _format: FetchFormat) => fetchResponse,
     };
     const chain: InterceptorChain = createInterceptorChain();
-    const github: GitHubInterceptor | null = chain.github;
-    const provider: CustomProvider = defineProvider({
+    const github: GitHubInterceptor | null = null;
+    const provider: ProviderDefinition = defineProvider({
       name: "local",
       label: "Local Search",
       connection,
-      async search(_query: string, _context: CustomSearchContext) {
-        return searchResponse;
-      },
-      async fetch(_url: string, _format: FetchFormat, context: CustomFetchContext) {
-        return context.fetchPage(pageOptions);
-      },
+      options: { model: optionDeclaration },
+      search: searchOperation,
+      fetch: batchFetchOperation,
     });
     const options: RegisterOptions = {
       interceptors: { github: false },
@@ -112,13 +178,24 @@ describe("the package's public surface", () => {
     };
 
     expect(provider.name).toBe("local");
-    expect(customSearch.creds).toBe(credentials);
-    expect(customFetch.creds.headers).toBe(headers);
+    expect(singleProvider.fetch).toBe(singleFetchOperation);
+    expect(fetchOperation).toBe(batchFetchOperation);
+    expect(answering.name).toBe("answering");
+    expect(answerOperation.run).toEqual(expect.any(Function));
+    expect(outcome.ok).toBe(true);
+    expect(pageOptions.format).toBe("markdown");
+    expect(searchContext.creds).toBe(credentials);
+    expect(answerContext.creds).toBe(credentials);
+    expect(singleFetchContext.creds.headers).toBe(headers);
+    expect(providerCallContext.runtime).toBe(runtime);
+    expect(singleFetchOperation.run).toEqual(expect.any(Function));
+    expect(batchFetchOperation.runMany).toEqual(expect.any(Function));
+    expect(provider.options).toEqual({ model: optionDeclaration });
+    expect(answerContext.options).toBe(providerOptions);
     expect(options.pageFetcher).toBe(fetcher);
     expect(options.interceptorChain).toBe(chain);
     expect(requestOptions.signal).toBe(baseFetch.signal);
-    expect(customAnswer.creds).toBe(credentials);
-    expect(answering.name).toBe("answering");
     expect(github).toBeNull();
+    expect(chain.describe()).toEqual([{ name: "github", enabled: false }]);
   });
 });

@@ -13,30 +13,15 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { getConfigPath } from "#src/config/config.ts";
 import type { SearchDetails } from "#src/tools/web-search.ts";
 
-import {
-  createMockCtx,
-  registerAndCapture,
-  type Sent,
-  useProviderServer,
-  writeConfig,
-} from "./support/index.ts";
-import { resetTransport } from "./support/transport.ts";
+import { writeConfig } from "./support/config.ts";
+import { useProviderServer } from "./support/msw.ts";
+import { createMockCtx } from "./support/pi.ts";
+import { registerAndCapture } from "./support/register.ts";
 
 const CONFIG_PATH = getConfigPath();
-const { stub: stubOn } = useProviderServer();
+const { stubJson } = useProviderServer();
 
-type Captured = ReturnType<typeof registerAndCapture>["captured"];
-
-function stubProvider(match: (url: string) => boolean, json: unknown, status = 200): Sent[] {
-  return stubOn(
-    match,
-    () =>
-      new Response(JSON.stringify(json), {
-        status,
-        headers: { "Content-Type": "application/json" },
-      }),
-  );
-}
+type Captured = Awaited<ReturnType<typeof registerAndCapture>>["captured"];
 
 /**
  * Runs `web_search` once and returns what the tool reported.
@@ -51,7 +36,7 @@ async function search(
 ): Promise<{ details: SearchDetails }> {
   const r = await captured.tools
     .get("web_search")
-    ?.execute?.("tc", args, undefined as never, undefined as never, createMockCtx());
+    ?.execute?.("tc", args, undefined, undefined, createMockCtx());
   return r as unknown as { details: SearchDetails };
 }
 
@@ -68,12 +53,11 @@ async function fetchPage(
 ): Promise<{ content: { text?: string }[] }> {
   const r = await captured.tools
     .get("web_fetch")
-    ?.execute?.("tc", args, undefined as never, undefined as never, createMockCtx());
+    ?.execute?.("tc", args, undefined, undefined, createMockCtx());
   return r as unknown as { content: { text?: string }[] };
 }
 
 beforeEach(() => {
-  resetTransport();
   rmSync(CONFIG_PATH, { force: true });
   process.env.DEEPSEEK_API_KEY = "ds-key";
   process.env.MOONSHOT_API_KEY = "kimi-key";
@@ -86,7 +70,7 @@ beforeEach(() => {
 describe("deepseek", () => {
   it("posts the query and count to the Search API and maps summary first", async () => {
     writeConfig({ provider: "deepseek" });
-    const sent = stubProvider((u) => u === "https://api.deepseek.com/v1/tools/search", {
+    const sent = stubJson((u) => u === "https://api.deepseek.com/v1/tools/search", {
       results: [
         {
           title: "DeepSeek V4",
@@ -98,7 +82,7 @@ describe("deepseek", () => {
       ],
     });
 
-    const { captured } = registerAndCapture();
+    const { captured } = await registerAndCapture();
     const r = await search(captured, { query: "deepseek v4", max_results: 3 });
 
     expect(sent[0].headers.get("Authorization")).toBe("Bearer ds-key");
@@ -115,16 +99,16 @@ describe("deepseek", () => {
 
   it("clamps count to the API's ceiling of 50", async () => {
     writeConfig({ provider: "deepseek" });
-    const sent = stubProvider(() => true, { results: [] });
-    const { captured } = registerAndCapture();
+    const sent = stubJson(() => true, { results: [] });
+    const { captured } = await registerAndCapture();
     await search(captured, { query: "x", max_results: 50 });
     expect(JSON.parse(sent[0].body)).toEqual({ query: "x", count: 10 });
   });
 
   it("wraps non-2xx as 'DeepSeek Search API error (status)'", async () => {
     writeConfig({ provider: "deepseek" });
-    stubProvider(() => true, { error: "boom" }, 500);
-    const { captured } = registerAndCapture();
+    stubJson(() => true, { error: "boom" }, 500);
+    const { captured } = await registerAndCapture();
     await expect(search(captured, { query: "x" })).rejects.toThrow(
       "DeepSeek Search API error (500)",
     );
@@ -134,14 +118,14 @@ describe("deepseek", () => {
 describe("kimi", () => {
   it("sends text_query to the regional host and maps snippet over text", async () => {
     writeConfig({ provider: "kimi" });
-    const sent = stubProvider((u) => u === "https://api.moonshot.ai/v1/tools/search", {
+    const sent = stubJson((u) => u === "https://api.moonshot.ai/v1/tools/search", {
       search_results: [
         { title: "Kimi K2", url: "https://example.com/k2", snippet: "snip", text: "body" },
         { title: "No snippet", url: "https://example.com/b", snippet: "", text: "body" },
       ],
     });
 
-    const { captured } = registerAndCapture();
+    const { captured } = await registerAndCapture();
     const r = await search(captured, { query: "kimi k2", max_results: 4 });
 
     expect(sent[0].headers.get("Authorization")).toBe("Bearer kimi-key");
@@ -155,31 +139,31 @@ describe("kimi", () => {
   it("honours a configured regional base URL", async () => {
     writeConfig({ provider: "kimi" });
     process.env.KIMI_BASE_URL = "https://api.moonshot.ai";
-    const sent = stubProvider((u) => u === "https://api.moonshot.ai/v1/tools/search", {
+    const sent = stubJson((u) => u === "https://api.moonshot.ai/v1/tools/search", {
       search_results: [],
     });
-    const { captured } = registerAndCapture();
+    const { captured } = await registerAndCapture();
     await search(captured, { query: "x" });
     expect(sent).toHaveLength(1);
   });
 
   it("clamps limit to the API's ceiling of 20", async () => {
     writeConfig({ provider: "kimi" });
-    const sent = stubProvider(() => true, { search_results: [] });
-    const { captured } = registerAndCapture();
+    const sent = stubJson(() => true, { search_results: [] });
+    const { captured } = await registerAndCapture();
     await search(captured, { query: "x", max_results: 20 });
     expect(JSON.parse(sent[0].body).limit).toBe(10);
   });
 
   it("fetches a page's Markdown and its title", async () => {
     writeConfig({ provider: "kimi" });
-    const sent = stubProvider((u) => u === "https://api.moonshot.ai/v1/tools/fetch", {
+    const sent = stubJson((u) => u === "https://api.moonshot.ai/v1/tools/fetch", {
       url: "https://example.com/a",
       markdown: "# Title\n\nbody",
       title: "Title",
     });
 
-    const { captured } = registerAndCapture();
+    const { captured } = await registerAndCapture();
     const r = await fetchPage(captured, { url: "https://example.com/a" });
 
     expect(JSON.parse(sent[0].body)).toEqual({ url: "https://example.com/a" });
@@ -188,8 +172,8 @@ describe("kimi", () => {
 
   it("reports an empty page body instead of a blank result", async () => {
     writeConfig({ provider: "kimi" });
-    stubProvider(() => true, { url: "https://example.com/a", markdown: "", title: "Title" });
-    const { captured } = registerAndCapture();
+    stubJson(() => true, { url: "https://example.com/a", markdown: "", title: "Title" });
+    const { captured } = await registerAndCapture();
     await expect(fetchPage(captured, { url: "https://example.com/a" })).rejects.toThrow(
       "Kimi Fetch API error: no content returned for https://example.com/a",
     );
@@ -199,13 +183,13 @@ describe("kimi", () => {
 describe("zai", () => {
   it("posts search_query and count, mapping link to url", async () => {
     writeConfig({ provider: "zai" });
-    const sent = stubProvider((u) => u === "https://api.z.ai/api/paas/v4/web_search", {
+    const sent = stubJson((u) => u === "https://api.z.ai/api/paas/v4/web_search", {
       search_result: [
         { title: "智谱", link: "https://example.com/z", content: "正文摘要", media: "x" },
       ],
     });
 
-    const { captured } = registerAndCapture();
+    const { captured } = await registerAndCapture();
     const r = await search(captured, { query: "智谱", max_results: 5 });
 
     expect(sent[0].headers.get("Authorization")).toBe("Bearer zai-key");
@@ -218,28 +202,28 @@ describe("zai", () => {
   it("honours the mainland base URL when it is configured", async () => {
     writeConfig({ provider: "zai" });
     process.env.ZAI_BASE_URL = "https://open.bigmodel.cn";
-    const sent = stubProvider((u) => u === "https://open.bigmodel.cn/api/paas/v4/web_search", {
+    const sent = stubJson((u) => u === "https://open.bigmodel.cn/api/paas/v4/web_search", {
       search_result: [],
     });
-    const { captured } = registerAndCapture();
+    const { captured } = await registerAndCapture();
     await search(captured, { query: "x" });
     expect(sent).toHaveLength(1);
   });
 
   it("wraps non-2xx as 'Z.AI Search API error (status)'", async () => {
     writeConfig({ provider: "zai" });
-    stubProvider(() => true, { error: "boom" }, 401);
-    const { captured } = registerAndCapture();
+    stubJson(() => true, { error: "boom" }, 401);
+    const { captured } = await registerAndCapture();
     await expect(search(captured, { query: "x" })).rejects.toThrow("Z.AI Search API error (401)");
   });
 
   it("reads a page through the Reader and returns its Markdown", async () => {
     writeConfig({ provider: "zai" });
-    const sent = stubProvider((u) => u === "https://api.z.ai/api/paas/v4/reader", {
+    const sent = stubJson((u) => u === "https://api.z.ai/api/paas/v4/reader", {
       reader_result: { title: "页面", content: "# 页面\n\n正文" },
     });
 
-    const { captured } = registerAndCapture();
+    const { captured } = await registerAndCapture();
     const r = await fetchPage(captured, { url: "https://example.com/a" });
 
     expect(JSON.parse(sent[0].body)).toEqual({
@@ -251,8 +235,8 @@ describe("zai", () => {
 
   it("reports an empty reader_result instead of a blank page", async () => {
     writeConfig({ provider: "zai" });
-    stubProvider(() => true, { reader_result: { title: "页面", content: "" } });
-    const { captured } = registerAndCapture();
+    stubJson(() => true, { reader_result: { title: "页面", content: "" } });
+    const { captured } = await registerAndCapture();
     await expect(fetchPage(captured, { url: "https://example.com/a" })).rejects.toThrow(
       "Z.AI Fetch API error: no content returned for https://example.com/a",
     );
@@ -262,7 +246,7 @@ describe("zai", () => {
 describe("baidu", () => {
   it("posts the query as a one-turn message and maps references", async () => {
     writeConfig({ provider: "baidu" });
-    const sent = stubProvider((u) => u === "https://qianfan.baidubce.com/v2/ai_search/web_search", {
+    const sent = stubJson((u) => u === "https://qianfan.baidubce.com/v2/ai_search/web_search", {
       references: [
         {
           title: "北京景点",
@@ -273,7 +257,7 @@ describe("baidu", () => {
       ],
     });
 
-    const { captured } = registerAndCapture();
+    const { captured } = await registerAndCapture();
     const r = await search(captured, { query: "北京有哪些景区", max_results: 7 });
 
     expect(sent[0].headers.get("Authorization")).toBe("Bearer baidu-key");
@@ -289,8 +273,8 @@ describe("baidu", () => {
 
   it("wraps non-2xx as 'Baidu Search API error (status)'", async () => {
     writeConfig({ provider: "baidu" });
-    stubProvider(() => true, { error: "boom" }, 500);
-    const { captured } = registerAndCapture();
+    stubJson(() => true, { error: "boom" }, 500);
+    const { captured } = await registerAndCapture();
     await expect(search(captured, { query: "x" })).rejects.toThrow("Baidu Search API error (500)");
   });
 });
@@ -298,7 +282,7 @@ describe("baidu", () => {
 describe("doubao", () => {
   it("posts PascalCase fields and maps Summary over Snippet", async () => {
     writeConfig({ provider: "doubao" });
-    const sent = stubProvider((u) => u === "https://open.feedcoopapi.com/search_api/web_search", {
+    const sent = stubJson((u) => u === "https://open.feedcoopapi.com/search_api/web_search", {
       ResponseMetadata: { RequestId: "r" },
       Result: {
         ResultCount: 2,
@@ -314,7 +298,7 @@ describe("doubao", () => {
       },
     });
 
-    const { captured } = registerAndCapture();
+    const { captured } = await registerAndCapture();
     const r = await search(captured, { query: "颐和园", max_results: 2 });
 
     expect(sent[0].headers.get("Authorization")).toBe("Bearer doubao-key");
@@ -327,16 +311,16 @@ describe("doubao", () => {
 
   it("returns no results when the API answers with a null Result", async () => {
     writeConfig({ provider: "doubao" });
-    stubProvider(() => true, { ResponseMetadata: { RequestId: "r" }, Result: null });
-    const { captured } = registerAndCapture();
+    stubJson(() => true, { ResponseMetadata: { RequestId: "r" }, Result: null });
+    const { captured } = await registerAndCapture();
     const r = await search(captured, { query: "x" });
     expect(r.details).toEqual({ query: "x", backend: "doubao", resultCount: 0 });
   });
 
   it("wraps non-2xx as 'Doubao Search API error (status)'", async () => {
     writeConfig({ provider: "doubao" });
-    stubProvider(() => true, { error: "boom" }, 429);
-    const { captured } = registerAndCapture();
+    stubJson(() => true, { error: "boom" }, 429);
+    const { captured } = await registerAndCapture();
     await expect(search(captured, { query: "x" })).rejects.toThrow("Doubao Search API error (429)");
   });
 });
@@ -344,13 +328,13 @@ describe("doubao", () => {
 describe("minimax", () => {
   it("posts query and count to the search endpoint and maps organic rows", async () => {
     writeConfig({ provider: "minimax" });
-    const sent = stubProvider((u) => u === "https://api.minimax.io/v1/coding_plan/search", {
+    const sent = stubJson((u) => u === "https://api.minimax.io/v1/coding_plan/search", {
       organic: [
         { title: "MiniMax", link: "https://example.com/mm", snippet: "摘要", date: "2026-01-01" },
       ],
     });
 
-    const { captured } = registerAndCapture();
+    const { captured } = await registerAndCapture();
     const r = await search(captured, { query: "minimax 搜索", max_results: 4 });
 
     expect(sent[0].headers.get("Authorization")).toBe("Bearer minimax-key");
@@ -362,13 +346,13 @@ describe("minimax", () => {
 
   it("trims the vendor's list to the caller's size", async () => {
     writeConfig({ provider: "minimax" });
-    stubProvider(() => true, {
+    stubJson(() => true, {
       organic: [
         { title: "a", link: "https://example.com/a", snippet: "s" },
         { title: "b", link: "https://example.com/b", snippet: "s" },
       ],
     });
-    const { captured } = registerAndCapture();
+    const { captured } = await registerAndCapture();
     const r = await search(captured, { query: "x", max_results: 1 });
     expect(r.details.results).toEqual([{ title: "a", url: "https://example.com/a", snippet: "s" }]);
   });
@@ -377,8 +361,8 @@ describe("minimax", () => {
     writeConfig({ provider: "minimax" });
     delete process.env.MINIMAX_CODE_PLAN_KEY;
     process.env.MINIMAX_API_KEY = "vendor-key";
-    const sent = stubProvider(() => true, { organic: [] });
-    const { captured } = registerAndCapture();
+    const sent = stubJson(() => true, { organic: [] });
+    const { captured } = await registerAndCapture();
     await search(captured, { query: "x" });
     expect(sent[0].headers.get("Authorization")).toBe("Bearer vendor-key");
   });
@@ -386,18 +370,18 @@ describe("minimax", () => {
   it("honours the mainland base URL when it is configured", async () => {
     writeConfig({ provider: "minimax" });
     process.env.MINIMAX_BASE_URL = "https://api.minimaxi.com";
-    const sent = stubProvider((u) => u === "https://api.minimaxi.com/v1/coding_plan/search", {
+    const sent = stubJson((u) => u === "https://api.minimaxi.com/v1/coding_plan/search", {
       organic: [],
     });
-    const { captured } = registerAndCapture();
+    const { captured } = await registerAndCapture();
     await search(captured, { query: "x" });
     expect(sent).toHaveLength(1);
   });
 
   it("wraps non-2xx as 'MiniMax Search API error (status)'", async () => {
     writeConfig({ provider: "minimax" });
-    stubProvider(() => true, { error: "boom" }, 500);
-    const { captured } = registerAndCapture();
+    stubJson(() => true, { error: "boom" }, 500);
+    const { captured } = await registerAndCapture();
     await expect(search(captured, { query: "x" })).rejects.toThrow(
       "MiniMax Search API error (500)",
     );

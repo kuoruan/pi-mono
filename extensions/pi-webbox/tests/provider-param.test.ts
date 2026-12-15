@@ -5,7 +5,7 @@
 
 import { describe, expect, it } from "vitest";
 
-import type { VisibleProviderNames } from "#src/config/instantiate.ts";
+import type { VisibleProviderNames } from "#src/runtime/prepare.ts";
 import { providerParameter } from "#src/tools/provider-param.ts";
 
 const BOUND: VisibleProviderNames = {
@@ -63,5 +63,16 @@ describe("providerParameter", () => {
     };
     expect(providerOf(visible, "web_fetch")?.description).toContain("may bill the call");
     expect(providerOf(visible, "web_search")?.description).not.toContain("bill");
+  });
+
+  it("notes that the built-in search provider is keyless while others may need a key", () => {
+    const visible: VisibleProviderNames = {
+      active: { name: "duckduckgo", source: "default" },
+      names: ["duckduckgo", "brave"],
+    };
+    const description = providerOf(visible, "web_search")?.description ?? "";
+    expect(description).toContain(
+      "The built-in `duckduckgo` provider is keyless and uses DuckDuckGo's HTML endpoint; other search providers may require an API key.",
+    );
   });
 });

@@ -6,7 +6,7 @@ Accepted.
 
 ## Context
 
-One `provider` key has to answer distinct questions: which backend serves a request, and whether a tool exists at all. A single shared answer makes a fetch-only backend unusable: it cannot become the fetch provider without also becoming the search provider, which it cannot be. It also forces every tool to exist for a user who wants only one.
+One `provider` key has to answer distinct questions: which provider serves a request, and whether a tool exists at all. A single shared answer makes a fetch-only provider unusable: it cannot become the fetch provider without also becoming the search provider, which it cannot be. It also forces every tool to exist for a user who wants only one.
 
 The plain HTTP → text pipeline needs the same treatment. Left as a dispatch branch rather than a provider, it cannot be selected, reported or delegated to.
 
@@ -28,7 +28,7 @@ Only an explicit `null` disables a slot. An absent field, an absent key, `{}` an
 
 `{ "search": null, "fetch": null }` is valid: the next load registers neither tool, and `/webbox` — registered in every configuration — is the way back.
 
-The shared-string fallback is the one place a capability gap is resolved for the user, and it exists only because a string cannot express a per-slot choice. It applies to `fetch` only: a shared name that cannot search is reported as an error on the search slot, because searching with a backend the user did not name is a worse outcome than a clear failure.
+The shared-string fallback is the one place a capability gap is resolved for the user, and it exists only because a string cannot express a per-slot choice. It applies to `fetch` only: a shared name that cannot search is reported as an error on the search slot, because searching with a provider the user did not name is a worse outcome than a clear failure.
 
 `/webbox status` reports each slot as the provider plus its source (`config`, `default`, or `fallback` with the name it fell back from), as `disabled`, or as the error. A fallback is never silent.
 
@@ -40,13 +40,13 @@ The plain-HTTP pipeline is a built-in, fetch-only provider named `http`: no `con
 
 `web_fetch`'s dispatch is therefore **interceptors → the selected provider**. Every slot that registers `web_fetch` names a provider that can fetch, so no branch has to guess between paths. A provider that implements `fetch` owns the answer: a failure, a cancellation or an empty result reaches the caller, and the host never issues another request for the same URL behind it.
 
-`ProviderMeta` carries a `capabilities: { search, fetch, answer? }` flag set, so slot resolution reads the catalog instead of constructing an adapter or inspecting credentials.
+Each `ProviderDefinition` declares its search, fetch and answer operations directly, so slot resolution reads the catalog instead of constructing an adapter or inspecting credentials.
 
 ### Calling an API and delegating the page
 
 A module runs in this process, so it already has `globalThis.fetch`. The extension injects **no HTTP client**: a wrapper would carry no policy the module could not apply itself — it adds no credentials, it is not the guarded path, it does not extract text — while owing a public contract forever. Own-API calls are the module's own `fetch`, with the call's `signal` passed along.
 
-The page pipeline is what a module cannot reasonably supply. `CustomFetchContext` carries **`fetchPage()`** for it: the host's page fetcher, taking this call's `url`, `format` and cancellation as its defaults and returning extracted text, not a `Response`. The options are the parts of a page request a module plausibly needs — `url`, `format`, and extra `headers` merged over the provider's configured `target` ones — because a module that had to reimplement HTTP for, say, a printable variant of the page would either duplicate the guard or skip it.
+The page pipeline is what a module cannot reasonably supply. `FetchCallContext` carries **`fetchPage(url, options?)`** for it: the host's page fetcher, with an explicit target URL, the call's `format` as the default, the call's cancellation and extracted text rather than a `Response`. `options` carries the parts of a page request a module plausibly needs — `format` and extra `headers` merged over the provider's configured `target` ones — because a module that had to reimplement HTTP for, say, a printable variant of the page would either duplicate the guard or skip it.
 
 Cancellation stays the call's `signal`, so a delegation cannot outlive the tool call, and the `api` headers are never among the ones it sends, so a module's own credential cannot reach a page through it. The name still says what the member does — fetch _the page_ — rather than implying a general HTTP client.
 
@@ -58,7 +58,7 @@ The page fetcher (`PageFetcher`, `fetch/page.ts`) is what the `http` provider an
 
 Registration, not visibility, is how a slot becomes a tool: `registerTool()` has no counterpart, and `setActiveTools()` is a session-wide list this extension must not rewrite for itself. `/webbox` stays registered in every configuration as the recovery entry.
 
-A tool registered at load keeps the provider bound to it in that load's session (`src/session.ts`), and the tools read the binding there. A save that keeps the tool set updates the binding in place — `web_search` is re-registered because its provider enum is part of its schema, `web_fetch` reads the new binding as it runs. A save that changes the tool set leaves the session untouched until the next load and says so: `/webbox` reports the pending set instead of pretending the change is live. Credentials are read per call either way.
+A tool registered at load keeps the provider bound to it in that load's session (`src/session.ts`), and the tools read the binding there. A save that keeps the tool set updates the binding in place and refreshes the provider enum of every registered schema-bearing tool (`web_search`, `web_fetch`, `web_answer`). A save that changes the tool set leaves the session untouched until the next load and says so: `/webbox` reports the pending set instead of pretending the change is live. Credentials are read per call either way.
 
 ## Considered options
 
@@ -70,7 +70,7 @@ A tool registered at load keeps the provider bound to it in that load's session 
 ## Consequences
 
 - `web_fetch` and `web_search` registration are independent decisions with provider / disabled / error states, not one shared scope.
-- The `web_search` `provider` parameter offers only search-capable, satisfied providers; `http` never appears there.
-- `/webbox status` prints a `search provider:` and a `fetch provider:` line, and distinguishes what is applied in the current session from what the next load will register.
+- The `web_search` `provider` parameter offers the bound provider plus other search-capable, satisfied providers; `http` never appears there.
+- `/webbox status` prints `search provider:`, `fetch provider:` and `answer provider:` lines, and distinguishes what is applied in the current session from what the next load will register.
 - A wrongly typed field is not a slot error: the union schema fails, salvage drops the whole `provider` key, and every tool comes back on its default rather than one being silently disabled. Only a legal string is resolved as a slot.
 - Strings keep their meaning: one that named a search-only provider for search and fetch fetches over `http`, and `/webbox status` says so.

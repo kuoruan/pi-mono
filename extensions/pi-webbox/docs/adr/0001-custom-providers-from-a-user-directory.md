@@ -6,7 +6,7 @@ Accepted.
 
 ## Context
 
-`pi-webbox` ships its built-in providers from a static catalog (`BUILTIN_PROVIDERS` in `src/catalog/registry.ts`). Adding one means editing the package: the adapter, its `ProviderMeta`, and the catalog entry.
+`pi-webbox` ships its built-in providers from a static catalog (`BUILTIN_PROVIDERS` in `src/catalog/registry.ts`). Adding one means editing the package: the provider definition and the catalog entry.
 
 Editing the package is the wrong answer when a provider someone wants does not exist in the catalog and cannot be expressed by pointing a built-in adapter at a compatible endpoint. The remaining options push the work onto us (write the adapter) or onto the user (write and install a whole extension to hand one object to `registerWebTools`).
 
@@ -14,9 +14,9 @@ Editing the package is the wrong answer when a provider someone wants does not e
 
 A provider may be a user-authored module in `<agent-dir>/webbox/providers/` (`~/.pi/agent/webbox/providers/`). The directory is scanned at extension load, first level only, `.ts`/`.mts`/`.js`/`.mjs`, excluding `*.d.ts`, dotfiles, `_`-prefixed files and `node_modules`, in filename order.
 
-Each module is imported with `jiti` (`moduleCache: false`) and must default-export a `CustomProvider` object (a CommonJS `module.exports = {…}` counts as the default) — a plain object, a class instance, or the result of the optional `defineProvider()` identity helper. It declares `name`, `label`, an optional `connection` and at least one of `search(query, context)` / `fetch(url, format, context)` / `answer(query, context)`: the subject first, then one context object. That form mirrors the built-in adapters, whose context carries only call parameters; a module's context extends it with what the host resolves — `creds: { apiKey?, baseUrl?, headers? }` (the header split is [0004](0004-custom-request-headers.md)'s), plus `fetchPage` for fetch.
+Each module is imported with `jiti` (`moduleCache: false`) and must default-export a `ProviderDefinition` object (a CommonJS `module.exports = {…}` counts as the default) — a plain object, a class instance, or the result of the optional `defineProvider()` identity helper. It declares `name`, `label`, an optional `connection`, optional `headers` usage, optional string `options` declarations, and at least one of a `search` operation (`{ features?, validateOptions?, run(query, context) }`), a `fetch` operation (`{ run(url, format, context) }` or `{ maxBatch, runMany(urls, context) }`, optionally with `quality`) or an `answer` operation (`{ run(query, context) }`). Built-in providers use the same `ProviderDefinition` shape. Every call context carries `creds: { apiKey?, baseUrl?, headers? }` (the header split is [0004](0004-custom-request-headers.md)'s), `runtime`, and `options` (the provider's declared string options); fetch contexts additionally carry `fetchPage`.
 
-The exported object is read once at load and its methods are called with it as receiver, so `this` and class private fields resolve, and a property read that would throw later cannot fail assembly. `CustomProvider` is a union of "search-capable", "fetch-capable" and "answer-capable", so a module with none of them is a type error as well as a rejected load.
+The loader reads and snapshots each operation's fields once under a per-file boundary and binds its functions to the exported provider object, so `this` and class private fields resolve, and a property read that would throw later cannot fail assembly. `ProviderDefinition` makes these capabilities optional, while the loader rejects a module that declares none of them.
 
 Credentials come from the same resolver as built-ins: the module declares what it needs in `connection`, and the loader resolves the declared environment variables, `apiKeys.<name>` / `baseUrls.<name>` and the declared default per call, so `/webbox status`, the picker's readiness markers and the tools cannot disagree. The declaration and its consumers are recorded in [0003](0003-providers-declare-their-connection.md).
 
@@ -33,7 +33,7 @@ A module whose `name` is already taken — by a built-in or by an earlier file �
 ## Consequences
 
 - Provider modules are trusted code with full Node privileges, in the user's own agent directory. The docs say so rather than sandboxing it; the directory sits outside Pi's extension-discovery scan, so nothing there runs except through this loader.
-- The module contract is public API: the package root exports `defineProvider` and the types a module is written in — `CustomProvider`, `CustomSearchContext`, `CustomFetchContext`, `CustomAnswerContext`, `SearchContext`, `FetchContext`, `SearchResponse`, `SearchResult`, `FetchResponse`, `FetchFormat`, `FetchPageOptions`, `AnswerCitation`, `AnswerResponse`, `AnswerContext`, `ProviderCredentials`, `ProviderHeaders` and `ProviderConnection`. The same entry exports what an embedder registers the package with (`registerWebTools`, `RegisterOptions`) and the transports those options accept; `tests/public-api.test.ts` pins these exports.
+- The module contract is public API: the package root exports `defineProvider`, `ProviderDefinition`, and the operation, context and connection types a module is written in. The same entry exports the embedder registration surface (`registerWebTools`, `RegisterOptions`), `createInterceptorChain`, and the transports those options accept; `tests/public-api.test.ts` pins these exports.
 - Edits take effect at the next load. The messages and docs promise a restart and nothing else.
 - The loader adds another source of providers, so every selection surface merges the sources without another precedence rule.
 - A reserved name keeps the config file honest: `provider: "brave"` always means the built-in, so changing which implementation runs means writing a different name there.

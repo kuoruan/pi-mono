@@ -3,24 +3,19 @@ import { beforeEach, describe, expect, it } from "vitest";
 
 import type { BatchSearchDetails, SearchDetails } from "#src/tools/web-search.ts";
 
-import {
-  createMockCtx,
-  registerAndCapture,
-  resultText,
-  useProviderServer,
-  writeConfig,
-} from "./support/index.ts";
-import type { Sent } from "./support/msw.ts";
-import { resetTransport } from "./support/transport.ts";
+import { writeConfig } from "./support/config.ts";
+import { type Sent, useProviderServer } from "./support/msw.ts";
+import { createMockCtx } from "./support/pi.ts";
+import { registerAndCapture } from "./support/register.ts";
+import { resultText } from "./support/tool-result.ts";
 
 const { stub } = useProviderServer();
 
-function searchTool(captured: ReturnType<typeof registerAndCapture>["captured"]) {
+function searchTool(captured: Awaited<ReturnType<typeof registerAndCapture>>["captured"]) {
   return captured.tools.get("web_search");
 }
 
 beforeEach(() => {
-  resetTransport();
   delete process.env.BRAVE_SEARCH_API_KEY;
   delete process.env.EXA_API_KEY;
 });
@@ -75,12 +70,12 @@ describe("web_search provider-chain fallback", () => {
     writeConfig({ provider: { search: ["brave", "exa"] } });
     const braveSent = stubBrave(braveResults);
     const exaSent = stubExa(exaResults);
-    const { captured } = registerAndCapture();
+    const { captured } = await registerAndCapture();
     const result = await searchTool(captured)?.execute?.(
       "tc",
       { query: "pi" },
-      undefined as never,
-      undefined as never,
+      undefined,
+      undefined,
       createMockCtx(),
     );
     const details = result?.details as SearchDetails;
@@ -99,12 +94,12 @@ describe("web_search provider-chain fallback", () => {
     writeConfig({ provider: { search: ["brave", "exa"] } });
     const braveSent = stubBrave(() => new Response("quota exceeded", { status: 429 }));
     const exaSent = stubExa(exaResults);
-    const { captured } = registerAndCapture();
+    const { captured } = await registerAndCapture();
     const result = await searchTool(captured)?.execute?.(
       "tc",
       { query: "pi" },
-      undefined as never,
-      undefined as never,
+      undefined,
+      undefined,
       createMockCtx(),
     );
     const details = result?.details as SearchDetails;
@@ -130,12 +125,12 @@ describe("web_search provider-chain fallback", () => {
     writeConfig({ provider: { search: ["brave", "exa"] } });
     stubBrave(() => HttpResponse.json({ web: { results: [] } }));
     const exaSent = stubExa(exaResults);
-    const { captured } = registerAndCapture();
+    const { captured } = await registerAndCapture();
     const result = await searchTool(captured)?.execute?.(
       "tc",
       { query: "none" },
-      undefined as never,
-      undefined as never,
+      undefined,
+      undefined,
       createMockCtx(),
     );
     const details = result?.details as SearchDetails;
@@ -150,15 +145,9 @@ describe("web_search provider-chain fallback", () => {
     writeConfig({ provider: { search: ["brave", "exa"] } });
     stubBrave(() => new Response("down", { status: 503 }));
     stubExa(() => new Response("down", { status: 503 }));
-    const { captured } = registerAndCapture();
+    const { captured } = await registerAndCapture();
     await expect(
-      searchTool(captured)?.execute?.(
-        "tc",
-        { query: "pi" },
-        undefined as never,
-        undefined as never,
-        createMockCtx(),
-      ),
+      searchTool(captured)?.execute?.("tc", { query: "pi" }, undefined, undefined, createMockCtx()),
     ).rejects.toThrow(
       /All search providers failed for "pi".*brave \(retryable-http\).*exa \(retryable-http\)/s,
     );
@@ -169,15 +158,9 @@ describe("web_search provider-chain fallback", () => {
     writeConfig({ provider: { search: ["brave", "exa"] } });
     stubBrave(() => new Response("unauthorized", { status: 401 }));
     const exaSent = stubExa(exaResults);
-    const { captured } = registerAndCapture();
+    const { captured } = await registerAndCapture();
     await expect(
-      searchTool(captured)?.execute?.(
-        "tc",
-        { query: "pi" },
-        undefined as never,
-        undefined as never,
-        createMockCtx(),
-      ),
+      searchTool(captured)?.execute?.("tc", { query: "pi" }, undefined, undefined, createMockCtx()),
     ).rejects.toThrow(/Brave Search API error \(401\)/);
     expect(exaSent).toHaveLength(0);
   });
@@ -187,13 +170,13 @@ describe("web_search provider-chain fallback", () => {
     writeConfig({ provider: { search: ["brave", "exa"] } });
     stubBrave(() => new Response("quota exceeded", { status: 429 }));
     const exaSent = stubExa(exaResults);
-    const { captured } = registerAndCapture();
+    const { captured } = await registerAndCapture();
     await expect(
       searchTool(captured)?.execute?.(
         "tc",
         { query: "pi", provider: "brave" },
-        undefined as never,
-        undefined as never,
+        undefined,
+        undefined,
         createMockCtx(),
       ),
     ).rejects.toThrow(/Brave Search API error \(429\)/);
@@ -204,16 +187,14 @@ describe("web_search provider-chain fallback", () => {
     setKeys();
     writeConfig({ provider: { search: ["brave", "duckduckgo"] } });
     const braveSent = stubBrave(braveResults);
-    const { captured } = registerAndCapture();
-    await expect(
-      searchTool(captured)?.execute?.(
-        "tc",
-        { query: "pi", recency: "week" },
-        undefined as never,
-        undefined as never,
-        createMockCtx(),
-      ),
-    ).rejects.toThrow(/Provider "duckduckgo" does not support recency filtering/);
+    const { captured } = await registerAndCapture();
+    const error = await searchTool(captured)
+      ?.execute?.("tc", { query: "pi", recency: "week" }, undefined, undefined, createMockCtx())
+      .catch((caught: unknown) => caught);
+    expect(error).toMatchObject({ category: "invalid-request" });
+    expect((error as Error).message).toMatch(
+      /Provider "duckduckgo" does not support recency filtering/,
+    );
     expect(braveSent).toHaveLength(0);
   });
 
@@ -224,15 +205,16 @@ describe("web_search provider-chain fallback", () => {
       query === "second" ? new Response("quota exceeded", { status: 429 }) : braveResults(query),
     );
     const exaSent = stubExa(exaResults);
-    const { captured } = registerAndCapture();
+    const { captured } = await registerAndCapture();
     const result = await searchTool(captured)?.execute?.(
       "tc",
       { queries: ["first", "second"] },
-      undefined as never,
-      undefined as never,
+      undefined,
+      undefined,
       createMockCtx(),
     );
     const details = result?.details as BatchSearchDetails;
+    expect(details.backend).toBeUndefined();
     expect(details.queries.map((entry) => entry.backend)).toEqual(["brave", "exa"]);
     expect(details.queries[0]).toMatchObject({ fallbackUsed: false });
     expect(details.queries[1]).toMatchObject({
@@ -245,5 +227,21 @@ describe("web_search provider-chain fallback", () => {
     expect(resultText(result)).toContain("**Search fallback:**");
     expect(resultText(result)).toContain("exa second");
     expect(exaSent).toHaveLength(1);
+  });
+
+  it("does not fall back when SearXNG rejects with a non-retryable status", async () => {
+    process.env.EXA_API_KEY = "exa-key";
+    writeConfig({ provider: { search: ["searxng", "exa"] } });
+    stub(
+      (url) => url.includes("format=json"),
+      () => new Response("forbidden", { status: 403 }),
+    );
+    const exaSent = stubExa(exaResults);
+    const { captured } = await registerAndCapture();
+
+    await expect(
+      searchTool(captured)?.execute?.("tc", { query: "pi" }, undefined, undefined, createMockCtx()),
+    ).rejects.toThrow(/SearXNG Search API error \(403\)/);
+    expect(exaSent).toHaveLength(0);
   });
 });

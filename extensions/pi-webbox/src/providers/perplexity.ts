@@ -1,29 +1,11 @@
-import type {
-  ProviderCredentials,
-  ProviderRuntime,
-  SearchContext,
-  SearchProvider,
-  SearchResponse,
-  SearchResult,
-} from "#src/catalog/types.ts";
-import { toSearchResults, VendorBackedProvider } from "#src/providers/vendor.ts";
+import type { ProviderDefinition, SearchCallContext, SearchResponse } from "#src/catalog/types.ts";
+import { providerApiKey, providerRequest, toSearchResults } from "#src/providers/vendor.ts";
 import { readApiJson } from "#src/support/http.ts";
 
 const PERPLEXITY_API_URL = "https://api.perplexity.ai/search";
 const PERPLEXITY_API_KEY_ENV_VAR = "PERPLEXITY_API_KEY";
-export const PERPLEXITY_PROVIDER_META = {
-  name: "perplexity",
-  label: "Perplexity",
-  capabilities: { search: true, fetch: false },
-  connection: { apiKey: { required: true, env: [PERPLEXITY_API_KEY_ENV_VAR] } },
-  create: (creds: ProviderCredentials, runtime?: ProviderRuntime) =>
-    new PerplexityProvider({
-      apiKey: creds.apiKey,
-      headers: creds.headers?.api,
-      proxy: runtime?.proxy,
-    }),
-} as const;
-
+const PERPLEXITY_PROVIDER_NAME = "perplexity";
+const PERPLEXITY_PROVIDER_LABEL = "Perplexity";
 interface PerplexityRawResult {
   title?: string;
   url?: string;
@@ -38,30 +20,57 @@ interface PerplexityRawResponse {
   server_time?: string | null;
 }
 
-function normalizePerplexityResults(results: PerplexityRawResult[]): SearchResult[] {
-  return toSearchResults(results, (r) => ({ title: r.title, url: r.url, snippet: r.snippet }));
-}
+export const PERPLEXITY_PROVIDER_META = {
+  name: PERPLEXITY_PROVIDER_NAME,
+  label: PERPLEXITY_PROVIDER_LABEL,
+  connection: { apiKey: { required: true, env: [PERPLEXITY_API_KEY_ENV_VAR] } },
+  headers: { api: true },
+  search: {
+    features: {
+      recency: true,
+      includeDomains: true,
+      excludeDomains: true,
+      language: true,
+      region: true,
+    },
+    async run(query: string, context: SearchCallContext): Promise<SearchResponse> {
+      const { maxResults, signal, recency, includeDomains, excludeDomains, language, region } =
+        context;
+      const apiKey = providerApiKey(context);
+      const request = providerRequest(context);
+      const domainFilter = [
+        ...(includeDomains ?? []),
+        ...(excludeDomains ?? []).map((domain) => `-${domain}`),
+      ];
+      const res = await request(PERPLEXITY_API_URL, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${apiKey}`,
+        },
+        body: JSON.stringify({
+          query,
+          max_results: maxResults,
+          ...(recency ? { search_recency_filter: recency } : {}),
+          ...(domainFilter.length ? { search_domain_filter: domainFilter } : {}),
+          ...(language ? { search_language_filter: [language] } : {}),
+          ...(region ? { country: region } : {}),
+        }),
+        signal,
+      });
 
-export class PerplexityProvider extends VendorBackedProvider implements SearchProvider {
-  readonly name = PERPLEXITY_PROVIDER_META.name;
-  readonly label = PERPLEXITY_PROVIDER_META.label;
-
-  async search(query: string, context: SearchContext): Promise<SearchResponse> {
-    const { maxResults, signal } = context;
-    const res = await this.request(PERPLEXITY_API_URL, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${this.apiKey}`,
-      },
-      body: JSON.stringify({
-        query,
-        max_results: maxResults,
-      }),
-      signal,
-    });
-
-    const raw = await readApiJson<PerplexityRawResponse>(res, this.label, "Search");
-    return { results: normalizePerplexityResults(raw.results ?? []) };
-  }
-}
+      const raw = await readApiJson<PerplexityRawResponse>(
+        res,
+        PERPLEXITY_PROVIDER_LABEL,
+        "Search",
+      );
+      return {
+        results: toSearchResults(raw.results ?? [], (r) => ({
+          title: r.title,
+          url: r.url,
+          snippet: r.snippet,
+        })),
+      };
+    },
+  },
+} as const satisfies ProviderDefinition;

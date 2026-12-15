@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { verifyShipManifest } from "./support/index.ts";
+import { verifyShipManifest } from "./support/manifest.ts";
 
 describe("publish manifest", () => {
   it("`package.json` `files` array covers every production .ts module across the tree", () => {

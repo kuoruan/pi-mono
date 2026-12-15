@@ -22,9 +22,9 @@ export function parseUrl(value: string): URL | undefined {
 }
 
 /**
- * The host of a URL — `host:port` as written — or `undefined` when it is not
- * one. For display: two results with one title are told apart by where they
- * point.
+ * The host of a URL — `host:port` as `URL` reports it — or `undefined` when the
+ * URL does not parse or has no host. For display: two results with the same
+ * title are told apart by where they point.
  *
  * @param value - A URL as written, not yet validated.
  * @returns Its host, when `URL` can parse it and it has one.
@@ -69,7 +69,7 @@ export function normalizeHostname(hostname: string): string {
  * @param url - The configured base URL.
  * @returns The same URL without its trailing slashes.
  */
-export function stripTrailingSlashes(url: string): string {
+function stripTrailingSlashes(url: string): string {
   return url.replace(/\/+$/, "");
 }
 

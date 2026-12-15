@@ -3,7 +3,7 @@
  * decision (ADR 0002), and nothing else.
  *
  * A slot answers one question: is this tool registered, and by which provider.
- * Credentials are `credentials.ts`, adapter construction is `instantiate.ts`,
+ * Resolution is `provider-resolution.ts`, call preparation is `runtime/prepare.ts`,
  * and the `/webbox status` report is `status.ts`. Nothing here reads the environment:
  * selecting a provider never depends on whether its key happens to be set.
  */
@@ -140,46 +140,99 @@ export function resolveSlot(
   config: WebToolsConfig,
   tool: ProviderTool,
 ): SlotResolution {
-  const defaultSlot = (): SlotResolution =>
-    tool === "answer"
-      ? { kind: "disabled", reason: "unset" }
-      : { kind: "provider", provider: { name: DEFAULT_PROVIDER_NAMES[tool], source: "default" } };
-
   const input = slotInput(config, tool);
   if (input.form === "shared") {
-    if (!SHARED_FORM_TOOLS.includes(tool)) return { kind: "disabled", reason: "unset" };
-    const shared = input.name;
-    if (!shared) return defaultSlot();
-    const meta = findProvider(catalog, shared);
-    if (!meta) return { kind: "invalid", problem: `Unknown provider: "${shared}"` };
-    if (meta.capabilities[tool]) {
-      return { kind: "provider", provider: { name: shared, source: "config" } };
-    }
-    if (tool === "fetch") {
-      return {
-        kind: "provider",
-        provider: {
-          name: DEFAULT_PROVIDER_NAMES.fetch,
-          source: "fallback",
-          fallbackFrom: shared,
-        },
-      };
-    }
-    return { kind: "invalid", problem: `Provider "${shared}" cannot search` };
+    return resolveSharedSlot(catalog, tool, input.name);
   }
+  return resolveSlotValue(catalog, tool, input.value);
+}
 
-  const value = input.value;
+/**
+ * The slot a tool gets when nothing names a provider for it.
+ *
+ * @param tool - The slot to resolve.
+ * @returns The default slot resolution.
+ */
+function defaultSlot(tool: ProviderTool): SlotResolution {
+  return tool === "answer"
+    ? { kind: "disabled", reason: "unset" }
+    : { kind: "provider", provider: { name: DEFAULT_PROVIDER_NAMES[tool], source: "default" } };
+}
+
+/**
+ * Resolves a slot whose input came from the shared `provider: "<name>"` form.
+ *
+ * @param catalog - The providers this session loaded.
+ * @param tool - The slot to resolve.
+ * @param shared - The configured shared provider name.
+ * @returns The slot resolution, including any fetch fallback.
+ */
+function resolveSharedSlot(
+  catalog: ProviderCatalog,
+  tool: ProviderTool,
+  shared: string,
+): SlotResolution {
+  if (!SHARED_FORM_TOOLS.includes(tool)) return { kind: "disabled", reason: "unset" };
+  if (!shared) return defaultSlot(tool);
+  const meta = findProvider(catalog, shared);
+  if (!meta) return { kind: "invalid", problem: `Unknown provider: "${shared}"` };
+  if (meta[tool]) {
+    return { kind: "provider", provider: { name: shared, source: "config" } };
+  }
+  if (tool === "fetch") {
+    return {
+      kind: "provider",
+      provider: {
+        name: DEFAULT_PROVIDER_NAMES.fetch,
+        source: "fallback",
+        fallbackFrom: shared,
+      },
+    };
+  }
+  return { kind: "invalid", problem: `Provider "${shared}" cannot search` };
+}
+
+/**
+ * Resolves this slot's own value from the object form: disabled, default, list,
+ * or name.
+ *
+ * @param catalog - The providers this session loaded.
+ * @param tool - The slot to resolve.
+ * @param value - The configured slot value.
+ * @returns The slot resolution for that value.
+ */
+function resolveSlotValue(
+  catalog: ProviderCatalog,
+  tool: ProviderTool,
+  value: string | string[] | null | undefined,
+): SlotResolution {
   if (value === null) return { kind: "disabled", reason: "null" };
-  if (value === undefined) return defaultSlot();
+  if (value === undefined) return defaultSlot(tool);
   if (Array.isArray(value)) {
-    if (tool === "answer")
+    if (tool === "answer") {
       return { kind: "invalid", problem: "Provider list is not supported for answer" };
+    }
     return resolveProviderList(catalog, tool, value);
   }
+  return resolveNamedSlot(catalog, tool, value);
+}
 
+/**
+ * Resolves a single configured provider name for one slot.
+ *
+ * @param catalog - The providers this session loaded.
+ * @param tool - The slot to resolve.
+ * @param value - The configured provider name.
+ * @returns The resolved provider, or why the name cannot serve the slot.
+ */
+function resolveNamedSlot(
+  catalog: ProviderCatalog,
+  tool: ProviderTool,
+  value: string,
+): SlotResolution {
   const meta = findProvider(catalog, value);
   if (!meta) return { kind: "invalid", problem: `Unknown provider: "${value}"` };
-  if (!meta.capabilities[tool]) {
+  if (!meta[tool]) {
     return { kind: "invalid", problem: `Provider "${value}" cannot ${tool}` };
   }
   return { kind: "provider", provider: { name: value, source: "config" } };
@@ -216,16 +269,19 @@ function resolveProviderList(
     }
     const meta = findProvider(catalog, name);
     if (!meta) return { kind: "invalid", problem: `Unknown provider: "${name}"` };
-    if (!meta.capabilities[tool]) {
+    if (!meta[tool]) {
       return { kind: "invalid", problem: `Provider "${name}" cannot ${tool}` };
     }
     names.push(name);
   }
   const [name, ...fallbacks] = names;
+  if (name === undefined) {
+    return { kind: "invalid", problem: "Provider list must contain at least one provider" };
+  }
   return {
     kind: "provider",
     provider: {
-      name: name as string,
+      name,
       source: "config",
       ...(fallbacks.length > 0 ? { fallbacks } : {}),
     },

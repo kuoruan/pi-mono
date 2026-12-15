@@ -1,19 +1,21 @@
 /**
  * Provider registry contract — the facts every other surface derives from.
  *
- * These pin what the built-in catalog promises: which providers exist, in what
- * order, what each one advertises, and that the public
- * `buildProvider(CATALOG, name, creds)` keeps producing the matching adapter.
- * They are deliberately independent of the production catalog's array (names
- * and order are written out here), so a reordering or a missing entry fails
- * instead of being blessed by iterating the same list twice.
+ * These pin what the built-in catalog promises: which providers exist, in what order, what each one
+ * advertises, and that `prepareProvider` keeps producing the matching operation. They are
+ * deliberately independent of the production catalog's array (names and order are written out
+ * here), so a reordering or a missing entry fails instead of being blessed by iterating the same
+ * list twice.
  */
 
 import { describe, expect, it } from "vitest";
 
-import { loadProviderModules } from "#src/catalog/custom.ts";
-import { BUILTIN_PROVIDERS, buildProvider } from "#src/catalog/registry.ts";
+import { createSearchCallContext } from "#src/catalog/context.ts";
+import { loadProviderModules } from "#src/catalog/module-loader.ts";
+import { BUILTIN_PROVIDERS } from "#src/catalog/registry.ts";
+import { isBatchFetchOperation } from "#src/catalog/types.ts";
 import { baseUrlDeclarationFor, baseUrlScopes } from "#src/config/base-urls.ts";
+import type { WebToolsConfig } from "#src/config/schema.ts";
 import { FASTCRW_DEFAULT_URL } from "#src/providers/fastcrw.ts";
 import { FIRECRAWL_DEFAULT_URL } from "#src/providers/firecrawl.ts";
 import { JINA_DEFAULT_READER_URL, JINA_DEFAULT_SEARCH_URL } from "#src/providers/jina.ts";
@@ -22,9 +24,25 @@ import { MINIMAX_DEFAULT_URL } from "#src/providers/minimax.ts";
 import { OLLAMA_DEFAULT_URL } from "#src/providers/ollama.ts";
 import { SEARXNG_DEFAULT_URL } from "#src/providers/searxng.ts";
 import { ZAI_DEFAULT_URL } from "#src/providers/zai.ts";
-import { useProviderServer } from "#test/support/msw.ts";
+import { prepareProvider } from "#src/runtime/prepare.ts";
 
-const CATALOG = loadProviderModules({ builtin: BUILTIN_PROVIDERS });
+import { useProviderServer } from "./support/msw.ts";
+
+const CATALOG = await loadProviderModules({ builtin: BUILTIN_PROVIDERS });
+
+const ALL_KEYS_CONFIG: WebToolsConfig = {
+  apiKeys: Object.fromEntries(BUILTIN_PROVIDERS.map((meta) => [meta.name, "k"])),
+};
+
+function credentialsConfig(
+  name: string,
+  creds: { apiKey?: string; baseUrl?: string },
+): WebToolsConfig {
+  const config: WebToolsConfig = {};
+  if (creds.apiKey !== undefined) config.apiKeys = { [name]: creds.apiKey };
+  if (creds.baseUrl !== undefined) config.baseUrls = { [name]: creds.baseUrl };
+  return config;
+}
 
 // Provider adapters call the global `fetch`, which msw intercepts here.
 const { stub } = useProviderServer();
@@ -128,6 +146,18 @@ describe("BUILTIN_PROVIDERS — the built-in catalog", () => {
     ]);
   });
 
+  it("declares the answer model options and their environment variables", () => {
+    const options = Object.fromEntries(
+      BUILTIN_PROVIDERS.flatMap((provider) =>
+        provider.options ? [[provider.name, provider.options]] : [],
+      ),
+    );
+    expect(options).toEqual({
+      grok: { model: { env: ["XAI_ANSWER_MODEL"], default: "grok-4.7" } },
+      gemini: { model: { env: ["GEMINI_ANSWER_MODEL"], default: "gemini-4-hydrogen" } },
+    });
+  });
+
   it("keeps youcom's YDC_API_KEY fallback in the declared env order", () => {
     const youcom = BUILTIN_PROVIDERS.find((p) => p.name === "youcom");
     expect(youcom?.connection?.apiKey?.env).toEqual(["YOUCOM_API_KEY", "YDC_API_KEY"]);
@@ -172,7 +202,7 @@ describe("BUILTIN_PROVIDERS — the built-in catalog", () => {
   });
 });
 
-describe("buildProvider — the public construction seam", () => {
+describe("prepareProvider — the public construction seam", () => {
   const CREDS = { apiKey: "test-key", baseUrl: "http://selfhosted.test:9999" };
 
   // Written out per provider: the endpoint its adapter must actually issue the
@@ -225,11 +255,21 @@ describe("buildProvider — the public construction seam", () => {
             status: 200,
           }),
       );
-      const provider = buildProvider(CATALOG, name, CREDS);
+      const prepared = prepareProvider(CATALOG, credentialsConfig(name, CREDS), {
+        tool: "search",
+        bound: name,
+      });
 
-      expect(provider.name).toBe(name);
-      if (!("search" in provider)) throw new Error(`${name} must expose search()`);
-      await provider.search("q", { maxResults: 5 });
+      expect(prepared.providerName).toBe(name);
+      expect(prepared.definition.name).toBe(name);
+      await prepared.operation.run(
+        "q",
+        createSearchCallContext({
+          maxResults: 5,
+          creds: prepared.creds,
+          runtime: prepared.runtime,
+        }),
+      );
 
       expect(sent).toHaveLength(1);
       const url = new URL(sent[0].url);
@@ -238,12 +278,41 @@ describe("buildProvider — the public construction seam", () => {
   );
 
   it("throws the same shape for an unknown name", () => {
-    expect(() => buildProvider(CATALOG, "bogus", CREDS)).toThrow('Unknown provider: "bogus"');
+    expect(() =>
+      prepareProvider(CATALOG, credentialsConfig("bogus", CREDS), {
+        tool: "search",
+        bound: "bogus",
+      }),
+    ).toThrow('Unknown provider: "bogus"');
   });
 
-  it("tolerates absent credentials (the adapter reports the missing key later)", () => {
+  it("refuses absent credentials up front only when a declaration requires them", () => {
+    const prepared: string[] = [];
+    const refused: Array<{ name: string; message: string }> = [];
     for (const meta of BUILTIN_PROVIDERS) {
-      expect(() => buildProvider(CATALOG, meta.name, {})).not.toThrow();
+      try {
+        if (meta.search) {
+          prepared.push(
+            prepareProvider(CATALOG, {}, { tool: "search", bound: meta.name }).providerName,
+          );
+        } else if (meta.fetch) {
+          prepared.push(
+            prepareProvider(CATALOG, {}, { tool: "fetch", bound: meta.name }).providerName,
+          );
+        } else {
+          prepared.push(
+            prepareProvider(CATALOG, {}, { tool: "answer", bound: meta.name }).providerName,
+          );
+        }
+      } catch (error) {
+        refused.push({ name: meta.name, message: (error as Error).message });
+      }
+    }
+    expect(prepared).toEqual(["duckduckgo", "searxng", "ollama", "http"]);
+    expect(refused).toHaveLength(BUILTIN_PROVIDERS.length - prepared.length);
+    for (const entry of refused) {
+      expect(entry.message).toMatch(new RegExp(`^Provider "${entry.name}" needs `));
+      expect(entry.message).toContain("Run /webbox config to configure it.");
     }
   });
 });
@@ -272,49 +341,94 @@ describe("capability — declared metadata and the adapter agree", () => {
   // The providers whose endpoint is a grounded answer rather than result rows.
   const ANSWER_CAPABLE = ["grok", "gemini"];
 
-  it("exposes fetch() exactly where the metadata declares it", () => {
-    for (const meta of BUILTIN_PROVIDERS) {
-      const provider = buildProvider(CATALOG, meta.name, { apiKey: "k" });
-      const available = FETCH_CAPABLE.includes(meta.name);
-      expect({
+  it("prepares fetch exactly where the metadata declares it, with batch vs single shape", () => {
+    const observed = BUILTIN_PROVIDERS.map((meta) => {
+      let actual: string;
+      try {
+        const { operation } = prepareProvider(CATALOG, ALL_KEYS_CONFIG, {
+          tool: "fetch",
+          bound: meta.name,
+        });
+        actual = isBatchFetchOperation(operation) ? "batch" : "single";
+      } catch (error) {
+        actual = error instanceof Error ? error.message : String(error);
+      }
+      return { name: meta.name, declared: meta.fetch !== undefined, actual };
+    });
+    expect(observed).toEqual(
+      BUILTIN_PROVIDERS.map((meta) => ({
         name: meta.name,
-        declared: meta.capabilities.fetch,
-        actual: "fetch" in provider,
-      }).toEqual({
-        name: meta.name,
-        declared: available,
-        actual: available,
-      });
-    }
+        declared: FETCH_CAPABLE.includes(meta.name),
+        actual: FETCH_CAPABLE.includes(meta.name)
+          ? meta.name === "tavily"
+            ? "batch"
+            : "single"
+          : `Provider "${meta.name}" cannot fetch`,
+      })),
+    );
+  });
+
+  it("sets maxBatch from the operation, defaulting single-URL fetches to 1", () => {
+    expect(
+      prepareProvider(CATALOG, ALL_KEYS_CONFIG, { tool: "fetch", bound: "tavily" }).maxBatch,
+    ).toBe(20);
+    expect(
+      prepareProvider(CATALOG, ALL_KEYS_CONFIG, { tool: "fetch", bound: "http" }).maxBatch,
+    ).toBe(1);
   });
 
   it("declares search exactly where the adapter implements it", () => {
-    const declared = BUILTIN_PROVIDERS.filter((meta) => meta.capabilities.search).map(
+    const declared = BUILTIN_PROVIDERS.filter((meta) => meta.search !== undefined).map(
       (meta) => meta.name,
     );
     // Every provider except the fetch-only and answer-only providers.
     expect(declared).toEqual(
       EXPECTED_ORDER.filter((name) => name !== "http" && !ANSWER_CAPABLE.includes(name)),
     );
-    for (const meta of BUILTIN_PROVIDERS) {
-      const provider = buildProvider(CATALOG, meta.name, { apiKey: "k" });
-      expect("search" in provider).toBe(meta.capabilities.search);
-    }
+    const observed = BUILTIN_PROVIDERS.map((meta) => {
+      try {
+        const { operation } = prepareProvider(CATALOG, ALL_KEYS_CONFIG, {
+          tool: "search",
+          bound: meta.name,
+        });
+        return { name: meta.name, actual: operation ? "search" : "missing" };
+      } catch (error) {
+        return {
+          name: meta.name,
+          actual: error instanceof Error ? error.message : String(error),
+        };
+      }
+    });
+    expect(observed).toEqual(
+      BUILTIN_PROVIDERS.map((meta) => ({
+        name: meta.name,
+        actual: meta.search ? "search" : `Provider "${meta.name}" cannot search`,
+      })),
+    );
   });
 
   it("exposes answer() exactly where the metadata declares it", () => {
-    for (const meta of BUILTIN_PROVIDERS) {
-      const provider = buildProvider(CATALOG, meta.name, { apiKey: "k" });
-      const available = ANSWER_CAPABLE.includes(meta.name);
-      expect({
+    const observed = BUILTIN_PROVIDERS.map((meta) => {
+      let actual: string;
+      try {
+        const { operation } = prepareProvider(CATALOG, ALL_KEYS_CONFIG, {
+          tool: "answer",
+          bound: meta.name,
+        });
+        actual = operation ? "answer" : "missing";
+      } catch (error) {
+        actual = error instanceof Error ? error.message : String(error);
+      }
+      return { name: meta.name, declared: meta.answer !== undefined, actual };
+    });
+    expect(observed).toEqual(
+      BUILTIN_PROVIDERS.map((meta) => ({
         name: meta.name,
-        declared: meta.capabilities.answer ?? false,
-        actual: "answer" in provider,
-      }).toEqual({
-        name: meta.name,
-        declared: available,
-        actual: available,
-      });
-    }
+        declared: ANSWER_CAPABLE.includes(meta.name),
+        actual: ANSWER_CAPABLE.includes(meta.name)
+          ? "answer"
+          : `Provider "${meta.name}" cannot answer`,
+      })),
+    );
   });
 });

@@ -17,6 +17,7 @@ import type { PageFetcher } from "#src/catalog/types.ts";
 import { createPageFetcher } from "#src/fetch/page.ts";
 import type { FetchTransportInit, TransportResponse } from "#src/fetch/transport.ts";
 import type { ResolveHost } from "#src/fetch/url-guard.ts";
+import { FetchError } from "#src/support/errors.ts";
 
 /** One recorded request. */
 export interface TransportCall {
@@ -34,9 +35,6 @@ const queue: Reply[] = [];
 
 /** Every request the port received, in order. */
 export const transportCalls: TransportCall[] = [];
-
-// The routing callers make: record the hop, then hand back the queued answer.
-const fallback = (): Response => new Response("no response queued", { status: 500 });
 
 /** Every request released through `dispose`, in order. */
 export const disposedCalls: TransportCall[] = [];
@@ -61,7 +59,8 @@ export async function requestTransport(
   transportCalls.push(call);
   // Faithful to the real port: an abort rejects instead of answering.
   if (init.signal?.aborted) throw new DOMException("This operation was aborted", "AbortError");
-  const next = queue.shift() ?? fallback;
+  const next = queue.shift();
+  if (!next) throw new FetchError("invalid-request", `Unexpected transport request: ${call.url}`);
   const response = typeof next === "function" ? next(call) : next;
   let released = false;
   return {
@@ -99,12 +98,22 @@ export function resetTransport(): void {
  */
 export const publicResolveHost: ResolveHost = async () => ["93.184.216.34"];
 
+/** Options for a stubbed page fetcher. */
+export interface TestPageFetcherOptions {
+  /** Optional download limit for the fetcher. */
+  maxDownloadSize?: number;
+}
+
 /**
  * A page fetcher over the stubbed ports.
  *
- * @param resolveHost - The resolver to use; one public address by default.
+ * @param options - Fetch limits to apply to the stubbed fetcher.
  * @returns A fetcher whose requests land in `transportCalls`.
  */
-export function createTestPageFetcher(resolveHost: ResolveHost = publicResolveHost): PageFetcher {
-  return createPageFetcher({ request: requestTransport, resolveHost });
+export function createTestPageFetcher(options: TestPageFetcherOptions = {}): PageFetcher {
+  return createPageFetcher({
+    request: requestTransport,
+    resolveHost: publicResolveHost,
+    maxDownloadSize: options.maxDownloadSize,
+  });
 }

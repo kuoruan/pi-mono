@@ -1,21 +1,19 @@
 /**
  * The `/webbox status` facts: the scope the per-tool lines show, and one row per
- * provider that declares a connection.
+ * provider that declares a connection or provider options.
  *
- * The scope and the rows come from the same resolutions the tools use, so the
- * report cannot disagree with what the next call would do. Raw values: masking
- * stays with the renderer.
+ * Built from the same provider snapshots the tools use, so the report cannot
+ * disagree with what the next call would do. Raw values: masking stays with the
+ * renderer.
  */
 
 import type { ProviderCatalog, ProviderTool } from "#src/catalog/types.ts";
 
-import { baseUrlScopes } from "./base-urls.ts";
-import { resolveConnection, type ResolvedValue } from "./credentials.ts";
 import {
-  missingRequirementsForScopes,
-  readinessFromResolved,
+  resolveProvider,
   type ProviderReadiness,
-} from "./readiness.ts";
+  type ResolvedValue,
+} from "./provider-resolution.ts";
 import type { WebToolsConfig } from "./schema.ts";
 import { resolveToolScope, type ToolScope } from "./slots.ts";
 
@@ -33,12 +31,20 @@ export interface ProviderBaseUrl {
   value: ResolvedValue;
 }
 
-/** One provider's declared connection, resolved for display. */
+/** One declared provider option, resolved for display. */
+export interface ProviderOptionStatus {
+  name: string;
+  value: ResolvedValue;
+}
+
+/** One provider's declared connection and options, resolved for display. */
 export interface ProviderStatusRow extends ProviderReadiness {
   name: string;
   apiKey?: ResolvedValue;
   /** One entry per capability the declaration gives a URL to. */
   baseUrls?: ProviderBaseUrl[];
+  /** One entry per option the provider declares. */
+  options?: ProviderOptionStatus[];
 }
 
 /**
@@ -46,52 +52,35 @@ export interface ProviderStatusRow extends ProviderReadiness {
  *
  * @param catalog - The providers this session loaded.
  * @param config - The parsed config.
- * @returns The scope and one row per provider that declares a connection.
+ * @param env - Environment view to read; defaults to `process.env`.
+ * @returns The scope and one row per provider that declares a connection or options.
  */
-export function providerStatus(catalog: ProviderCatalog, config: WebToolsConfig): ProviderStatus {
-  // One resolution per slot for the scope and the rows: the report reads
-  // what a load would, instead of asking the same question twice.
+export function providerStatus(
+  catalog: ProviderCatalog,
+  config: WebToolsConfig,
+  env: Readonly<Record<string, string | undefined>> = process.env,
+): ProviderStatus {
   const scope = resolveToolScope(catalog, config);
-
-  // Only providers that declare a connection have anything to report. Each row
-  // resolves one snapshot per scope — the provider's own, which carries the key
-  // because it is declared once, plus one per URL a split declaration names — so
-  // the report cannot disagree with the credentials the next call would use.
   const providers = catalog.metas.flatMap((meta) => {
-    if (!meta.connection) return [];
-    const own = resolveConnection(catalog, meta.name, config, undefined);
-    const declared = baseUrlScopes(meta.connection.baseUrl).map((capability) => ({
-      capability,
-      connection:
-        capability === undefined ? own : resolveConnection(catalog, meta.name, config, capability),
-    }));
-    // The aggregate rule is shared with the picker; what this row adds is the
-    // snapshot it already resolved, so nothing is resolved twice.
-    // The key phase asks for the provider's own scope, which `declared` holds
-    // only for a shorthand declaration: `own` answers it either way.
-    const connectionFor = (capability: ProviderTool | undefined) =>
-      declared.find((entry) => entry.capability === capability)?.connection ?? own;
-    const missing = missingRequirementsForScopes(meta, (capability) =>
-      readinessFromResolved(meta, connectionFor(capability), capability),
-    );
+    if (!meta.connection && !meta.options) return [];
+    const snapshot = resolveProvider(meta, config, env);
+    const options = snapshot.options.map(({ name, value }) => ({ name, value }));
     return [
       {
         name: meta.name,
-        ready: missing.length === 0,
-        missing,
-        ...(meta.connection.apiKey ? { apiKey: own.apiKey } : {}),
-        ...(meta.connection.baseUrl
+        ready: snapshot.readinessAll.ready,
+        missing: snapshot.readinessAll.missing,
+        ...(meta.connection?.apiKey ? { apiKey: snapshot.apiKey } : {}),
+        ...(meta.connection?.baseUrl
           ? {
-              baseUrls: declared.map(({ capability, connection }) =>
-                capability
-                  ? { tool: capability, value: connection.baseUrl }
-                  : { value: connection.baseUrl },
+              baseUrls: snapshot.baseUrls.map(({ tool, value }) =>
+                tool ? { tool, value } : { value },
               ),
             }
           : {}),
+        ...(options.length > 0 ? { options } : {}),
       },
     ];
   });
-
   return { scope, providers };
 }

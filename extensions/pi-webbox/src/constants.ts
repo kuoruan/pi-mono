@@ -28,6 +28,9 @@ export const GITHUB_TOKEN_ENV_VAR = "GITHUB_TOKEN";
 /** The configured-header target that applies to every origin. */
 export const WILDCARD_ORIGIN = "*";
 
+/** Default ceiling for a response body downloaded by the local page fetcher. */
+export const DEFAULT_MAX_DOWNLOAD_SIZE = 20 * 1024 * 1024;
+
 /**
  * HTTP User-Agent shared by the page fetcher and HTML-backed providers.
  *

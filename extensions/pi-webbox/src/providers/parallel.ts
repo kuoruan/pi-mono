@@ -1,33 +1,27 @@
 import type {
-  FetchContext,
+  FetchCallContext,
   FetchFormat,
   FetchResponse,
-  FullProvider,
-  ProviderCredentials,
-  ProviderMeta,
-  ProviderRuntime,
-  SearchContext,
+  ProviderDefinition,
+  SearchCallContext,
   SearchResponse,
-  SearchResult,
 } from "#src/catalog/types.ts";
-import { toSearchResults, VendorBackedProvider } from "#src/providers/vendor.ts";
+import { providerApiKey, providerRequest, toSearchResults } from "#src/providers/vendor.ts";
 import { emptyContentError, readApiJson } from "#src/support/http.ts";
+import { recencyStartDate } from "#src/support/recency.ts";
+import { defineSearchFilter, SHARED_LOCATIONS } from "#src/support/search-filters.ts";
 
 const PARALLEL_API_URL = "https://api.parallel.ai";
 const PARALLEL_API_KEY_ENV_VAR = "PARALLEL_API_KEY";
+const PARALLEL_PROVIDER_NAME = "parallel";
+const PARALLEL_PROVIDER_LABEL = "Parallel";
 
-export const PARALLEL_PROVIDER_META: ProviderMeta = {
-  name: "parallel",
-  label: "Parallel",
-  capabilities: { search: true, fetch: true },
-  connection: { apiKey: { required: true, env: [PARALLEL_API_KEY_ENV_VAR] } },
-  create: (creds: ProviderCredentials, runtime?: ProviderRuntime) =>
-    new ParallelProvider({
-      apiKey: creds.apiKey,
-      headers: creds.headers?.api,
-      proxy: runtime?.proxy,
-    }),
-};
+const parallelFilter = defineSearchFilter(PARALLEL_PROVIDER_NAME, {
+  region: {
+    lowercase: true,
+    allowed: new Set([...SHARED_LOCATIONS, "gr"]),
+  },
+});
 
 interface ParallelResult {
   url?: string;
@@ -40,92 +34,120 @@ interface ParallelSearchResponse {
   results?: ParallelResult[];
 }
 
+interface ParallelError {
+  url?: string;
+  error_type?: string;
+  content?: string;
+}
+
 interface ParallelExtractResponse {
   results?: ParallelResult[];
-  errors?: { url?: string; error_type?: string; content?: string }[];
+  errors?: ParallelError[];
 }
 
 /**
- * Maps Parallel's rows onto the tool's shape. Each row carries a list of
- * excerpts rather than one snippet, so they are joined in reading order.
+ * The headers every request carries: JSON and the key. Parallel reads its key
+ * from `x-api-key` rather than the Authorization header.
  *
- * @param rows - The response's `results`.
- * @returns The results the tool reports.
+ * @param apiKey - The resolved API key.
+ * @returns A fresh header map for one request.
  */
-function normalizeParallelResults(rows: ParallelResult[]): SearchResult[] {
-  return toSearchResults(rows, (row) => ({
-    title: row.title,
-    url: row.url,
-    snippet: (row.excerpts ?? []).join(" ").trim(),
-  }));
+function parallelHeaders(apiKey: string): Record<string, string> {
+  return { "Content-Type": "application/json", "x-api-key": apiKey };
 }
 
-export class ParallelProvider extends VendorBackedProvider implements FullProvider {
-  readonly name = PARALLEL_PROVIDER_META.name;
-  readonly label = PARALLEL_PROVIDER_META.label;
+export const PARALLEL_PROVIDER_META = {
+  name: PARALLEL_PROVIDER_NAME,
+  label: PARALLEL_PROVIDER_LABEL,
+  connection: { apiKey: { required: true, env: [PARALLEL_API_KEY_ENV_VAR] } },
+  headers: { api: true },
+  search: {
+    features: {
+      recency: true,
+      includeDomains: true,
+      excludeDomains: true,
+      region: true,
+    },
+    validateOptions: (options) => parallelFilter.assertOptions(options),
+    async run(query: string, context: SearchCallContext): Promise<SearchResponse> {
+      const { maxResults, signal, recency, includeDomains, excludeDomains, region } = context;
+      const apiKey = providerApiKey(context);
+      const request = providerRequest(context);
+      const sourcePolicy = {
+        ...(includeDomains?.length ? { include_domains: includeDomains } : {}),
+        ...(excludeDomains?.length ? { exclude_domains: excludeDomains } : {}),
+        ...(recency ? { after_date: recencyStartDate(recency) } : {}),
+      };
+      const res = await request(`${PARALLEL_API_URL}/v1/search`, {
+        method: "POST",
+        headers: parallelHeaders(apiKey),
+        body: JSON.stringify({
+          search_queries: [query],
+          // These are the only fields the API accepts at this level; every knob
+          // about how many results come back lives under `advanced_settings`.
+          advanced_settings: {
+            max_results: maxResults,
+            ...(Object.keys(sourcePolicy).length ? { source_policy: sourcePolicy } : {}),
+            ...(region ? { location: parallelFilter.region(region) } : {}),
+          },
+        }),
+        signal,
+      });
 
-  /**
-   * The headers every request carries: JSON and the key. Parallel reads its key
-   * from `x-api-key` rather than the Authorization header.
-   *
-   * @returns A fresh header map for one request.
-   */
-  private headers(): Record<string, string> {
-    return { "Content-Type": "application/json", "x-api-key": this.apiKey };
-  }
+      const raw = await readApiJson<ParallelSearchResponse>(res, PARALLEL_PROVIDER_LABEL, "Search");
+      // Each row carries a list of excerpts rather than one snippet, so they are
+      // joined in reading order.
+      return {
+        results: toSearchResults(raw.results ?? [], (row) => ({
+          title: row.title,
+          url: row.url,
+          snippet: (row.excerpts ?? []).join(" ").trim(),
+        })),
+      };
+    },
+  },
+  fetch: {
+    /**
+     * Parallel returns Markdown for extracted pages and has no unprocessed-body
+     * mode, so every format reports the same media type.
+     *
+     * @param url - The page to extract.
+     * @param _format - Ignored: Parallel returns Markdown whatever was asked for.
+     * @param context - The call context: credentials, runtime, options and cancellation.
+     * @returns The extracted Markdown.
+     */
+    async run(
+      url: string,
+      _format: FetchFormat,
+      context: FetchCallContext,
+    ): Promise<FetchResponse> {
+      const apiKey = providerApiKey(context);
+      const request = providerRequest(context);
+      const res = await request(`${PARALLEL_API_URL}/v1/extract`, {
+        method: "POST",
+        headers: parallelHeaders(apiKey),
+        body: JSON.stringify({
+          urls: [url],
+          advanced_settings: { full_content: true },
+        }),
+        signal: context.signal,
+      });
 
-  async search(query: string, context: SearchContext): Promise<SearchResponse> {
-    const { maxResults, signal } = context;
-    const res = await this.request(`${PARALLEL_API_URL}/v1/search`, {
-      method: "POST",
-      headers: this.headers(),
-      body: JSON.stringify({
-        search_queries: [query],
-        // These are the only fields the API accepts at this level; every knob
-        // about how many results come back lives under `advanced_settings`.
-        advanced_settings: { max_results: maxResults },
-      }),
-      signal,
-    });
-
-    const raw = await readApiJson<ParallelSearchResponse>(res, this.label, "Search");
-    return { results: normalizeParallelResults(raw.results ?? []) };
-  }
-
-  /**
-   * Parallel returns Markdown for extracted pages and has no unprocessed-body
-   * mode, so every format reports the same media type.
-   *
-   * @param url - The page to extract.
-   * @param _format - Ignored: Parallel returns Markdown whatever was asked for.
-   * @param context - The call's cancellation signal.
-   * @returns The extracted Markdown.
-   */
-  async fetch(url: string, _format: FetchFormat, context: FetchContext): Promise<FetchResponse> {
-    const res = await this.request(`${PARALLEL_API_URL}/v1/extract`, {
-      method: "POST",
-      headers: this.headers(),
-      body: JSON.stringify({
-        urls: [url],
-        advanced_settings: { full_content: true },
-      }),
-      signal: context.signal,
-    });
-
-    const raw = await readApiJson<ParallelExtractResponse>(res, this.label, "Fetch");
-    const page = raw.results?.[0];
-    const content = page?.full_content;
-    if (!content) {
-      // A page that could not be read arrives in `errors` beside a 200.
-      const failure = raw.errors?.[0];
-      if (failure) {
-        throw new Error(
-          `${this.label} Fetch API error: ${failure.content ?? failure.error_type ?? "extract failed"}`,
-        );
+      const raw = await readApiJson<ParallelExtractResponse>(res, PARALLEL_PROVIDER_LABEL, "Fetch");
+      const page = raw.results?.[0];
+      const content = page?.full_content;
+      if (!content) {
+        // A page that could not be read arrives in `errors` beside a 200.
+        const failure = raw.errors?.[0];
+        if (failure) {
+          throw new Error(
+            `${PARALLEL_PROVIDER_LABEL} Fetch API error: ${failure.content ?? failure.error_type ?? "extract failed"}`,
+          );
+        }
+        throw emptyContentError(PARALLEL_PROVIDER_LABEL, url);
       }
-      throw emptyContentError(this.label, url);
-    }
 
-    return { text: content, title: page?.title || undefined, contentType: "text/markdown" };
-  }
-}
+      return { text: content, title: page?.title || undefined, contentType: "text/markdown" };
+    },
+  },
+} as const satisfies ProviderDefinition;

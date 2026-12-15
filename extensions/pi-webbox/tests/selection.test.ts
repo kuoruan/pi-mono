@@ -7,25 +7,29 @@
  */
 
 import { HttpResponse } from "msw";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { loadProviderModules } from "#src/catalog/custom.ts";
+import { createSearchCallContext } from "#src/catalog/context.ts";
+import { loadProviderModules } from "#src/catalog/module-loader.ts";
 import { BUILTIN_PROVIDERS, providerNamesFor } from "#src/catalog/registry.ts";
-import type { ProviderCatalog, ProviderMeta, ProviderTool } from "#src/catalog/types.ts";
+import {
+  isBatchFetchOperation,
+  type FetchItemOutcome,
+  type ProviderCatalog,
+  type ProviderDefinition,
+  type ProviderTool,
+} from "#src/catalog/types.ts";
 import { applyBaseUrlEdit } from "#src/config/base-urls.ts";
 import { readConfig } from "#src/config/config.ts";
-import { resolveApiKey, resolveBaseUrl } from "#src/config/credentials.ts";
-import {
-  assertKnownProvider,
-  getVisibleProviderNames,
-  instantiateProvider,
-} from "#src/config/instantiate.ts";
+import { ConfigDraft, updateProviderEntry } from "#src/config/draft.ts";
 import {
   missingRequirementMessage,
-  providerReadiness,
-  providerReadinessForAll,
   requirementNoun,
-} from "#src/config/readiness.ts";
+  resolveProvider,
+  resolveProviderByName,
+  type ProviderReadiness,
+  type ResolvedValue,
+} from "#src/config/provider-resolution.ts";
 import type { WebToolsConfig } from "#src/config/schema.ts";
 import type { ActiveProvider } from "#src/config/slots.ts";
 import {
@@ -42,31 +46,72 @@ import {
 } from "#src/providers/jina.ts";
 import { SEARXNG_DEFAULT_URL, SEARXNG_PROVIDER_META } from "#src/providers/searxng.ts";
 import { TAVILY_PROVIDER_META } from "#src/providers/tavily.ts";
-import { useProviderServer } from "#test/support/msw.ts";
+import { getVisibleProviderNames, prepareProvider } from "#src/runtime/prepare.ts";
 
 import { writeConfig } from "./support/config.ts";
+import { useProviderServer } from "./support/msw.ts";
 
 let catalog: ProviderCatalog;
+
+function resolveApiKey(
+  providerCatalog: ProviderCatalog,
+  name: string,
+  config: WebToolsConfig,
+  env: Readonly<Record<string, string | undefined>> = process.env,
+): ResolvedValue {
+  return resolveProviderByName(providerCatalog, name, config, env)?.apiKey ?? { source: "unset" };
+}
+
+function resolveBaseUrl(
+  providerCatalog: ProviderCatalog,
+  name: string,
+  config: WebToolsConfig,
+  scope: ProviderTool | undefined,
+): ResolvedValue {
+  return (
+    resolveProviderByName(providerCatalog, name, config, process.env)?.connection(scope)
+      .baseUrl ?? {
+      source: "unset",
+    }
+  );
+}
+
+function providerReadiness(
+  _catalog: ProviderCatalog,
+  meta: ProviderDefinition,
+  config: WebToolsConfig,
+  scope: ProviderTool | undefined,
+): ProviderReadiness {
+  return resolveProvider(meta, config, process.env).readiness(scope);
+}
+
+function providerReadinessForAll(
+  _catalog: ProviderCatalog,
+  meta: ProviderDefinition,
+  config: WebToolsConfig,
+  env: Readonly<Record<string, string | undefined>> = process.env,
+): ProviderReadiness {
+  return resolveProvider(meta, config, env).readinessAll;
+}
 
 // Only the base-URL test issues a request; the adapter answers `fetch`, which
 // msw intercepts here.
 const { stub } = useProviderServer();
 
-beforeEach(() => {
-  catalog = loadProviderModules({ builtin: BUILTIN_PROVIDERS });
+beforeEach(async () => {
+  catalog = await loadProviderModules({ builtin: BUILTIN_PROVIDERS });
 });
 
 // A provider with no connection declaration: nothing to resolve, nothing to
 // prompt for, and it is ready as soon as it exists.
-const FETCH_ONLY: ProviderMeta = {
+const FETCH_ONLY: ProviderDefinition = {
   name: "fetchonly",
   label: "Fetch Only",
-  capabilities: { search: false, fetch: true },
-  create: () => ({
-    name: "fetchonly",
-    label: "Fetch Only",
-    fetch: async () => ({ text: "" }),
-  }),
+  fetch: {
+    maxBatch: 1,
+    runMany: async (urls) =>
+      urls.map((url) => ({ ok: true as const, url, response: { text: "" } })),
+  },
 };
 
 const slot = (config: WebToolsConfig, tool: ProviderTool) => resolveSlot(catalog, config, tool);
@@ -214,7 +259,8 @@ describe("resolveSlot — defaults and the two forms", () => {
       kind: "invalid",
       problem: 'Provider "brave" cannot fetch',
     });
-    expect(slot({ provider: { answer: ["grok"] as never } }, "answer")).toEqual({
+    // @ts-expect-error answer slots do not accept provider lists.
+    expect(slot({ provider: { answer: ["grok"] } }, "answer")).toEqual({
       kind: "invalid",
       problem: "Provider list is not supported for answer",
     });
@@ -286,8 +332,8 @@ describe("resolveApiKey", () => {
     });
   });
 
-  it("never resolves a key for a provider that declares none", () => {
-    catalog = loadProviderModules({ builtin: [...BUILTIN_PROVIDERS, FETCH_ONLY] });
+  it("never resolves a key for a provider that declares none", async () => {
+    catalog = await loadProviderModules({ builtin: [...BUILTIN_PROVIDERS, FETCH_ONLY] });
     expect(resolveApiKey(catalog, "fetchonly", { apiKeys: { fetchonly: "k" } })).toEqual({
       source: "unset",
     });
@@ -306,17 +352,21 @@ describe("per-provider maps", () => {
     expect(resolveBaseUrl(catalog, "searxng", config, "search").source).toBe("default");
   });
 
-  it("survives the file round trip for a name that collides with Object.prototype", () => {
+  it("survives the file round trip for a name that collides with Object.prototype", async () => {
     // What `/webbox` writes: an own, enumerable property. Plain assignment would
     // set the prototype instead, and JSON.stringify omits it — the value would be
     // silently lost. Read side must then find it as an own key, not inherited.
-    const protoCatalog = loadProviderModules({
+    const protoCatalog = await loadProviderModules({
       builtin: [
         {
           ...FETCH_ONLY,
           name: "__proto__",
           label: "Proto",
-          capabilities: { search: true, fetch: false },
+          search: {
+            async run() {
+              return { results: [] };
+            },
+          },
           connection: { apiKey: { required: true, env: [] } },
         },
       ],
@@ -423,13 +473,17 @@ describe("resolveBaseUrl", () => {
     });
   });
 
-  it("names the capability when a split requirement is what is missing", () => {
-    const meta: ProviderMeta = {
+  it("names the capability when a split requirement is what is missing", async () => {
+    const meta: ProviderDefinition = {
       ...FETCH_ONLY,
-      capabilities: { search: true, fetch: true },
+      search: {
+        async run() {
+          return { results: [] };
+        },
+      },
       connection: { baseUrl: { fetch: { required: true, env: ["MODULE_URL"] } } },
     };
-    catalog = loadProviderModules({ builtin: [meta] });
+    catalog = await loadProviderModules({ builtin: [meta] });
     // The search slot needs nothing from a URL declared for fetch.
     expect(providerReadiness(catalog, meta, {}, "search")).toEqual({ ready: true, missing: [] });
     expect(providerReadiness(catalog, meta, {}, "fetch")).toEqual({
@@ -501,14 +555,14 @@ describe("resolveBaseUrl", () => {
     });
   });
 
-  it("resolves config and default for a provider that declares no env var", () => {
+  it("resolves config and default for a provider that declares no env var", async () => {
     // A user module may declare only a default URL; the config knob and the
     // default still have to work, or the documented `baseUrls.<name>` is dead.
-    const meta: ProviderMeta = {
+    const meta: ProviderDefinition = {
       ...FETCH_ONLY,
       connection: { baseUrl: { required: true, default: "http://module.test" } },
     };
-    catalog = loadProviderModules({ builtin: [meta] });
+    catalog = await loadProviderModules({ builtin: [meta] });
     expect(
       resolveBaseUrl(
         catalog,
@@ -560,6 +614,63 @@ describe("applyBaseUrlEdit", () => {
   });
 });
 
+describe("ConfigDraft", () => {
+  it("updates API keys without mutating the source config and clears with undefined", () => {
+    const source: WebToolsConfig = { apiKeys: { tavily: "old" } };
+    const draft = ConfigDraft.from(source);
+    draft.setApiKey("tavily", "new");
+    expect(draft.current.apiKeys).toEqual({ tavily: "new" });
+    expect(source.apiKeys).toEqual({ tavily: "old" });
+    draft.setApiKey("tavily", undefined);
+    expect(draft.current.apiKeys).toEqual({});
+  });
+
+  it("writes provider names like __proto__ as own map entries", () => {
+    const map = updateProviderEntry({}, "__proto__", "value");
+    expect(Object.hasOwn(map, "__proto__")).toBe(true);
+    expect(Object.getPrototypeOf(map)).toBe(Object.prototype);
+    expect(({} as Record<string, unknown>).value).toBeUndefined();
+    expect(Object.getOwnPropertyDescriptor(map, "__proto__")?.value).toBe("value");
+  });
+
+  it("applies base URL edits in the provider declaration's shape", () => {
+    const split = JINA_PROVIDER_META.connection.baseUrl;
+    const draft = ConfigDraft.from({ baseUrls: { jina: "http://shared" } });
+    draft.setBaseUrl("jina", split, "fetch", "http://reader");
+    expect(draft.current.baseUrls).toEqual({
+      jina: { search: "http://shared", fetch: "http://reader" },
+    });
+    draft.setBaseUrl("jina", split, "search", undefined);
+    draft.setBaseUrl("jina", split, "fetch", undefined);
+    expect(draft.current.baseUrls).toEqual({});
+  });
+
+  it("builds staged slots over an object selection, or replaces a string selection", () => {
+    const untouched: WebToolsConfig = { provider: "brave" };
+    expect(ConfigDraft.from(untouched).build()).toEqual(untouched);
+
+    const draft = ConfigDraft.from({ provider: { fetch: "tavily" } });
+    draft.setSlot("search", ["duckduckgo", "brave"]);
+    draft.setSlot("fetch", "tavily");
+    draft.setSlot("answer", null);
+    expect(draft.build().provider).toEqual({
+      fetch: "tavily",
+      search: ["duckduckgo", "brave"],
+      answer: null,
+    });
+
+    const fromString = ConfigDraft.from(untouched);
+    fromString.setSlot("search", "duckduckgo");
+    fromString.setSlot("fetch", "http");
+    fromString.setSlot("answer", null);
+    expect(fromString.build().provider).toEqual({
+      search: "duckduckgo",
+      fetch: "http",
+      answer: null,
+    });
+  });
+});
+
 describe("providerReadiness", () => {
   it("counts a declared default URL as satisfied", () => {
     expect(providerReadiness(catalog, SEARXNG_PROVIDER_META, {}, "search")).toEqual({
@@ -579,12 +690,12 @@ describe("providerReadiness", () => {
     ).toBe(true);
   });
 
-  it("requires a base URL when the provider declares no default", () => {
-    const meta: ProviderMeta = {
+  it("requires a base URL when the provider declares no default", async () => {
+    const meta: ProviderDefinition = {
       ...FETCH_ONLY,
       connection: { baseUrl: { required: true, env: ["MODULE_URL"] } },
     };
-    catalog = loadProviderModules({ builtin: [meta] });
+    catalog = await loadProviderModules({ builtin: [meta] });
     expect(providerReadiness(catalog, meta, {}, "search")).toEqual({
       ready: false,
       missing: [{ field: "baseUrl", env: ["MODULE_URL"] }],
@@ -632,8 +743,8 @@ describe("providerReadiness", () => {
     });
   });
 
-  it("reports nothing missing for a provider without a connection declaration", () => {
-    catalog = loadProviderModules({ builtin: [...BUILTIN_PROVIDERS, FETCH_ONLY] });
+  it("reports nothing missing for a provider without a connection declaration", async () => {
+    catalog = await loadProviderModules({ builtin: [...BUILTIN_PROVIDERS, FETCH_ONLY] });
     expect(providerReadiness(catalog, FETCH_ONLY, {}, "search").ready).toBe(true);
   });
 });
@@ -686,13 +797,18 @@ describe("getVisibleProviderNames", () => {
   const BRAVE_DEFAULT: ActiveProvider = { name: "brave", source: "default" };
   const boundTo = (config: WebToolsConfig, tool: ProviderTool = "search") =>
     activeProviderOf(resolveSlot(catalog, config, tool)) ?? BRAVE_DEFAULT;
+  const visible = (
+    config: WebToolsConfig,
+    active: ActiveProvider = BRAVE_DEFAULT,
+    tool: ProviderTool = "search",
+  ) => getVisibleProviderNames({ catalog, config, active, tool });
 
   it("puts the search slot's provider first, then the other usable ones", () => {
     const config: WebToolsConfig = {
       provider: { search: "exa", fetch: "tavily" },
       apiKeys: { tavily: "a", exa: "b", serper: "c" },
     };
-    expect(getVisibleProviderNames(catalog, config, boundTo(config), "search").names).toEqual([
+    expect(visible(config, boundTo(config)).names).toEqual([
       "exa",
       "duckduckgo",
       "tavily",
@@ -704,43 +820,40 @@ describe("getVisibleProviderNames", () => {
 
   it("advertises the caller's binding first", () => {
     const config: WebToolsConfig = { provider: { fetch: "exa" } };
-    expect(getVisibleProviderNames(catalog, config, boundTo(config), "search")).toEqual({
+    expect(visible(config, boundTo(config))).toEqual({
       active: { name: "duckduckgo", source: "default" },
       names: ["duckduckgo", "searxng", "ollama"],
     });
   });
 
-  it("never lists a configured provider that cannot search", () => {
-    catalog = loadProviderModules({ builtin: [...BUILTIN_PROVIDERS, FETCH_ONLY] });
+  it("never lists a configured provider that cannot search", async () => {
+    catalog = await loadProviderModules({ builtin: [...BUILTIN_PROVIDERS, FETCH_ONLY] });
     const config: WebToolsConfig = { apiKeys: { fetchonly: "k" } };
-    const names = getVisibleProviderNames(catalog, config, BRAVE_DEFAULT, "search").names;
+    const names = visible(config).names;
     expect(names).not.toContain("fetchonly");
   });
 
-  it("offers only the local providers when the catalog has no other search-capable one", () => {
-    catalog = loadProviderModules({
+  it("offers only the local providers when the catalog has no other search-capable one", async () => {
+    catalog = await loadProviderModules({
       builtin: [
         ...BUILTIN_PROVIDERS.filter((meta) => meta.name !== "brave" && meta.name !== "duckduckgo"),
         FETCH_ONLY,
       ],
     });
-    expect(getVisibleProviderNames(catalog, {}, BRAVE_DEFAULT, "search").names).toEqual([
-      "searxng",
-      "ollama",
-    ]);
+    expect(visible({}).names).toEqual(["searxng", "ollama"]);
   });
 
-  it("offers nothing when the catalog has no search-capable provider", () => {
-    catalog = loadProviderModules({ builtin: [FETCH_ONLY] });
-    expect(getVisibleProviderNames(catalog, {}, BRAVE_DEFAULT, "search").names).toEqual([]);
+  it("offers nothing when the catalog has no search-capable provider", async () => {
+    catalog = await loadProviderModules({ builtin: [FETCH_ONLY] });
+    expect(visible({}).names).toEqual([]);
   });
 
-  it("does not put a fetch-only provider in the slot back into the enum", () => {
+  it("does not put a fetch-only provider in the slot back into the enum", async () => {
     // A fetch-only name in the search slot is a slot error, so the enum falls
     // back to the search-capable providers that are ready.
-    catalog = loadProviderModules({ builtin: [...BUILTIN_PROVIDERS, FETCH_ONLY] });
+    catalog = await loadProviderModules({ builtin: [...BUILTIN_PROVIDERS, FETCH_ONLY] });
     const config: WebToolsConfig = { provider: { search: "fetchonly" } };
-    const { active, names } = getVisibleProviderNames(catalog, config, BRAVE_DEFAULT, "search");
+    const { active, names } = visible(config);
     expect(active).toEqual({ name: "brave", source: "default" });
     expect(names).toEqual(["brave", "duckduckgo", "searxng", "ollama"]);
   });
@@ -749,42 +862,27 @@ describe("getVisibleProviderNames", () => {
     // The search slot errors on an unknown name, so the enum advertises the
     // ready search providers and never the bogus one.
     const config: WebToolsConfig = { provider: "bogus", apiKeys: { tavily: "a" } };
-    const { active, names } = getVisibleProviderNames(catalog, config, BRAVE_DEFAULT, "search");
+    const { active, names } = visible(config);
     expect(active).toEqual({ name: "brave", source: "default" });
     expect(names).toEqual(["brave", "duckduckgo", "tavily", "searxng", "ollama"]);
   });
 
   it("offers the providers of the capability the call needs", () => {
     const config: WebToolsConfig = { provider: { search: "brave", fetch: "http" } };
-    const fetchNames = getVisibleProviderNames(
-      catalog,
-      config,
-      boundTo(config, "fetch"),
-      "fetch",
-    ).names;
+    const fetchNames = visible(config, boundTo(config, "fetch"), "fetch").names;
     expect(fetchNames).toContain("http");
     expect(fetchNames).not.toContain("perplexity");
-    expect(getVisibleProviderNames(catalog, config, boundTo(config), "search").names).not.toContain(
-      "http",
-    );
+    expect(visible(config, boundTo(config)).names).not.toContain("http");
   });
 
   it("offers both answer providers once both are configured, the bound one first", () => {
     const config: WebToolsConfig = { apiKeys: { grok: "x", gemini: "g" } };
     const bound: ActiveProvider = { name: "gemini", source: "config" };
-    expect(getVisibleProviderNames(catalog, config, bound, "answer").names).toEqual([
-      "gemini",
-      "grok",
-    ]);
+    expect(visible(config, bound, "answer").names).toEqual(["gemini", "grok"]);
   });
 
   it("never returns an empty list while a search provider is usable", () => {
-    expect(getVisibleProviderNames(catalog, {}, BRAVE_DEFAULT, "search").names).toEqual([
-      "brave",
-      "duckduckgo",
-      "searxng",
-      "ollama",
-    ]);
+    expect(visible({}).names).toEqual(["brave", "duckduckgo", "searxng", "ollama"]);
   });
 });
 
@@ -799,40 +897,49 @@ function messageOf(fn: () => void): string | undefined {
   }
 }
 
-describe("assertKnownProvider", () => {
+describe("prepareProvider override validation", () => {
   it("names every search-capable provider in the error, never the fetch-only one", () => {
     // Written out rather than derived from the same helper the message uses, so
     // a name leaking into the list fails instead of blessing itself.
-    expect(messageOf(() => assertKnownProvider(catalog, "bogus", "search"))).toBe(
+    expect(
+      messageOf(() => prepareProvider(catalog, {}, { tool: "search", override: "bogus" })),
+    ).toBe(
       'Unknown web_search provider: "bogus". Valid providers: brave, duckduckgo, tavily, serper, exa, youcom, jina, firecrawl, fastcrw, perplexity, kagi, parallel, linkup, searxng, ollama, deepseek, kimi, zai, baidu, doubao, minimax',
     );
     expect(catalog.metas.map((meta) => meta.name)).toContain("http");
   });
 
   it("rejects a known provider that cannot search, with the same shaped message", () => {
-    expect(messageOf(() => assertKnownProvider(catalog, "http", "search"))).toBe(
+    expect(
+      messageOf(() => prepareProvider(catalog, {}, { tool: "search", override: "http" })),
+    ).toBe(
       'Unknown web_search provider: "http". Valid providers: brave, duckduckgo, tavily, serper, exa, youcom, jina, firecrawl, fastcrw, perplexity, kagi, parallel, linkup, searxng, ollama, deepseek, kimi, zai, baidu, doubao, minimax',
     );
   });
 
   it("names the capability that rejected the override", () => {
-    expect(messageOf(() => assertKnownProvider(catalog, "perplexity", "fetch"))).toBe(
+    expect(
+      messageOf(() => prepareProvider(catalog, {}, { tool: "fetch", override: "perplexity" })),
+    ).toBe(
       'Unknown web_fetch provider: "perplexity". Valid providers: tavily, serper, exa, youcom, jina, firecrawl, fastcrw, kagi, parallel, linkup, ollama, kimi, zai, http',
     );
   });
 
-  it("accepts every search-capable name", () => {
+  it("recognizes every search-capable name as a known override", () => {
     for (const name of providerNamesFor(catalog, "search")) {
-      expect(() => assertKnownProvider(catalog, name, "search")).not.toThrow();
+      const message = messageOf(() =>
+        prepareProvider(catalog, {}, { tool: "search", override: name }),
+      );
+      expect(message ?? "").not.toContain(`Unknown web_search provider: "${name}"`);
     }
   });
 });
 
-describe("instantiateProvider", () => {
+describe("prepareProvider", () => {
   const KEYS = { brave: "b", tavily: "t", exa: "e" };
 
   it("uses the per-call override over the bound provider", () => {
-    const { providerName, provider } = instantiateProvider(
+    const { providerName, definition } = prepareProvider(
       catalog,
       { apiKeys: KEYS },
       {
@@ -842,19 +949,19 @@ describe("instantiateProvider", () => {
       },
     );
     expect(providerName).toBe("tavily");
-    expect(provider.name).toBe("tavily");
+    expect(definition.name).toBe("tavily");
   });
 
-  it("builds the adapter for the provider it is bound to", () => {
+  it("builds the operation for the provider it is bound to", () => {
     const config: WebToolsConfig = { provider: { search: "tavily", fetch: "exa" }, apiKeys: KEYS };
     expect(
-      instantiateProvider(catalog, config, {
+      prepareProvider(catalog, config, {
         tool: "search",
         bound: activeProviderOf(resolveSlot(catalog, config, "search"))?.name,
       }).providerName,
     ).toBe("tavily");
     expect(
-      instantiateProvider(catalog, config, {
+      prepareProvider(catalog, config, {
         tool: "fetch",
         bound: activeProviderOf(resolveSlot(catalog, config, "fetch"))?.name,
       }).providerName,
@@ -865,14 +972,14 @@ describe("instantiateProvider", () => {
     // The bound provider is what the session registered; the file may already
     // say something else, and that change only lands on the next load.
     const config: WebToolsConfig = { provider: { search: "tavily" }, apiKeys: KEYS };
-    expect(
-      instantiateProvider(catalog, config, { tool: "search", bound: "brave" }).providerName,
-    ).toBe("brave");
+    expect(prepareProvider(catalog, config, { tool: "search", bound: "brave" }).providerName).toBe(
+      "brave",
+    );
   });
 
   it("rejects an unknown override", () => {
     expect(() =>
-      instantiateProvider(
+      prepareProvider(
         catalog,
         { apiKeys: KEYS },
         {
@@ -885,61 +992,59 @@ describe("instantiateProvider", () => {
   });
 
   it("rejects a bogus bound name when the tool resolves", () => {
-    expect(() => instantiateProvider(catalog, {}, { tool: "search", bound: "bogus" })).toThrow(
+    expect(() => prepareProvider(catalog, {}, { tool: "search", bound: "bogus" })).toThrow(
       /Unknown provider: "bogus"/,
     );
   });
 
-  it("fails before the adapter runs when a declared requirement is missing", () => {
-    expect(() => instantiateProvider(catalog, {}, { tool: "search", bound: "tavily" })).toThrow(
+  it("fails before the operation runs when a declared requirement is missing", () => {
+    expect(() => prepareProvider(catalog, {}, { tool: "search", bound: "tavily" })).toThrow(
       'Provider "tavily" needs an API key (set TAVILY_API_KEY). Run /webbox config to configure it.',
     );
   });
 
-  it("refuses a slot whose provider lacks its capability", () => {
-    catalog = loadProviderModules({ builtin: [...BUILTIN_PROVIDERS, FETCH_ONLY] });
-    expect(() => instantiateProvider(catalog, {}, { tool: "search", bound: "fetchonly" })).toThrow(
+  it("refuses a slot whose provider lacks its capability", async () => {
+    catalog = await loadProviderModules({ builtin: [...BUILTIN_PROVIDERS, FETCH_ONLY] });
+    expect(() => prepareProvider(catalog, {}, { tool: "search", bound: "fetchonly" })).toThrow(
       'Provider "fetchonly" cannot search',
     );
     expect(() =>
-      instantiateProvider(catalog, { apiKeys: KEYS }, { tool: "fetch", bound: "brave" }),
+      prepareProvider(catalog, { apiKeys: KEYS }, { tool: "fetch", bound: "brave" }),
     ).toThrow('Provider "brave" cannot fetch');
   });
 
-  it("builds the plain-HTTP provider for the fetch slot", () => {
-    const { providerName, provider } = instantiateProvider(
-      catalog,
-      {},
-      { tool: "fetch", bound: "http" },
-    );
-    expect(providerName).toBe("http");
-    expect(typeof provider.fetch).toBe("function");
+  it("builds the plain-HTTP single-URL fetch operation for the fetch slot", () => {
+    const prepared = prepareProvider(catalog, {}, { tool: "fetch", bound: "http" });
+    expect(prepared.providerName).toBe("http");
+    expect(prepared.maxBatch).toBe(1);
+    expect(isBatchFetchOperation(prepared.operation)).toBe(false);
+    if (isBatchFetchOperation(prepared.operation)) throw new Error("expected single-URL fetch");
+    expect(typeof prepared.operation.run).toBe("function");
   });
 
   it("refuses to build without a binding", () => {
-    expect(() => instantiateProvider(catalog, { provider: "brave" }, { tool: "search" })).toThrow(
+    expect(() => prepareProvider(catalog, { provider: "brave" }, { tool: "search" })).toThrow(
       /No search provider is bound to this tool/,
     );
-    expect(() => instantiateProvider(catalog, { provider: "brave" }, { tool: "fetch" })).toThrow(
+    expect(() => prepareProvider(catalog, { provider: "brave" }, { tool: "fetch" })).toThrow(
       /No fetch provider is bound to this tool/,
     );
   });
 
-  it("refuses an unusable base URL even when the field is optional", () => {
-    const meta: ProviderMeta = {
+  it("refuses an unusable base URL even when the field is optional", async () => {
+    const meta: ProviderDefinition = {
       name: "optionalurl",
       label: "Optional URL",
-      capabilities: { search: true, fetch: false },
+      search: {
+        async run() {
+          return { results: [] };
+        },
+      },
       connection: { baseUrl: { required: false, env: ["OPTIONAL_URL"] } },
-      create: () => ({
-        name: "optionalurl",
-        label: "Optional URL",
-        search: async () => ({ results: [] }),
-      }),
     };
-    catalog = loadProviderModules({ builtin: [meta] });
+    catalog = await loadProviderModules({ builtin: [meta] });
     expect(() =>
-      instantiateProvider(
+      prepareProvider(
         catalog,
         { baseUrls: { optionalurl: "not a url" } },
         {
@@ -950,25 +1055,23 @@ describe("instantiateProvider", () => {
     ).toThrow('Provider "optionalurl" needs a valid http(s) base URL.');
   });
 
-  it("never builds the adapter when the base URL is unusable", () => {
-    // The value is reported with its source; the factory is not called at all,
-    // so there is nothing for the invalid value to reach.
-    const created: Array<{ apiKey?: string; baseUrl?: string }> = [];
-    const meta: ProviderMeta = {
+  it("never calls the operation when the base URL is unusable", async () => {
+    // The value is reported with its source; the operation is not reached at
+    // all, so there is nothing for the invalid value to reach.
+    const runMany = vi.fn<(urls: readonly string[]) => Promise<readonly FetchItemOutcome[]>>(
+      async (urls) => urls.map((url) => ({ ok: true as const, url, response: { text: "" } })),
+    );
+    const meta: ProviderDefinition = {
       name: "sanitized",
       label: "Sanitized",
-      capabilities: { search: false, fetch: true },
+      fetch: { maxBatch: 1, runMany },
       connection: { baseUrl: { required: false, env: ["SANITIZED_URL"] } },
-      create: (credentials) => {
-        created.push(credentials);
-        return { name: "sanitized", label: "Sanitized", fetch: async () => ({ text: "" }) };
-      },
     };
-    catalog = loadProviderModules({ builtin: [meta] });
+    catalog = await loadProviderModules({ builtin: [meta] });
 
     // A fetch slot on a fetch-capable provider refuses the invalid URL...
     expect(() =>
-      instantiateProvider(
+      prepareProvider(
         catalog,
         { baseUrls: { sanitized: "not a url" } },
         {
@@ -977,22 +1080,57 @@ describe("instantiateProvider", () => {
         },
       ),
     ).toThrow('Provider "sanitized" needs a valid http(s) base URL.');
-    expect(created).toEqual([]);
+    expect(runMany).not.toHaveBeenCalled();
   });
 
-  it("passes the resolved self-hosted base URL to the adapter", async () => {
+  it("passes the resolved self-hosted base URL to the operation", async () => {
     process.env.SEARXNG_URL = "http://searx.test:8080";
     const sent = stub(
       () => true,
       () => HttpResponse.json({ results: [] }),
     );
-    const { provider } = instantiateProvider(catalog, {}, { tool: "search", bound: "searxng" });
-    if (!("search" in provider)) throw new Error("expected a search-capable adapter");
-    await provider.search("q", { maxResults: 5 });
+    const prepared = prepareProvider(catalog, {}, { tool: "search", bound: "searxng" });
+    await prepared.operation.run(
+      "q",
+      createSearchCallContext({
+        maxResults: 5,
+        creds: prepared.creds,
+        runtime: prepared.runtime,
+      }),
+    );
 
     // The request is the observable face: the resolved URL is where the
-    // adapter actually went, independent of any private field it keeps.
+    // operation actually went, independent of any private field it keeps.
     expect(new URL(sent[0].url).host).toBe("searx.test:8080");
+  });
+
+  it("resolves credentials from the supplied env and carries configured headers", () => {
+    const prepared = prepareProvider(
+      catalog,
+      {
+        apiKeys: { brave: "cfg-key" },
+        headers: {
+          brave: {
+            api: { "X-Api": "api-value" },
+            target: { "https://example.com": { "X-Target": "target-value" } },
+          },
+        },
+      },
+      {
+        tool: "search",
+        bound: "brave",
+        env: { BRAVE_SEARCH_API_KEY: "env-key" },
+      },
+    );
+
+    expect(prepared.creds).toEqual({
+      apiKey: "env-key",
+      baseUrl: undefined,
+      headers: {
+        api: { "X-Api": "api-value" },
+        target: { "https://example.com": { "X-Target": "target-value" } },
+      },
+    });
   });
 });
 
@@ -1070,7 +1208,7 @@ describe("providerStatus", () => {
     });
   });
 
-  it("reports one row per provider that declares a connection, with its base URL source", () => {
+  it("reports one row per provider that declares a connection or options, with its base URL source", () => {
     process.env.OLLAMA_HOST = "http://ollama.test";
     const { providers } = providerStatus(catalog, {});
     expect(providers.map((row) => row.name)).toEqual([
@@ -1110,8 +1248,29 @@ describe("providerStatus", () => {
     ]);
   });
 
-  it("omits providers that declare nothing and reports what is missing", () => {
-    catalog = loadProviderModules({ builtin: [...BUILTIN_PROVIDERS, FETCH_ONLY] });
+  it("reports declared provider options and their source", () => {
+    const configured = providerStatus(catalog, {
+      options: { grok: { model: "grok-config-model" } },
+    });
+    expect(configured.providers.find((row) => row.name === "grok")?.options).toEqual([
+      {
+        name: "model",
+        value: { value: "grok-config-model", source: "config" },
+      },
+    ]);
+
+    process.env.XAI_ANSWER_MODEL = "grok-env-model";
+    const fromEnv = providerStatus(catalog, {});
+    expect(fromEnv.providers.find((row) => row.name === "grok")?.options).toEqual([
+      {
+        name: "model",
+        value: { value: "grok-env-model", source: "env", envVar: "XAI_ANSWER_MODEL" },
+      },
+    ]);
+  });
+
+  it("omits providers that declare nothing and reports what is missing", async () => {
+    catalog = await loadProviderModules({ builtin: [...BUILTIN_PROVIDERS, FETCH_ONLY] });
     const { providers } = providerStatus(catalog, {});
     expect(providers.map((row) => row.name)).not.toContain("fetchonly");
     expect(providers.find((row) => row.name === "brave")).toMatchObject({

@@ -4,6 +4,7 @@
  * (SearXNG and Ollama keep their own builders).
  */
 import { MAX_REDIRECTS, REDIRECT_STATUSES } from "#src/constants.ts";
+import { formatByteSize } from "#src/support/bytes.ts";
 import { classifyHttpStatus, FetchError } from "#src/support/errors.ts";
 import { fetchViaRoute } from "#src/support/proxy-agents.ts";
 import { routeFor, type ProxySetting } from "#src/support/proxy.ts";
@@ -13,6 +14,10 @@ export type ApiKind = "Search" | "Fetch" | "Answer";
 
 /** How much of a failure body a message carries: enough to diagnose, not a page. */
 const MAX_ERROR_BODY_CHARS = 300;
+/** Enough bytes to show the capped error body without reading a whole response. */
+const MAX_ERROR_READ_BYTES = 4 * 1024;
+/** Ceiling for any vendor API response body; larger responses are rejected. */
+const MAX_API_RESPONSE_BYTES = 4 * 1024 * 1024;
 
 /**
  * Caps a failure body so the message stays readable and the transcript stays bounded.
@@ -24,8 +29,88 @@ export function capErrorBody(body: string): string {
   return body.length <= MAX_ERROR_BODY_CHARS ? body : `${body.slice(0, MAX_ERROR_BODY_CHARS)}…`;
 }
 
+/**
+ * Reads at most `limit` bytes of a response body, cancelling the rest. An
+ * optional abort signal lets a diagnostic read give up on a stalled peer.
+ *
+ * @param res - The response whose body to read.
+ * @param limit - Maximum bytes to consume.
+ * @param signal - Optional abort signal that cancels the read.
+ * @returns The decoded prefix and whether the body grew past the limit.
+ */
+async function readTextPrefix(
+  res: Response,
+  limit: number,
+  signal?: AbortSignal,
+): Promise<{ text: string; exceeded: boolean }> {
+  if (!res.body) return { text: "", exceeded: false };
+  if (signal?.aborted) return { text: "", exceeded: false };
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let text = "";
+  let total = 0;
+  const onAbort = (): void => {
+    void reader.cancel().catch(() => {});
+  };
+  signal?.addEventListener("abort", onAbort, { once: true });
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) return { text: text + decoder.decode(), exceeded: false };
+      const next = total + value.byteLength;
+      if (next > limit) {
+        const fits = Math.max(limit - total, 0);
+        text += decoder.decode(value.subarray(0, fits), { stream: true });
+        await reader.cancel();
+        return { text: text + decoder.decode(), exceeded: true };
+      }
+      total = next;
+      text += decoder.decode(value, { stream: true });
+    }
+  } finally {
+    signal?.removeEventListener("abort", onAbort);
+    reader.releaseLock();
+  }
+}
+
+/**
+ * Reads a short failure body, bounded so an error response cannot exhaust memory.
+ *
+ * @param res - The failed response.
+ * @param signal - Optional abort signal that cancels the read.
+ * @returns The decoded prefix to pass to `capErrorBody`.
+ */
+export async function readErrorText(res: Response, signal?: AbortSignal): Promise<string> {
+  return (await readTextPrefix(res, MAX_ERROR_READ_BYTES, signal)).text;
+}
+
+/**
+ * Reads a successful response body with the vendor API size ceiling.
+ *
+ * @param res - The response to read.
+ * @param label - The provider label used in errors.
+ * @param kind - The API kind used in errors.
+ * @returns The decoded body.
+ * @throws FetchError when the body exceeds the size ceiling.
+ */
+export async function readResponseText(
+  res: Response,
+  label: string,
+  kind: ApiKind,
+): Promise<string> {
+  const { text, exceeded } = await readTextPrefix(res, MAX_API_RESPONSE_BYTES);
+  if (exceeded) {
+    throw new FetchError(
+      "provider-error",
+      `${label} ${kind} API error (${res.status}): response exceeded ${formatByteSize(MAX_API_RESPONSE_BYTES)}`,
+      { status: res.status },
+    );
+  }
+  return text;
+}
+
 export async function apiError(label: string, kind: ApiKind, res: Response): Promise<Error> {
-  const body = await res.text();
+  const body = await readErrorText(res);
   return new FetchError(
     classifyHttpStatus(res.status),
     `${label} ${kind} API error (${res.status}): ${capErrorBody(body)}`,
@@ -40,13 +125,22 @@ export function emptyContentError(label: string, url: string): Error {
   );
 }
 
+function invalidJsonShape(label: string, kind: ApiKind, status: number): FetchError {
+  return new FetchError(
+    "provider-error",
+    `${label} ${kind} API error (${status}): response was not a JSON object or array`,
+    { status },
+  );
+}
+
 // Parses a response body, naming the provider and status when the body is not
 // JSON (a proxy's HTML error page, an empty 200) and never echoing that body.
 // Read errors pass through untouched.
 export async function parseJsonBody<T>(res: Response, label: string, kind: ApiKind): Promise<T> {
-  const body = await res.text();
+  const body = await readResponseText(res, label, kind);
+  let parsed: unknown;
   try {
-    return JSON.parse(body) as T;
+    parsed = JSON.parse(body);
   } catch {
     throw new FetchError(
       "provider-error",
@@ -54,6 +148,13 @@ export async function parseJsonBody<T>(res: Response, label: string, kind: ApiKi
       { status: res.status },
     );
   }
+  if (parsed === null) {
+    // Answer adapters intentionally treat a shapeless 200 as an empty answer.
+    if (kind !== "Answer") throw invalidJsonShape(label, kind, res.status);
+  } else if (typeof parsed !== "object") {
+    throw invalidJsonShape(label, kind, res.status);
+  }
+  return parsed as T;
 }
 
 // The tail the hosted adapters share: fail on a non-2xx status, then parse.
@@ -100,7 +201,7 @@ interface VendorRequestInit {
   method?: string;
   body?: RequestInit["body"];
   headers: Headers;
-  signal?: AbortSignal;
+  signal?: AbortSignal | null;
   redirect: "manual";
 }
 
@@ -110,10 +211,10 @@ type Send = (url: string, request: VendorRequestInit) => Promise<Response>;
 /**
  * Binds a provider's configured `api` headers to a request function.
  *
- * Without configured headers the result is `fetch` as-is. With them, redirects
- * are followed here and the configured headers stop applying at the first hop
- * that leaves the original origin — a request cannot carry a credential to a
- * host it was not configured for, whichever header name wraps it.
+ * Redirects are followed here so the configured headers (and any adapter
+ * credentials) stop applying at the first hop that leaves the original origin —
+ * a request cannot carry a credential to a host it was not configured for,
+ * whichever header name wraps it.
  *
  * @param custom - The provider's configured `api` headers.
  * @param proxy - The `api` proxy setting this call runs with. Absent means `direct`.
@@ -124,11 +225,47 @@ export function createVendorRequest(
   proxy?: ProxySetting,
 ): VendorRequest {
   const entries = Object.entries(custom ?? {});
-  // Without a proxy this stays the host's `fetch`: nothing about the request
-  // changes, and a process-level proxy the host enabled keeps applying.
+  // Without a proxy this still uses the host's `fetch` through the manual
+  // redirect loop, so the host proxy keeps applying while credentials stay
+  // on the endpoint's origin.
   const routed = proxy !== undefined && proxy.kind !== "direct" ? proxy : undefined;
-  if (entries.length === 0 && !routed) return fetch;
   return (url, init) => requestVendor(url, init, entries, routed);
+}
+
+function withCustomHeaders(
+  original: RequestInit["headers"],
+  custom: ReadonlyArray<readonly [string, string]>,
+): Headers {
+  const headers = new Headers(original);
+  for (const [name, value] of custom) headers.set(name, value);
+  return headers;
+}
+
+// The loop moves one hop; how that hop travels is decided once. Routed sends
+// resolve per hop through `routeFor`, because `NO_PROXY` can exempt this one
+// and not the next.
+function vendorSender(proxy: ProxySetting | undefined, init: RequestInit): Send {
+  return proxy
+    ? (target, request) => fetchViaRoute(routeFor(proxy, new URL(target)), target, request)
+    : (target, request) => fetch(target, { ...init, ...request });
+}
+
+function hopRequest(
+  init: RequestInit,
+  state: { method?: string; body?: RequestInit["body"]; headers: Headers },
+): VendorRequestInit {
+  return {
+    method: state.method,
+    body: state.body,
+    headers: state.headers,
+    signal: init.signal,
+    redirect: "manual",
+  };
+}
+
+function redirectsToGet(status: number, method: string | undefined): boolean {
+  if (status === 303) return true;
+  return (status === 301 || status === 302) && method === "POST";
 }
 
 /**
@@ -150,29 +287,14 @@ async function requestVendor(
   const origin = new URL(url).origin;
   // One header set, replaced as the chain moves: a hop that leaves the origin
   // takes the credentials with it, and coming back does not bring them along.
-  let headers = new Headers(init.headers);
-  for (const [name, value] of custom) headers.set(name, value);
-
+  let headers = withCustomHeaders(init.headers, custom);
   let current = url;
   let method = init.method;
   let body: RequestInit["body"] = init.body;
-
-  // The loop moves one hop; how that hop travels is decided once. Routed sends
-  // resolve per hop through `routeFor`, because `NO_PROXY` can exempt this one
-  // and not the next.
-  const send: Send = proxy
-    ? (target, request) => fetchViaRoute(routeFor(proxy, new URL(target)), target, request)
-    : (target, request) => fetch(target, { ...init, ...request });
+  const send = vendorSender(proxy, init);
 
   for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
-    const request: VendorRequestInit = {
-      method,
-      body,
-      headers,
-      signal: init.signal ?? undefined,
-      redirect: "manual",
-    };
-    const response = await send(current, request);
+    const response = await send(current, hopRequest(init, { method, body, headers }));
     if (!REDIRECT_STATUSES.has(response.status)) return response;
 
     const location = response.headers.get("location");
@@ -182,14 +304,15 @@ async function requestVendor(
     if (!isHttpScheme(next.protocol)) {
       throw new Error(`Refusing to follow a redirect to ${next.protocol} from ${url}`);
     }
-    // The configured headers are gone with the rest: this is a host they were
-    // not configured for.
-    if (next.origin !== origin) headers = forwardedHeaders(init.headers);
+    // Leaving the origin drops configured credentials and any request body
+    // that could carry one: never replay a secret to a host it was not for.
+    if (next.origin !== origin) {
+      headers = forwardedHeaders(init.headers);
+      if (method !== "GET" && method !== "HEAD") method = "GET";
+      body = undefined;
+    }
     // A redirected POST is replayed as a GET where the protocol says so.
-    if (
-      response.status === 303 ||
-      ((response.status === 301 || response.status === 302) && method === "POST")
-    ) {
+    if (redirectsToGet(response.status, method)) {
       method = "GET";
       body = undefined;
     }

@@ -1,16 +1,17 @@
 import type {
-  FetchContext,
+  FetchCallContext,
   FetchFormat,
   FetchResponse,
-  FullProvider,
-  ProviderCredentials,
-  ProviderMeta,
-  ProviderRuntime,
-  SearchContext,
+  ProviderDefinition,
+  SearchCallContext,
   SearchResponse,
-  SearchResult,
 } from "#src/catalog/types.ts";
-import { BaseUrlProvider, toSearchResults } from "#src/providers/vendor.ts";
+import {
+  providerApiKey,
+  providerBaseUrl,
+  providerRequest,
+  toSearchResults,
+} from "#src/providers/vendor.ts";
 import { emptyContentError, readApiJson } from "#src/support/http.ts";
 
 export const FASTCRW_DEFAULT_URL = "https://api.fastcrw.com";
@@ -18,30 +19,18 @@ const FASTCRW_API_KEY_ENV_VAR = "FASTCRW_API_KEY";
 /** The vendor's own name for the same key; accepted so a CRW setup works as-is. */
 const CRW_API_KEY_ENV_VAR = "CRW_API_KEY";
 const FASTCRW_URL_ENV_VAR = "FASTCRW_URL";
+const FASTCRW_PROVIDER_NAME = "fastcrw";
+const FASTCRW_PROVIDER_LABEL = "FastCRW";
 
 // CRW's API is versioned under /v1 on both the hosted API and a self-hosted
 // instance, so the base URL is the instance root.
 const CRW_SEARCH_PATH = "/v1/search";
 const CRW_SCRAPE_PATH = "/v1/scrape";
-
-export const FASTCRW_PROVIDER_META: ProviderMeta = {
-  name: "fastcrw",
-  label: "FastCRW",
-  capabilities: { search: true, fetch: true },
-  connection: {
-    // The default endpoint is the hosted API, where every call needs a key. A
-    // self-hosted instance ignores the token it is sent, so a key is still
-    // declared as required.
-    apiKey: { required: true, env: [FASTCRW_API_KEY_ENV_VAR, CRW_API_KEY_ENV_VAR] },
-    baseUrl: { required: true, env: [FASTCRW_URL_ENV_VAR], default: FASTCRW_DEFAULT_URL },
-  },
-  create: (creds: ProviderCredentials, runtime?: ProviderRuntime) =>
-    new FastcrwProvider({
-      apiKey: creds.apiKey,
-      baseUrl: creds.baseUrl,
-      headers: creds.headers?.api,
-      proxy: runtime?.proxy,
-    }),
+const FASTCRW_TIME_RANGE: Record<NonNullable<SearchCallContext["recency"]>, string> = {
+  day: "qdr:d",
+  week: "qdr:w",
+  month: "qdr:m",
+  year: "qdr:y",
 };
 
 interface FastcrwSearchRow {
@@ -100,70 +89,95 @@ function searchRows(data: FastcrwSearchResponse["data"]): FastcrwSearchRow[] {
 }
 
 /**
- * Maps CRW's result rows onto the tool's shape. `snippet` and `description`
- * carry the same line; the Firecrawl-compatible name is preferred.
+ * The headers every request carries: JSON, plus the key when one resolved.
  *
- * @param rows - The parsed rows.
- * @returns The results the tool reports.
+ * @param apiKey - The resolved API key, if any.
+ * @returns A fresh header map for one request.
  */
-function normalizeFastcrwResults(rows: FastcrwSearchRow[]): SearchResult[] {
-  return toSearchResults(rows, (row) => ({
-    title: row.title,
-    url: row.url,
-    snippet: row.snippet ?? row.description,
-  }));
+function fastcrwHeaders(apiKey: string): Record<string, string> {
+  const headers: Record<string, string> = { "Content-Type": "application/json" };
+  if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
+  return headers;
 }
 
-export class FastcrwProvider extends BaseUrlProvider implements FullProvider {
-  readonly name = FASTCRW_PROVIDER_META.name;
-  readonly label = FASTCRW_PROVIDER_META.label;
+export const FASTCRW_PROVIDER_META = {
+  name: FASTCRW_PROVIDER_NAME,
+  label: FASTCRW_PROVIDER_LABEL,
+  connection: {
+    // The default endpoint is the hosted API, where every call needs a key. A
+    // self-hosted instance ignores the token it is sent, so a key is still
+    // declared as required.
+    apiKey: { required: true, env: [FASTCRW_API_KEY_ENV_VAR, CRW_API_KEY_ENV_VAR] },
+    baseUrl: { required: true, env: [FASTCRW_URL_ENV_VAR], default: FASTCRW_DEFAULT_URL },
+  },
+  headers: { api: true },
+  search: {
+    features: {
+      recency: true,
+      includeDomains: true,
+      excludeDomains: true,
+      language: true,
+    },
+    async run(query: string, context: SearchCallContext): Promise<SearchResponse> {
+      const { maxResults, signal, recency, includeDomains, excludeDomains, language } = context;
+      const baseUrl = providerBaseUrl(context);
+      const apiKey = providerApiKey(context);
+      const request = providerRequest(context);
+      const res = await request(`${baseUrl}${CRW_SEARCH_PATH}`, {
+        method: "POST",
+        headers: fastcrwHeaders(apiKey),
+        body: JSON.stringify({
+          query,
+          limit: maxResults,
+          ...(recency ? { tbs: FASTCRW_TIME_RANGE[recency] } : {}),
+          ...(includeDomains?.length ? { includeDomains } : {}),
+          ...(excludeDomains?.length ? { excludeDomains } : {}),
+          ...(language ? { lang: language } : {}),
+        }),
+        signal,
+      });
 
-  /**
-   * The headers every request carries: JSON, plus the key when one resolved.
-   *
-   * @returns A fresh header map for one request.
-   */
-  private headers(): Record<string, string> {
-    const headers: Record<string, string> = { "Content-Type": "application/json" };
-    if (this.apiKey) headers.Authorization = `Bearer ${this.apiKey}`;
-    return headers;
-  }
+      const raw = await readApiJson<FastcrwSearchResponse>(res, FASTCRW_PROVIDER_LABEL, "Search");
+      // `snippet` and `description` carry the same line; the
+      // Firecrawl-compatible name is preferred.
+      return {
+        results: toSearchResults(searchRows(raw.data), (row) => ({
+          title: row.title,
+          url: row.url,
+          snippet: row.snippet ?? row.description,
+        })),
+      };
+    },
+  },
+  fetch: {
+    async run(url: string, format: FetchFormat, context: FetchCallContext): Promise<FetchResponse> {
+      const { signal } = context;
+      const baseUrl = providerBaseUrl(context);
+      const apiKey = providerApiKey(context);
+      const request = providerRequest(context);
+      const wants = SCRAPE_FORMATS[format];
+      const res = await request(`${baseUrl}${CRW_SCRAPE_PATH}`, {
+        method: "POST",
+        headers: fastcrwHeaders(apiKey),
+        body: JSON.stringify({ url, formats: [wants.request] }),
+        signal,
+      });
 
-  async search(query: string, context: SearchContext): Promise<SearchResponse> {
-    const { maxResults, signal } = context;
-    const res = await this.request(`${this.baseUrl}${CRW_SEARCH_PATH}`, {
-      method: "POST",
-      headers: this.headers(),
-      body: JSON.stringify({ query, limit: maxResults }),
-      signal,
-    });
+      const raw = await readApiJson<FastcrwScrapeResponse>(res, FASTCRW_PROVIDER_LABEL, "Fetch");
+      if (!raw.success) {
+        throw new Error(
+          `${FASTCRW_PROVIDER_LABEL} Fetch API error: ${raw.error ?? "scrape failed"}`,
+        );
+      }
 
-    const raw = await readApiJson<FastcrwSearchResponse>(res, this.label, "Search");
-    return { results: normalizeFastcrwResults(searchRows(raw.data)) };
-  }
+      const content = raw.data?.[wants.field];
+      if (!content) throw emptyContentError(FASTCRW_PROVIDER_LABEL, url);
 
-  async fetch(url: string, format: FetchFormat, context: FetchContext): Promise<FetchResponse> {
-    const { signal } = context;
-    const wants = SCRAPE_FORMATS[format];
-    const res = await this.request(`${this.baseUrl}${CRW_SCRAPE_PATH}`, {
-      method: "POST",
-      headers: this.headers(),
-      body: JSON.stringify({ url, formats: [wants.request] }),
-      signal,
-    });
-
-    const raw = await readApiJson<FastcrwScrapeResponse>(res, this.label, "Fetch");
-    if (!raw.success) {
-      throw new Error(`${this.label} Fetch API error: ${raw.error ?? "scrape failed"}`);
-    }
-
-    const content = raw.data?.[wants.field];
-    if (!content) throw emptyContentError(this.label, url);
-
-    return {
-      text: content,
-      title: raw.data?.metadata?.title || undefined,
-      contentType: wants.contentType,
-    };
-  }
-}
+      return {
+        text: content,
+        title: raw.data?.metadata?.title || undefined,
+        contentType: wants.contentType,
+      };
+    },
+  },
+} as const satisfies ProviderDefinition;

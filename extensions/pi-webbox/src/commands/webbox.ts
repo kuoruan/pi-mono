@@ -8,17 +8,13 @@
 
 import type { ExtensionAPI, ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 
-import { getConfigPath, readConfig, writeConfig } from "#src/config/config.ts";
 import type { WebToolsConfig } from "#src/config/schema.ts";
 import type { WebboxSession } from "#src/session.ts";
-import { bindSession } from "#src/session.ts";
-import { registerWebSearchTool } from "#src/tools/web-search.ts";
 
 import { runProviderSetup } from "./config-flow.ts";
 import { formatOverview, formatProviders, formatStatusReport } from "./show.ts";
 import { HELP_TEXT, SUBCOMMANDS, type SubcommandName, USAGE } from "./subcommands.ts";
 
-const CONFIG_PATH = getConfigPath();
 const WEB_TOOLS_COMMAND_NAME = "webbox";
 const UNCHANGED_MESSAGE = "Web tools config unchanged";
 
@@ -29,14 +25,15 @@ const UNCHANGED_MESSAGE = "Web tools config unchanged";
  * is a compile error rather than a command that advertises itself and then
  * prints the usage line.
  */
+type ReportRenderer = (c: WebToolsConfig, s: WebboxSession) => string;
+
 const REPORTS = {
   status: formatStatusReport,
   providers: formatProviders,
   help: () => HELP_TEXT,
-} satisfies Record<
-  Exclude<SubcommandName, "config">,
-  (c: WebToolsConfig, s: WebboxSession) => string
->;
+} satisfies Record<Exclude<SubcommandName, "config">, ReportRenderer>;
+
+const REPORTS_BY_ACTION = new Map<string, ReportRenderer>(Object.entries(REPORTS));
 
 /**
  * The renderer for a word, when it is one of the read-only subcommands.
@@ -44,8 +41,8 @@ const REPORTS = {
  * @param action - The word typed after `/webbox`.
  * @returns Its renderer, or `undefined` when it is `config` or not a subcommand.
  */
-function reportFor(action: string): ((c: WebToolsConfig, s: WebboxSession) => string) | undefined {
-  return action in REPORTS ? REPORTS[action as keyof typeof REPORTS] : undefined;
+function reportFor(action: string): ReportRenderer | undefined {
+  return REPORTS_BY_ACTION.get(action);
 }
 
 export function registerWebSearchConfigCommand(pi: ExtensionAPI, session: WebboxSession): void {
@@ -65,7 +62,7 @@ export function registerWebSearchConfigCommand(pi: ExtensionAPI, session: Webbox
       }));
     },
     handler: async (args, ctx) => {
-      const current = readConfig();
+      const current = session.store.read();
       const [action, ...rest] = args.trim().split(/\s+/).filter(Boolean);
 
       // The read-only entries answer before the interactive check: they need no
@@ -102,52 +99,45 @@ export function registerWebSearchConfigCommand(pi: ExtensionAPI, session: Webbox
         ctx.ui.notify(outcome.message, "error");
         return;
       }
-      persistConfig(pi, session, ctx, outcome.config, outcome.message, outcome.toolsChanged);
+      persistConfig({ session, ctx, next: outcome.config, savedMessage: outcome.message });
     },
   });
 }
+interface PersistConfigOptions {
+  /** The session a same-set save updates. */
+  session: WebboxSession;
+  /** The command context the notification goes through. */
+  ctx: ExtensionCommandContext;
+  /** The config to write. */
+  next: WebToolsConfig;
+  /** The success notification for this branch. */
+  savedMessage: string;
+}
+
 /**
  * Persists a `/webbox` change and reports exactly what happened.
  *
  * The single save path: it owes an honest failure message (never "Saved …"
- * after a failed write), and — only when the tool set is unchanged — a search
- * schema refresh. A save that changes the set cannot unregister anything, so it
- * says a restart is needed instead.
+ * after a failed write). Only after a successful write does it hand the config
+ * to the session, which applies a same-set save and reports a changed tool set
+ * as needing a restart.
  *
- * @param pi - The extension API, needed to re-register `web_search`.
- * @param session - The session a same-set save updates.
- * @param ctx - The command context the notification goes through.
- * @param next - The config to write.
- * @param savedMessage - The success notification for this branch.
- * @param changesTools - Whether the registered tool set differs from `next`.
+ * @param options - The save's session, context, config and success message.
  */
-function persistConfig(
-  pi: ExtensionAPI,
-  session: WebboxSession,
-  ctx: ExtensionCommandContext,
-  next: WebToolsConfig,
-  savedMessage: string,
-  changesTools: boolean,
-): void {
-  if (!writeConfig(next)) {
+function persistConfig(options: PersistConfigOptions): void {
+  const { session, ctx, next, savedMessage } = options;
+  if (!session.store.write(next)) {
     ctx.ui.notify(
-      `Failed to save web tools config to ${CONFIG_PATH} — the file could not be written`,
+      `Failed to save web tools config to ${session.store.paths.configFile} — the file could not be written`,
       "error",
     );
     return;
   }
 
-  if (changesTools) {
+  const change = session.applySavedConfig(next);
+  if (change.toolsChanged) {
     ctx.ui.notify(`${savedMessage}. Restart Pi for the tool set to change`, "info");
     return;
   }
-
-  // A save that keeps the tool set applies now: the tools read their binding
-  // from the session, so updating it is enough for the tool bindings. The
-  // `web_search` provider enum is baked into its registered schema, so its
-  // definition is rebuilt here (Pi replaces a re-registered definition). A save
-  // that changes the set leaves the session alone until the next load.
-  bindSession(session, next);
-  registerWebSearchTool(pi, session);
   ctx.ui.notify(savedMessage, "info");
 }

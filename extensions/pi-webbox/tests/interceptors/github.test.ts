@@ -46,7 +46,9 @@ const mockExecFile = vi.fn<(...args: unknown[]) => unknown>();
 // whatever this mock answers through the callback, the fake's default child
 // closes one microtask later; a mock that returns its own child (`on`-able) is
 // timed by hand instead — that is how a test holds `close` past the callback.
-const gh = createExecFileFake((file, args, callback) => mockExecFile(file, args, callback));
+const gh = createExecFileFake((file, args, callback, options) =>
+  mockExecFile(file, args, options, callback),
+);
 
 // The factory cannot touch `gh` yet (it runs while this file's imports are
 // being hoisted), so it defers to it per call.
@@ -107,8 +109,8 @@ afterEach(() => {
 // Tests construct their own seeded cache when they need to inject clone results.
 function make(
   opts: {
-    maxRepoSizeMB?: number;
-    cloneTimeoutSeconds?: number;
+    maxRepoSizeBytes?: number;
+    cloneTimeoutMs?: number;
     clonePath?: string;
   } = {},
 ): InstanceType<typeof GitHubInterceptor> {
@@ -171,6 +173,17 @@ describe("parseGitHubUrl", () => {
 
   it("returns null when blob/tree has no ref segment", () => {
     expect(parseGitHubUrl("https://github.com/owner/repo/blob")).toBeNull();
+  });
+
+  it.each([
+    "https://github.com/owner/repo/blob/main/..",
+    "https://github.com/owner/repo/blob/main/%2e%2e",
+    "https://github.com/owner/repo/blob/main/a%2Fb",
+    "https://github.com/owner/repo/blob/main/a%5Cb",
+    "https://github.com/owner/repo/blob/main/a%3Fb",
+    "https://github.com/owner/repo/blob/main/a%23b",
+  ])("returns null for unsafe path segments: %s", (url) => {
+    expect(parseGitHubUrl(url)).toBeNull();
   });
 
   it("parses a blob URL", () => {
@@ -237,25 +250,44 @@ describe("resolveGitHubOptions", () => {
   });
 
   it("user object form implies opt-in regardless of consumer default", () => {
-    const r = resolveGitHubOptions({ maxRepoSizeMB: 1000 }, false);
+    const r = resolveGitHubOptions({ maxRepoSize: "1000MB" }, false);
     expect(r.enabled).toBe(true);
-    expect(r.maxRepoSizeMB).toBe(1000);
-    expect(r.cloneTimeoutSeconds).toBe(DEFAULTS.cloneTimeoutSeconds);
+    expect(r.maxRepoSizeBytes).toBe(1000 * 1024 * 1024);
+    expect(r.cloneTimeoutMs).toBe(DEFAULTS.cloneTimeoutMs);
     expect(r.clonePath).toBe(DEFAULTS.clonePath);
   });
 
   it('user object with explicit "enabled": false honors it', () => {
-    const r = resolveGitHubOptions({ enabled: false, maxRepoSizeMB: 1000 }, true);
+    const r = resolveGitHubOptions({ enabled: false, maxRepoSize: "1000MB" }, true);
     expect(r.enabled).toBe(false);
-    expect(r.maxRepoSizeMB).toBe(1000);
+    expect(r.maxRepoSizeBytes).toBe(1000 * 1024 * 1024);
   });
 
   it("user object overrides every default field", () => {
     const r = resolveGitHubOptions(
-      { maxRepoSizeMB: 1, cloneTimeoutSeconds: 2, clonePath: "/x" },
+      { maxRepoSize: "1MB", cloneTimeout: "2s", clonePath: "/x" },
       undefined,
     );
-    expect(r).toEqual({ enabled: true, maxRepoSizeMB: 1, cloneTimeoutSeconds: 2, clonePath: "/x" });
+    expect(r).toEqual({
+      enabled: true,
+      maxRepoSizeBytes: 1024 * 1024,
+      cloneTimeoutMs: 2000,
+      clonePath: "/x",
+    });
+  });
+
+  it("ignores the removed size and timeout keys and keeps defaults", () => {
+    const r = resolveGitHubOptions(
+      { maxRepoSizeMB: 1000, cloneTimeoutSeconds: 2, clonePath: "/x" } as never,
+      false,
+    );
+    expect(r).toEqual({ ...DEFAULTS, enabled: true, clonePath: "/x" });
+  });
+
+  it("rejects unitless sizes and bare timeout numbers by falling back to defaults", () => {
+    const r = resolveGitHubOptions({ maxRepoSize: "350", cloneTimeout: "30" } as never, false);
+    expect(r.maxRepoSizeBytes).toBe(DEFAULTS.maxRepoSizeBytes);
+    expect(r.cloneTimeoutMs).toBe(DEFAULTS.cloneTimeoutMs);
   });
 });
 
@@ -750,6 +782,62 @@ describe("fetchViaApi paths (gh mocked to return API responses)", () => {
     expect(r!.text).toContain("const v = 2;");
   });
 
+  it("percent-encodes file paths and refs in API endpoints", async () => {
+    const apiPaths: string[] = [];
+    mockExecFile.mockImplementation((...args: unknown[]) => {
+      const cmdArgs = args[1] as string[];
+      const cb = args[args.length - 1] as (err: Error | null, stdout?: string) => void;
+      if (cmdArgs[0] === "--version") {
+        cb(null, "gh version 2.0.0");
+        return;
+      }
+      if (cmdArgs[0] === "api") {
+        const apiPath = cmdArgs[1] as string;
+        apiPaths.push(apiPath);
+        cb(null, apiPath.includes("/contents/") ? Buffer.from("ok").toString("base64") : "main");
+        return;
+      }
+      cb(new Error("unexpected command"), "");
+    });
+
+    const r = await make().intercept(
+      "https://github.com/owner/repo/blob/feature%2Fone/src/file%20name.ts",
+      { format: "text" },
+    );
+    expect(r?.text).toContain("ok");
+    const contentsPath = apiPaths.find((path) => path.includes("/contents/"));
+    expect(contentsPath).toContain("/contents/src/file%20name.ts?ref=feature%2Fone");
+  });
+
+  it("passes the request cancellation signal to gh api calls", async () => {
+    const signals: unknown[] = [];
+    mockExecFile.mockImplementation((...args: unknown[]) => {
+      const cmdArgs = args[1] as string[];
+      const options = args[2] as { signal?: AbortSignal } | undefined;
+      const cb = args[args.length - 1] as (err: Error | null, stdout?: string) => void;
+      if (cmdArgs[0] === "--version") {
+        cb(null, "gh version 2.0.0");
+        return;
+      }
+      if (cmdArgs[0] === "api") {
+        signals.push(options?.signal);
+        cb(null, cmdArgs[3] === ".default_branch" ? "main" : Buffer.from("ok").toString("base64"));
+        return;
+      }
+      cb(new Error("unexpected command"), "");
+    });
+    const controller = new AbortController();
+
+    const r = await make().intercept("https://github.com/owner/repo/blob/main/file.ts", {
+      format: "text",
+      signal: controller.signal,
+    });
+
+    expect(r?.text).toContain("ok");
+    expect(signals.length).toBeGreaterThan(0);
+    expect(signals.every((signal) => signal === controller.signal)).toBe(true);
+  });
+
   it("clones repo via gh when gh available and size below threshold", async () => {
     const cloneTarget = mkdtempSync(join(tmpdir(), "pi-webbox-gh-clone-"));
     try {
@@ -1045,7 +1133,7 @@ describe("fetchViaApi paths (gh mocked to return API responses)", () => {
     expect(r!.text).toContain("const sha = true;");
   });
 
-  it("maxRepoSizeMB override threshold is honored", async () => {
+  it("maxRepoSizeBytes override threshold is honored", async () => {
     // Override threshold to 50MB; with size=400MB, hits oversized path.
     const readmeB64 = Buffer.from("# Big Repo").toString("base64");
     makeGhApiMock({
@@ -1054,9 +1142,12 @@ describe("fetchViaApi paths (gh mocked to return API responses)", () => {
       ".tree[].path": "file.ts",
       "repos/owner/repo/readme": readmeB64,
     });
-    const r = await make({ maxRepoSizeMB: 50 }).intercept("https://github.com/owner/repo", {
-      format: "text",
-    });
+    const r = await make({ maxRepoSizeBytes: 50 * 1024 * 1024 }).intercept(
+      "https://github.com/owner/repo",
+      {
+        format: "text",
+      },
+    );
     expect(r).not.toBeNull();
     expect(r!.text).toMatch(/threshold: 50/);
   });

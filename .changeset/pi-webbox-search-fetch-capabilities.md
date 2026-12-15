@@ -2,4 +2,10 @@
 "pi-webbox": minor
 ---
 
-Add opt-in search filters and batch search queries, batch URL fetching, ordered search and fetch provider chains with automatic fallback, an optional persistent content cache with `get_web_content`, local PDF text extraction, and GitHub issue/pull request reads. Default behavior stays unchanged unless the new parameters or settings are used.
+- `web_search` now works without an API key using DuckDuckGo by default; add filters (recency, domains, language, and region), batch queries, and provider fallback.
+- `web_fetch` now supports fetching multiple URLs, extracting text from PDFs locally (including CJK documents), saving recognized binary responses with a configurable download limit, and decoding all HTML character entities.
+- Add an optional persistent content cache (`fetch.cache`) and the `web_cached_content` tool for paging through or searching cached content.
+- Read GitHub issues and pull requests when the GitHub interceptor is enabled.
+- Configure the Grok or Gemini `web_answer` model through provider options (`options.<provider>.model`) or its environment variable (`XAI_ANSWER_MODEL`, `GEMINI_ANSWER_MODEL`); the default model stays pinned.
+
+Existing built-in providers keep working, and the new features are opt-in except the new default search provider. This release also includes breaking provider API cleanup: provider modules and package embedders must update to the new provider API; see `docs/dev/custom-providers.md` and the developer docs. The GitHub interceptor's config keys changed from `maxRepoSizeMB` and `cloneTimeoutSeconds` to `maxRepoSize` (for example `"350MB"`) and `cloneTimeout` (for example `"30s"`); the old keys are ignored and fall back to defaults.

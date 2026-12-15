@@ -17,20 +17,22 @@ import {
   realpathSync,
   statSync,
 } from "node:fs";
-import { extname, resolve as resolvePath, sep as pathSep } from "node:path";
+import { extname, resolve, sep } from "node:path";
 
 import { formatSize } from "@earendil-works/pi-coding-agent";
+
+import { isRecord } from "#src/support/values.ts";
 
 import type { GitHubUrlInfo } from "./url.ts";
 
 export const MAX_TREE_ENTRIES = 200;
-export const MAX_INLINE_FILE_CHARS = 100_000;
+const MAX_INLINE_FILE_CHARS = 100_000;
 /** README bytes kept inline, in either the API or the cloned route. */
 const MAX_README_CHARS = 8192;
 
 /** Bounds for the issue/PR view's conversation section. */
-export const MAX_ISSUE_COMMENTS = 50;
-export const MAX_ISSUE_COMMENT_CHARS = 1000;
+const MAX_ISSUE_COMMENTS = 50;
+const MAX_ISSUE_COMMENT_CHARS = 1000;
 const MAX_ISSUE_OUTPUT_CHARS = 50_000;
 
 export interface GitHubThreadData {
@@ -42,6 +44,42 @@ export interface GitHubThreadData {
   createdAt?: string;
   body?: string;
   comments: Array<{ author?: string; createdAt?: string; body: string }>;
+}
+
+type JsonParseResult = { ok: true; value: unknown } | { ok: false };
+
+function tryParseJson(text: string): JsonParseResult {
+  try {
+    return { ok: true, value: JSON.parse(text) };
+  } catch {
+    return { ok: false };
+  }
+}
+
+function asRecord(value: unknown): Record<string, unknown> | null {
+  return isRecord(value) ? value : null;
+}
+
+function loginOf(value: unknown): string | undefined {
+  const record = asRecord(value);
+  return typeof record?.login === "string" ? record.login : undefined;
+}
+
+function optionalString(record: Record<string, unknown>, key: string): string | undefined {
+  const value = record[key];
+  return typeof value === "string" ? value : undefined;
+}
+
+type ThreadComment = GitHubThreadData["comments"][number];
+
+function parseThreadComment(entry: unknown): ThreadComment | null {
+  const comment = asRecord(entry);
+  if (!comment || typeof comment.body !== "string") return null;
+  return {
+    author: loginOf(comment.user),
+    createdAt: optionalString(comment, "created_at"),
+    body: comment.body,
+  };
 }
 
 /**
@@ -56,45 +94,21 @@ export function parseGitHubThreadJson(
   issueJson: string,
   commentsJson: string,
 ): Omit<GitHubThreadData, "kind" | "number"> | null {
-  let issue: unknown;
-  let comments: unknown;
-  try {
-    issue = JSON.parse(issueJson);
-    comments = JSON.parse(commentsJson);
-  } catch {
-    return null;
-  }
-  if (!issue || typeof issue !== "object" || !Array.isArray(comments)) return null;
-  const record = issue as Record<string, unknown>;
+  const issueResult = tryParseJson(issueJson);
+  const commentsResult = tryParseJson(commentsJson);
+  if (!issueResult.ok || !commentsResult.ok) return null;
+  const record = asRecord(issueResult.value);
+  if (!record || !Array.isArray(commentsResult.value)) return null;
   if (typeof record.title !== "string" || typeof record.state !== "string") return null;
-  const user = record.user;
-  const author =
-    user && typeof user === "object" && typeof (user as Record<string, unknown>).login === "string"
-      ? ((user as Record<string, unknown>).login as string)
-      : undefined;
   return {
     title: record.title,
     state: record.state,
-    author,
-    createdAt: typeof record.created_at === "string" ? record.created_at : undefined,
-    body: typeof record.body === "string" ? record.body : undefined,
-    comments: comments.flatMap((entry) => {
-      if (!entry || typeof entry !== "object") return [];
-      const comment = entry as Record<string, unknown>;
-      if (typeof comment.body !== "string") return [];
-      const commentUser = comment.user;
-      return [
-        {
-          author:
-            commentUser &&
-            typeof commentUser === "object" &&
-            typeof (commentUser as Record<string, unknown>).login === "string"
-              ? ((commentUser as Record<string, unknown>).login as string)
-              : undefined,
-          createdAt: typeof comment.created_at === "string" ? comment.created_at : undefined,
-          body: comment.body,
-        },
-      ];
+    author: loginOf(record.user),
+    createdAt: optionalString(record, "created_at"),
+    body: optionalString(record, "body"),
+    comments: commentsResult.value.flatMap((entry) => {
+      const comment = parseThreadComment(entry);
+      return comment ? [comment] : [];
     }),
   };
 }
@@ -327,10 +341,10 @@ function isBinaryFile(filePath: string): boolean {
  * @returns The absolute path, or `null` when it leaves the repository.
  */
 function resolveWithinRepo(rootPath: string, relativePath: string): string | null {
-  const normalizedRoot = resolvePath(rootPath);
-  const candidate = resolvePath(normalizedRoot, relativePath);
+  const normalizedRoot = resolve(rootPath);
+  const candidate = resolve(normalizedRoot, relativePath);
   if (candidate !== normalizedRoot) {
-    const rootPrefix = normalizedRoot.endsWith(pathSep) ? normalizedRoot : normalizedRoot + pathSep;
+    const rootPrefix = normalizedRoot.endsWith(sep) ? normalizedRoot : normalizedRoot + sep;
     if (!candidate.startsWith(rootPrefix)) return null;
   }
   if (!existsSync(candidate)) return candidate;
@@ -338,7 +352,7 @@ function resolveWithinRepo(rootPath: string, relativePath: string): string | nul
     const realRoot = realpathSync(normalizedRoot);
     const realCandidate = realpathSync(candidate);
     if (realCandidate === realRoot) return candidate;
-    const realRootPrefix = realRoot.endsWith(pathSep) ? realRoot : realRoot + pathSep;
+    const realRootPrefix = realRoot.endsWith(sep) ? realRoot : realRoot + sep;
     return realCandidate.startsWith(realRootPrefix) ? candidate : null;
   } catch /* c8 ignore next */ {
     return null;
@@ -452,6 +466,66 @@ function missingPathView(path: string, localPath: string): string[] {
   ];
 }
 
+function rootView(localPath: string): string[] {
+  const lines = ["## Structure", buildTree(localPath), ""];
+  const readme = readReadme(localPath);
+  if (readme) {
+    lines.push("## README.md", readme, "");
+  }
+  lines.push(EXPLORE_HINT);
+  return lines;
+}
+
+function treeView(localPath: string, dirPath: string): string[] {
+  const fullDirPath = resolveWithinRepo(localPath, dirPath);
+  const lines =
+    fullDirPath && existsSync(fullDirPath)
+      ? [`## ${dirPath || "/"}`, buildDirListing(localPath, dirPath)]
+      : missingPathView(dirPath, localPath);
+  lines.push("", EXPLORE_HINT);
+  return lines;
+}
+
+function fileView(filePath: string, fullFilePath: string, size: number): string[] {
+  if (isBinaryFile(fullFilePath)) {
+    const ext = extname(filePath).replace(".", "");
+    return [
+      `## ${filePath}`,
+      `Binary file (${ext}, ${formatSize(size)}). Use \`read\` or \`bash\` tools at the path above to inspect.`,
+    ];
+  }
+
+  let content: string;
+  try {
+    content = readFileSync(fullFilePath, "utf-8");
+  } catch {
+    return [`Could not read \`${filePath}\` as UTF-8 text.`, "", EXPLORE_HINT];
+  }
+
+  return [`## ${filePath}`, truncateInlineFile(content, fullFilePath), "", EXPLORE_HINT];
+}
+
+function blobView(localPath: string, filePath: string): string[] {
+  const fullFilePath = resolveWithinRepo(localPath, filePath);
+  if (!fullFilePath || !existsSync(fullFilePath)) {
+    return [...missingPathView(filePath, localPath), "", EXPLORE_HINT];
+  }
+
+  let stat: ReturnType<typeof statSync>;
+  try {
+    stat = statSync(fullFilePath);
+  } catch (err) /* c8 ignore next */ {
+    const message = err instanceof Error ? err.message : String(err);
+    return [`Could not inspect \`${filePath}\`: ${message}`, "", EXPLORE_HINT];
+  }
+
+  if (stat.isDirectory()) {
+    return [`## ${filePath || "/"}`, buildDirListing(localPath, filePath), "", EXPLORE_HINT];
+  }
+
+  return fileView(filePath, fullFilePath, stat.size);
+}
+
 /**
  * Renders what a cloned repository offers the model: the README plus the view
  * the URL named.
@@ -461,89 +535,15 @@ function missingPathView(path: string, localPath: string): string[] {
  * @returns The content to hand back as a `FetchResponse`.
  */
 export function generateCloneContent(localPath: string, info: GitHubUrlInfo): string {
-  const lines: string[] = [];
-  lines.push(`Repository cloned to: ${localPath}`);
-  lines.push("");
-
+  const lines = [`Repository cloned to: ${localPath}`, ""];
   if (info.type === "root") {
-    lines.push("## Structure");
-    lines.push(buildTree(localPath));
-    lines.push("");
-    const readme = readReadme(localPath);
-    if (readme) {
-      lines.push("## README.md");
-      lines.push(readme);
-      lines.push("");
-    }
-    lines.push(EXPLORE_HINT);
+    lines.push(...rootView(localPath));
     return lines.join("\n");
   }
-
   if (info.type === "tree") {
-    const dirPath = info.path || "";
-    const fullDirPath = resolveWithinRepo(localPath, dirPath);
-    if (!fullDirPath || !existsSync(fullDirPath)) {
-      lines.push(...missingPathView(dirPath, localPath));
-    } else {
-      lines.push(`## ${dirPath || "/"}`);
-      lines.push(buildDirListing(localPath, dirPath));
-    }
-    lines.push("");
-    lines.push(EXPLORE_HINT);
+    lines.push(...treeView(localPath, info.path || ""));
     return lines.join("\n");
   }
-
-  // blob
-  const filePath = info.path || "";
-  const fullFilePath = resolveWithinRepo(localPath, filePath);
-  if (!fullFilePath || !existsSync(fullFilePath)) {
-    lines.push(...missingPathView(filePath, localPath));
-    lines.push("");
-    lines.push(EXPLORE_HINT);
-    return lines.join("\n");
-  }
-
-  let stat: ReturnType<typeof statSync>;
-  try {
-    stat = statSync(fullFilePath);
-  } catch (err) /* c8 ignore next */ {
-    const message = err instanceof Error ? err.message : String(err);
-    lines.push(`Could not inspect \`${filePath}\`: ${message}`);
-    lines.push("");
-    lines.push(EXPLORE_HINT);
-    return lines.join("\n");
-  }
-
-  if (stat.isDirectory()) {
-    lines.push(`## ${filePath || "/"}`);
-    lines.push(buildDirListing(localPath, filePath));
-    lines.push("");
-    lines.push(EXPLORE_HINT);
-    return lines.join("\n");
-  }
-
-  if (isBinaryFile(fullFilePath)) {
-    const ext = extname(filePath).replace(".", "");
-    lines.push(`## ${filePath}`);
-    lines.push(
-      `Binary file (${ext}, ${formatSize(stat.size)}). Use \`read\` or \`bash\` tools at the path above to inspect.`,
-    );
-    return lines.join("\n");
-  }
-
-  let content: string;
-  try {
-    content = readFileSync(fullFilePath, "utf-8");
-  } catch {
-    lines.push(`Could not read \`${filePath}\` as UTF-8 text.`);
-    lines.push("");
-    lines.push(EXPLORE_HINT);
-    return lines.join("\n");
-  }
-
-  lines.push(`## ${filePath}`);
-  lines.push(truncateInlineFile(content, fullFilePath));
-  lines.push("");
-  lines.push(EXPLORE_HINT);
+  lines.push(...blobView(localPath, info.path || ""));
   return lines.join("\n");
 }

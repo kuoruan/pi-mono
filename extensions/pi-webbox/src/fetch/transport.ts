@@ -13,10 +13,11 @@
 import { isIP } from "node:net";
 import type { LookupFunction } from "node:net";
 
-import { Agent, fetch as undiciFetch } from "undici";
+import { Agent, fetch } from "undici";
 
 import { fetchViaRoute } from "#src/support/proxy-agents.ts";
 import { normalizeHostname } from "#src/support/url.ts";
+import { isNullOrUndef } from "#src/support/values.ts";
 
 /**
  * One request: a URL already cleared by the guard, plus either the addresses its
@@ -49,7 +50,7 @@ export function pinnedLookup(addresses: string[]): LookupFunction {
       callback(new Error("No validated address for this request"), "", undefined);
       return;
     }
-    if (typeof options === "object" && options !== null && "all" in options && options.all) {
+    if (typeof options === "object" && !isNullOrUndef(options) && "all" in options && options.all) {
       callback(null, records);
       return;
     }
@@ -102,8 +103,8 @@ export async function requestTransport(
   }
 
   const host = normalizeHostname(target.hostname);
-  const addresses = init.addresses ?? [];
-  if (addresses.length === 0) {
+  const addresses = init.addresses;
+  if (addresses === undefined || addresses.length === 0) {
     throw new Error(`No validated address for ${target.hostname}`);
   }
   if (isIP(host) !== 0 && !addresses.includes(host)) {
@@ -122,7 +123,7 @@ export async function requestTransport(
     dispatcher.destroy().catch(() => {});
   };
   try {
-    const response = await undiciFetch(target, {
+    const response = await fetch(target, {
       method: "GET",
       headers: init.headers,
       signal: init.signal,

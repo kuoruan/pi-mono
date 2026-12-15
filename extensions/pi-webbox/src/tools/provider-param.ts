@@ -12,19 +12,22 @@
 import { Type, type TSchema } from "typebox";
 
 import type { ProviderTool } from "#src/catalog/types.ts";
-import type { VisibleProviderNames } from "#src/config/instantiate.ts";
+import type { VisibleProviderNames } from "#src/runtime/prepare.ts";
 
 /** A tool that takes a per-call `provider`, as the model sees its name. */
 export type ProviderParamTool = `web_${ProviderTool}`;
 
 /**
- * Why only `web_fetch` carries a cost note: its default, the built-in `http`
- * provider, fetches locally under the host guard, so a per-call `provider` can
- * move the call onto a metered vendor.
+ * Tool-specific guidance appended to the shared provider description. Fetch's
+ * built-in `http` path is local, while vendors may bill; search's built-in
+ * `duckduckgo` path is keyless, while other providers may need a key.
  */
-const TOOL_NOTES: Partial<Record<ProviderParamTool, string>> = {
+const TOOL_NOTES: Record<ProviderParamTool, string> = {
+  web_answer: "",
   web_fetch:
-    " `http` fetches the page locally under the host guard; a vendor fetches it itself and may bill the call.",
+    " `http` fetches the page locally under the host guard; a remote provider fetches it itself and may bill the call.",
+  web_search:
+    " The built-in `duckduckgo` provider is keyless and uses DuckDuckGo's HTML endpoint; other search providers may require an API key.",
 };
 
 /**
@@ -73,8 +76,8 @@ function providerSelectionDescription(
   return (
     "Provider for this call, instead of the configured one. " +
     `One of: ${visible.names.join(", ")}. ` +
-    `Omitted, the call uses ${visible.active.name} (${visible.active.source}). ` +
-    "A provider whose key or URL is missing throws; nothing falls back." +
-    (TOOL_NOTES[tool] ?? "")
+    `If omitted, the call uses ${visible.active.name} (${visible.active.source}). ` +
+    "If the named provider is missing a required key or URL, the call throws instead of falling back." +
+    TOOL_NOTES[tool]
   );
 }

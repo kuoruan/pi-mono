@@ -7,53 +7,40 @@
  * A vendor's wire format, its auth header and its failure hints stay in its
  * adapter file.
  */
-import type { SearchResult } from "#src/catalog/types.ts";
+import type { ProviderCallContext, SearchResult } from "#src/catalog/types.ts";
 import type { VendorRequest } from "#src/support/http.ts";
 import { createVendorRequest } from "#src/support/http.ts";
-import type { ProxySetting } from "#src/support/proxy.ts";
 import { normalizedBaseUrl } from "#src/support/url.ts";
+import { isNullOrUndef } from "#src/support/values.ts";
 
-/** What every adapter is constructed with: the key, the headers, the proxy. */
-export interface VendorProviderOptions {
-  /** The API key the vendor's API authenticates with; absent when the provider declares none. */
-  apiKey?: string;
-  /** The `api` headers configured for this provider. */
-  headers?: Readonly<Record<string, string>>;
-  /** The `api` proxy setting this call runs with; absent means `direct`. */
-  proxy?: ProxySetting;
+/**
+ * The API key a provider call resolves to, trimmed; empty when absent.
+ *
+ * @param context - The provider call context.
+ * @returns The trimmed API key.
+ */
+export function providerApiKey(context: ProviderCallContext): string {
+  return context.creds.apiKey?.trim() ?? "";
 }
 
-/** An adapter that also talks to a configured endpoint. */
-export interface BaseUrlProviderOptions extends VendorProviderOptions {
-  /**
-   * The endpoint this call uses. Optional for the same reason `apiKey` is: the
-   * declaration marks it required and readiness refuses the call before the
-   * adapter is built, so the wiring carries what resolved, not what is missing.
-   */
-  baseUrl?: string;
+/**
+ * The request function for one provider call, carrying `api` headers and proxy.
+ *
+ * @param context - The provider call context.
+ * @returns The vendor request helper.
+ */
+export function providerRequest(context: ProviderCallContext): VendorRequest {
+  return createVendorRequest(context.creds.headers?.api, context.runtime.proxy);
 }
 
-export abstract class VendorBackedProvider {
-  /** The API key the vendor's API authenticates with; empty when the provider declares none. */
-  protected readonly apiKey: string;
-
-  /** The call to make instead of `fetch`. */
-  protected readonly request: VendorRequest;
-
-  constructor(options: VendorProviderOptions) {
-    this.apiKey = options.apiKey?.trim() ?? "";
-    this.request = createVendorRequest(options.headers, options.proxy);
-  }
-}
-
-/** Adds the normalized endpoint a base-URL adapter builds its paths from. */
-export abstract class BaseUrlProvider extends VendorBackedProvider {
-  protected readonly baseUrl: string;
-
-  constructor(options: BaseUrlProviderOptions) {
-    super(options);
-    this.baseUrl = normalizedBaseUrl(options.baseUrl);
-  }
+/**
+ * The normalized base URL for one base-URL provider call.
+ *
+ * @param context - The provider call context.
+ * @returns The normalized base URL.
+ */
+export function providerBaseUrl(context: ProviderCallContext): string {
+  return normalizedBaseUrl(context.creds.baseUrl);
 }
 
 /** The fields a vendor row can offer, before missing or null ones become empty strings. */
@@ -86,11 +73,15 @@ export function asRows<T>(value: readonly (T | null)[] | null | undefined): read
  * @returns One result per row, in order.
  */
 export function toSearchResults<T>(
-  rows: readonly T[],
+  rows: readonly T[] | null | undefined,
   pick: (row: T) => SearchRow,
 ): SearchResult[] {
-  return rows.map((row) => {
+  const results: SearchResult[] = [];
+  if (!Array.isArray(rows)) return results;
+  for (const row of rows) {
+    if (isNullOrUndef(row)) continue;
     const { title, url, snippet } = pick(row);
-    return { title: title ?? "", url: url ?? "", snippet: snippet ?? "" };
-  });
+    results.push({ title: title ?? "", url: url ?? "", snippet: snippet ?? "" });
+  }
+  return results;
 }

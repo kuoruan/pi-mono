@@ -1,33 +1,20 @@
 import type {
+  AnswerCallContext,
   AnswerCitation,
-  AnswerContext,
-  AnswerProvider,
   AnswerResponse,
-  ProviderCredentials,
-  ProviderMeta,
-  ProviderRuntime,
+  ProviderDefinition,
 } from "#src/catalog/types.ts";
-import { asRows, VendorBackedProvider } from "#src/providers/vendor.ts";
+import { asRows, providerApiKey, providerRequest } from "#src/providers/vendor.ts";
 import { readApiJson } from "#src/support/http.ts";
 
 const GEMINI_API_URL = "https://generativelanguage.googleapis.com/v1beta";
 const GEMINI_API_KEY_ENV_VAR = "GEMINI_API_KEY";
+const GEMINI_PROVIDER_NAME = "gemini";
+const GEMINI_PROVIDER_LABEL = "Gemini";
 // A model that accepts the `google_search` tool; the tool decides whether a
 // search is needed and grounds the answer in its results.
-const GEMINI_MODEL = "gemini-4-hydrogen";
-
-export const GEMINI_PROVIDER_META: ProviderMeta = {
-  name: "gemini",
-  label: "Gemini",
-  capabilities: { search: false, fetch: false, answer: true },
-  connection: { apiKey: { required: true, env: [GEMINI_API_KEY_ENV_VAR] } },
-  create: (creds: ProviderCredentials, runtime?: ProviderRuntime) =>
-    new GeminiProvider({
-      apiKey: creds.apiKey,
-      headers: creds.headers?.api,
-      proxy: runtime?.proxy,
-    }),
-};
+const GEMINI_ANSWER_MODEL = "gemini-4-hydrogen";
+const GEMINI_ANSWER_MODEL_ENV_VAR = "GEMINI_ANSWER_MODEL";
 
 interface GeminiPart {
   text?: string;
@@ -87,32 +74,44 @@ function readGeminiAnswer(response: GeminiResponse | null): AnswerResponse {
  * exactly as the API returns them: Google's terms forbid shortening or
  * resolving the redirect URLs it hands out.
  */
-export class GeminiProvider extends VendorBackedProvider implements AnswerProvider {
-  readonly name = GEMINI_PROVIDER_META.name;
-  readonly label = GEMINI_PROVIDER_META.label;
+export const GEMINI_PROVIDER_META = {
+  name: GEMINI_PROVIDER_NAME,
+  label: GEMINI_PROVIDER_LABEL,
+  connection: { apiKey: { required: true, env: [GEMINI_API_KEY_ENV_VAR] } },
+  headers: { api: true },
+  options: {
+    model: {
+      env: [GEMINI_ANSWER_MODEL_ENV_VAR],
+      default: GEMINI_ANSWER_MODEL,
+    },
+  },
+  answer: {
+    /**
+     * @param query - The question to answer.
+     * @param context - The call context: credentials, runtime, options and cancellation.
+     * @returns The answer text and its citations.
+     */
+    async run(query: string, context: AnswerCallContext): Promise<AnswerResponse> {
+      const apiKey = providerApiKey(context);
+      const request = providerRequest(context);
+      const model = context.options.model ?? GEMINI_ANSWER_MODEL;
+      const res = await request(`${GEMINI_API_URL}/models/${model}:generateContent`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          // The key travels in a header, not the query string, so it cannot
+          // land in a proxy's access log.
+          "x-goog-api-key": apiKey,
+        },
+        body: JSON.stringify({
+          contents: [{ role: "user", parts: [{ text: query }] }],
+          tools: [{ google_search: {} }],
+        }),
+        signal: context.signal,
+      });
 
-  /**
-   * @param query - The question to answer.
-   * @param context - The call's cancellation signal.
-   * @returns The answer text and its citations.
-   */
-  async answer(query: string, context: AnswerContext): Promise<AnswerResponse> {
-    const res = await this.request(`${GEMINI_API_URL}/models/${GEMINI_MODEL}:generateContent`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        // The key travels in a header, not the query string, so it cannot
-        // land in a proxy's access log.
-        "x-goog-api-key": this.apiKey,
-      },
-      body: JSON.stringify({
-        contents: [{ role: "user", parts: [{ text: query }] }],
-        tools: [{ google_search: {} }],
-      }),
-      signal: context.signal,
-    });
-
-    const raw = await readApiJson<GeminiResponse>(res, this.label, "Answer");
-    return readGeminiAnswer(raw);
-  }
-}
+      const raw = await readApiJson<GeminiResponse>(res, GEMINI_PROVIDER_LABEL, "Answer");
+      return readGeminiAnswer(raw);
+    },
+  },
+} as const satisfies ProviderDefinition;

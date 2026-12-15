@@ -23,7 +23,10 @@ export function clearProviderEnv(): void {
     const baseUrlEnv = baseUrlScopes(spec).flatMap(
       (scope) => baseUrlDeclarationFor(spec, scope)?.env ?? [],
     );
-    for (const name of [...(meta.connection?.apiKey?.env ?? []), ...baseUrlEnv]) {
+    const optionEnv = Object.values(meta.options ?? {}).flatMap(
+      (declaration) => declaration.env ?? [],
+    );
+    for (const name of [...(meta.connection?.apiKey?.env ?? []), ...baseUrlEnv, ...optionEnv]) {
       delete process.env[name];
     }
   }

@@ -6,6 +6,26 @@
  * `Object.prototype`.
  */
 
+/**
+ * Whether a value is null or undefined.
+ *
+ * @param value - The value to inspect.
+ * @returns Whether it is null or undefined.
+ */
+export function isNullOrUndef(value: unknown): value is null | undefined {
+  return value === null || value === undefined;
+}
+
+/**
+ * Whether the value is a non-null, non-array object.
+ *
+ * @param value - The value to inspect.
+ * @returns Whether it is a record.
+ */
+export function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
 /** A value the environment supplied, and the variable that held it. */
 export interface EnvValue {
   value: string;
@@ -13,14 +33,17 @@ export interface EnvValue {
 }
 
 /**
- * Reads one variable, in the upper or the lower case — every tool that honours
- * the proxy variables does the same.
+ * Reads one variable in either the upper-case or lower-case form.
  *
  * @param name - The upper-case variable name.
+ * @param env - Environment view to read; defaults to `process.env`.
  * @returns The trimmed value, or `undefined` when unset or blank.
  */
-export function readEnvVar(name: string): string | undefined {
-  const raw = process.env[name] ?? process.env[name.toLowerCase()];
+export function readEnvVar(
+  name: string,
+  env: Readonly<Record<string, string | undefined>> = process.env,
+): string | undefined {
+  const raw = env[name] ?? env[name.toLowerCase()];
   return nonBlank(raw);
 }
 
@@ -29,11 +52,15 @@ export function readEnvVar(name: string): string | undefined {
  * declared: this is not the proxy variables' either-case rule.
  *
  * @param names - The variables to read, in declaration order.
+ * @param env - Environment view to read; defaults to `process.env`.
  * @returns The value and the variable that held it, if one is set.
  */
-export function firstEnvVar(names: readonly string[] | undefined): EnvValue | undefined {
+export function firstEnvVar(
+  names: readonly string[] | undefined,
+  env: Readonly<Record<string, string | undefined>> = process.env,
+): EnvValue | undefined {
   for (const name of names ?? []) {
-    const value = nonBlank(process.env[name]);
+    const value = nonBlank(env[name]);
     if (value !== undefined) return { value, envVar: name };
   }
   return undefined;
@@ -48,7 +75,7 @@ export function firstEnvVar(names: readonly string[] | undefined): EnvValue | un
  * @returns The value, or `undefined` when the map does not have that own key.
  */
 export function ownValue<T>(map: Record<string, T> | undefined, name: string): T | undefined {
-  if (!map || !Object.hasOwn(map, name)) return undefined;
+  if (isNullOrUndef(map) || !Object.hasOwn(map, name)) return undefined;
   return map[name];
 }
 

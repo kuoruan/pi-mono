@@ -6,7 +6,7 @@
  */
 
 import { lstatSync, mkdirSync, mkdtempSync, realpathSync, rmSync, type Stats } from "node:fs";
-import { join, resolve as resolvePath, sep as pathSep } from "node:path";
+import { join, resolve, sep } from "node:path";
 
 // The filesystem identity a clone directory had at creation.
 export interface DirectoryIdentity {
@@ -60,10 +60,10 @@ export function cacheKey(owner: string, repo: string, ref?: string): string {
  * @param candidate - The path to check.
  * @returns Whether the path is contained.
  */
-export function isInsideRoot(root: string, candidate: string): boolean {
-  const resolvedRoot = resolvePath(root);
-  const prefix = resolvedRoot.endsWith(pathSep) ? resolvedRoot : resolvedRoot + pathSep;
-  if (!resolvePath(candidate).startsWith(prefix)) return false;
+function isInsideRoot(root: string, candidate: string): boolean {
+  const resolvedRoot = resolve(root);
+  const prefix = resolvedRoot.endsWith(sep) ? resolvedRoot : resolvedRoot + sep;
+  if (!resolve(candidate).startsWith(prefix)) return false;
   try {
     return realpathSync(candidate).startsWith(prefix);
   } catch {
@@ -105,7 +105,7 @@ export function canDelete(record: OwnedClone, stats: Stats): boolean {
  * @param clonePath - The configured cache root.
  * @returns The resolved root directory.
  */
-export function cloneRoot(clonePath: string): string {
+function cloneRoot(clonePath: string): string {
   mkdirSync(clonePath, { recursive: true });
   return realpathSync(clonePath);
 }

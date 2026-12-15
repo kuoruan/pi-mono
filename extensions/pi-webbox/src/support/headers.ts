@@ -12,9 +12,10 @@ import type { ProviderHeaders } from "#src/catalog/types.ts";
 import { WILDCARD_ORIGIN } from "#src/constants.ts";
 
 /**
- * Names the transport owns. A configured value here would not be "an extra
- * header" — it would rewrite how the request itself is framed or addressed, so
- * these are refused rather than merged.
+ * Header names this package refuses to let a caller override, whether in the
+ * config or in `fetchPage()`'s per-request headers. Such values would change
+ * how the request is framed or addressed rather than add a header, so they are
+ * rejected instead of merged.
  */
 const RESERVED_HEADER_NAMES: ReadonlySet<string> = new Set([
   "host",

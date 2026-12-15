@@ -8,6 +8,7 @@
  */
 
 import { parseUrl } from "#src/support/url.ts";
+import { isNullOrUndef } from "#src/support/values.ts";
 
 const NON_CODE_SEGMENTS = new Set([
   "issues",
@@ -84,12 +85,81 @@ function isSafeRef(ref: string): boolean {
     .every((part) => part !== "" && part !== "." && part !== ".." && REF_SEGMENT_RE.test(part));
 }
 
+function decodeSegment(segment: string): string {
+  try {
+    return decodeURIComponent(segment);
+  } catch {
+    return segment;
+  }
+}
+
 /**
- * Parses a github.com URL into the repository and the view it names.
+ * Whether one decoded path segment can be safely joined into a repository path
+ * and later placed in a GitHub API endpoint.
+ *
+ * @param segment - The decoded path segment.
+ * @returns Whether the segment is not traversal and has no separators or controls.
+ */
+function hasUnsafePathChar(segment: string): boolean {
+  for (const character of segment) {
+    const code = character.codePointAt(0) ?? 0;
+    if (
+      code <= 0x1f ||
+      code === 0x7f ||
+      character === "/" ||
+      character === "\\" ||
+      character === "?" ||
+      character === "#"
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function isSafePathSegment(segment: string): boolean {
+  return segment !== "" && segment !== "." && segment !== ".." && !hasUnsafePathChar(segment);
+}
+
+/**
+ * Extracts the decoded path segments of a github.com URL.
  *
  * @param url - The URL the model asked for.
- * @returns The parsed target, or `null` when this is not a code URL this interceptor handles.
+ * @returns The path segments, or `null` when this is not a github.com URL.
  */
+function githubPathSegments(url: string): string[] | null {
+  const parsed = parseUrl(url);
+  if (!parsed) return null;
+  const host = parsed.hostname.toLowerCase();
+  if (host !== "github.com" && host !== "www.github.com") return null;
+  return parsed.pathname.split("/").filter(Boolean).map(decodeSegment);
+}
+
+/**
+ * Reads the owner and repository names from the leading path segments.
+ *
+ * @param segments - The decoded path segments.
+ * @returns The validated owner/repo pair, or `null` when either is unsafe.
+ */
+function parseOwnerRepo(segments: string[]): { owner: string; repo: string } | null {
+  const [owner, repoName] = segments;
+  if (isNullOrUndef(owner) || isNullOrUndef(repoName)) return null;
+  const repo = repoName.replace(/\.git$/, "");
+  if (!isSafeName(owner) || !isSafeName(repo)) return null;
+  return { owner, repo };
+}
+
+function threadKind(section: string | undefined): "issue" | "pull" | null {
+  const lower = section?.toLowerCase();
+  return lower === "issues" ? "issue" : lower === "pull" ? "pull" : null;
+}
+
+function parseThreadNumber(raw: string): number | null {
+  if (!/^[1-9]\d*$/.test(raw)) return null;
+  const number = Number.parseInt(raw, 10);
+  return Number.isSafeInteger(number) ? number : null;
+}
+
 /**
  * Parses a single GitHub issue or pull request URL. Lists and sub-tabs are not
  * claimed here, so they keep falling through to the ordinary fetch path.
@@ -98,72 +168,52 @@ function isSafeRef(ref: string): boolean {
  * @returns The parsed thread target, or `null` when this is not a single issue/pull URL.
  */
 export function parseGitHubThreadUrl(url: string): GitHubThreadUrlInfo | null {
-  const parsed = parseUrl(url);
-  if (!parsed) return null;
-  const host = parsed.hostname.toLowerCase();
-  if (host !== "github.com" && host !== "www.github.com") return null;
-  const segments = parsed.pathname
-    .split("/")
-    .filter(Boolean)
-    .map((segment) => {
-      try {
-        return decodeURIComponent(segment);
-      } catch {
-        return segment;
-      }
-    });
-  if (segments.length !== 4) return null;
-  const owner = segments[0] as string;
-  const repo = (segments[1] as string).replace(/\.git$/, "");
-  if (!isSafeName(owner) || !isSafeName(repo)) return null;
-  const section = segments[2]?.toLowerCase();
-  const kind = section === "issues" ? "issue" : section === "pull" ? "pull" : null;
+  const segments = githubPathSegments(url);
+  if (!segments || segments.length !== 4) return null;
+  const repoInfo = parseOwnerRepo(segments);
+  if (!repoInfo) return null;
+  const kind = threadKind(segments[2]);
   if (!kind) return null;
-  const rawNumber = segments[3] as string;
-  if (!/^[1-9]\d*$/.test(rawNumber)) return null;
-  const number = Number.parseInt(rawNumber, 10);
-  if (!Number.isSafeInteger(number)) return null;
-  return { owner, repo, kind, number };
+  const rawNumber = segments[3];
+  if (rawNumber === undefined) return null;
+  const number = parseThreadNumber(rawNumber);
+  if (number === null) return null;
+  return { ...repoInfo, kind, number };
 }
 
+/**
+ * Parses a github.com URL into the repository and the view it names.
+ *
+ * @param url - The URL the model asked for.
+ * @returns The parsed target, or `null` when this is not a code URL this interceptor handles.
+ */
 export function parseGitHubUrl(url: string): GitHubUrlInfo | null {
-  const parsed = parseUrl(url);
-  if (!parsed) return null;
-
-  const host = parsed.hostname.toLowerCase();
-  if (host !== "github.com" && host !== "www.github.com") return null;
-
-  const segments = parsed.pathname
-    .split("/")
-    .filter(Boolean)
-    .map((segment) => {
-      try {
-        return decodeURIComponent(segment);
-      } catch {
-        return segment;
-      }
-    });
-  if (segments.length < 2) return null;
-
-  const owner = segments[0] as string;
-  const repo = (segments[1] as string).replace(/\.git$/, "");
-  if (!isSafeName(owner) || !isSafeName(repo)) return null;
+  const segments = githubPathSegments(url);
+  if (!segments) return null;
+  const repoInfo = parseOwnerRepo(segments);
+  if (!repoInfo) return null;
 
   if (NON_CODE_SEGMENTS.has(segments[2]?.toLowerCase())) return null;
 
   if (segments.length === 2) {
-    return { owner, repo, refIsFullSha: false, type: "root" };
+    return { ...repoInfo, refIsFullSha: false, type: "root" };
   }
 
   const action = segments[2];
   if (action !== "blob" && action !== "tree") return null;
   if (segments.length < 4) return null;
 
-  const ref = segments[3] as string;
-  if (!isSafeRef(ref)) return null;
-  const refIsFullSha = /^[0-9a-f]{40}$/.test(ref);
+  const ref = segments[3];
+  if (ref === undefined || !isSafeRef(ref)) return null;
   const pathParts = segments.slice(4);
+  if (!pathParts.every(isSafePathSegment)) return null;
   const path = pathParts.length > 0 ? pathParts.join("/") : "";
 
-  return { owner, repo, ref, refIsFullSha, path, type: action as "blob" | "tree" };
+  return {
+    ...repoInfo,
+    ref,
+    refIsFullSha: /^[0-9a-f]{40}$/.test(ref),
+    path,
+    type: action,
+  };
 }

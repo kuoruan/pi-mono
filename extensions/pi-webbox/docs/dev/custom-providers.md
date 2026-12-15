@@ -1,59 +1,58 @@
-# Custom providers
+# Provider modules
 
-Add a search, fetch or answer backend without touching this package: drop a module into `~/.pi/agent/webbox/providers/` and reference its name from `provider` in the config file. This is the developer contract; [providers.md](../providers.md) covers the built-in ones.
+Add a search, fetch or answer provider without touching this package: drop a module into `~/.pi/agent/webbox/providers/` and reference its name from `provider` in the config file. This is the developer contract; [providers.md](../providers.md) covers the built-in providers.
 
 ```ts
 // ~/.pi/agent/webbox/providers/local.ts
-export default {
+import { defineProvider } from "pi-webbox";
+
+export default defineProvider({
   name: "local",
   label: "Local Search",
   connection: {
     apiKey: { required: true, env: ["LOCAL_SEARCH_KEY"] },
   },
-  async search(query, { maxResults, signal, creds }) {
-    const res = await fetch(`https://search.internal/v1?q=${encodeURIComponent(query)}`, {
-      headers: { Authorization: `Bearer ${creds.apiKey}` },
-      signal,
-    });
-    const body = (await res.json()) as {
-      hits: Array<{ title: string; url: string; text: string }>;
-    };
-    return {
-      results: body.hits.slice(0, maxResults).map((hit) => ({
-        title: hit.title,
-        url: hit.url,
-        snippet: hit.text,
-      })),
-    };
+  search: {
+    async run(query, { maxResults, signal, creds }) {
+      const res = await fetch(`https://search.internal/v1?q=${encodeURIComponent(query)}`, {
+        headers: { Authorization: `Bearer ${creds.apiKey}` },
+        signal,
+      });
+      const body = (await res.json()) as {
+        hits: Array<{ title: string; url: string; text: string }>;
+      };
+      return {
+        results: body.hits.slice(0, maxResults).map((hit) => ({
+          title: hit.title,
+          url: hit.url,
+          snippet: hit.text,
+        })),
+      };
+    },
   },
-};
+});
 ```
 
 The default export is the provider; a CommonJS `module.exports = { … }` counts as the default. `defineProvider()` is an identity helper for editors that can resolve `pi-webbox` from the agent directory — the object is the same either way.
 
 ## The contract
 
-| Field                         | Required   | Meaning                                                            |
-| ----------------------------- | ---------- | ------------------------------------------------------------------ |
-| `name`                        | yes        | The name config and the `web_search` `provider` parameter refer to |
-| `label`                       | yes        | What `/webbox` and `/webbox status` print                          |
-| `connection`                  | no         | What this provider needs, and where it may come from — see below   |
-| `searchFeatures`              | no         | Which search filters the provider natively supports — see below    |
-| `search(query, context)`      | any method | Returns `{ results: [{ title, url, snippet }] }`                   |
-| `fetch(url, format, context)` | any method | Returns `{ text, title?, contentType?, contentLength? }`           |
-| `answer(query, context)`      | any method | Returns `{ answer, citations: [{ url, title? }] }`                 |
+| Field        | Required | Meaning                                                                                                                           |
+| ------------ | -------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| `name`       | yes      | The name config and the `provider` parameter refer to                                                                             |
+| `label`      | yes      | Display name used in the picker, saved messages, progress text and answer notices                                                 |
+| `connection` | no       | What this provider needs, and where it may come from — see below                                                                  |
+| `headers`    | no       | Which configured header halves this provider reads — `{ api?, target? }`                                                          |
+| `options`    | no       | String options this provider declares, each with optional `env` variables and a `default` — see below                             |
+| `search`     | any op   | `{ features?, validateOptions?, run(query, context) }` returning `{ results: [{ title, url, snippet }] }`                         |
+| `fetch`      | any op   | `{ run(url, format, context) }` or `{ maxBatch, runMany(urls, context) }`, each returning one URL-keyed outcome per requested URL |
+| `answer`     | any op   | `{ run(query, context) }` returning `{ answer, citations: [{ url, title? }] }`                                                    |
 
-A module that implements none of the methods is rejected. Which slots your module can fill follows from which methods it implements: a `search` provider is offered for the search slot, a `fetch` provider for the fetch slot, an `answer` provider for the answer slot, and implementing several makes it a candidate for each.
+A module that declares no operation is rejected. Which slots your module can fill follows from which operations it declares: a `search` operation is offered for the search slot, a `fetch` operation for the fetch slot, an `answer` operation for the answer slot, and declaring several makes it a candidate for each.
 
-Each method takes the call's subject first — the query, or the URL and the `format` the model asked for — and one context object last:
+The operations are plain declarations, not methods. The loader reads and snapshots each operation's fields once at load — `run`, `features`, `validateOptions`, `runMany`, `maxBatch` and `quality` as applicable — and binds its functions to the exported provider as `this`, so a plain object can read its own fields and a class instance's private fields and prototype methods work as written. The old flat forms (`search(query, ctx)`, `fetch(url, format, ctx)`, `answer(query, ctx)`), the old `{ maxBatch, run }` fetch declaration, the old `fetch` / `fetchMany` method names, and the removed `defineSearchOperation` / `defineFetchOperation` / `defineAnswerOperation` helpers are not accepted; rename `fetch` to `run` and `fetchMany` to `runMany`, and remove the helper imports.
 
-```ts
-search(query, { maxResults, recency, includeDomains, excludeDomains, signal, creds }): Promise<SearchResponse>
-fetch(url, format, { signal, creds, fetchPage }): Promise<FetchResponse>
-answer(query, { signal, creds }): Promise<AnswerResponse>
-```
-
-`creds` is `{ apiKey?, baseUrl?, headers? }`, resolved for the capability being built: a call builds your adapter once, for one tool, so `baseUrl` is that tool's endpoint even when you declared a separate one for the other. `apiKey` and `baseUrl` are resolved for that call through the same rules the built-in providers use: the environment variables you declare, then `apiKeys.<name>` / `baseUrls.<name>` in the config file, then a declared default. Your module never reads the config file or the environment itself — that is how `/webbox status` and the tools stay in agreement.
+Each call receives `creds` (`{ apiKey?, baseUrl?, headers? }`), `runtime` (the load's page fetcher and proxy setting), and `options` (the declared string options resolved for this provider). `creds` is resolved for the capability being built: a call prepares your adapter once, for one tool, so `baseUrl` is that tool's endpoint even when you declared a separate one for the other. `apiKey`, `baseUrl` and `options` resolve through the same environment, config and default rules the built-in providers use. Your module never reads the config file or the environment itself — that is how `/webbox status` and the tools stay in agreement.
 
 ### Declaring a connection
 
@@ -83,91 +82,185 @@ The single-object form is the shorthand and the usual one: an empty `creds.baseU
 - **`required: true` is checked before your provider is called**, so a missing key is reported as `Provider "<name>" needs an API key (set KEY_ENV). Run /webbox config to configure it.` instead of an opaque authentication failure.
 - **`default` counts as satisfied.** A provider with a default base URL works with no setup at all.
 
-### What `fetch` must return
+### Declaring provider options
 
-`{ text }` — with `title`, `contentType`, `contentLength`, `pageCount`, `originalContentType` and `finalUrl` if you have them. A response without `text` is a contract error naming your provider and the field. A module that implements `fetch` owns the answer for every URL the interceptors did not claim: when it rejects or returns nothing usable, the failure is reported as-is. `web_fetch` will not fetch the same URL again by default; a configured `provider.fetch` chain can try another listed provider on an eligible failure. Cached results and fallback orchestration remain outside the module contract.
+`options` is the one place that declares string settings a provider reads at call time. Each option may name environment variables and a default; the first non-empty environment variable wins, then `options.<provider>.<option>` in the config file, then `default`:
+
+```ts
+options?: Readonly<
+  Record<string, { env?: readonly string[]; default?: string }>
+>;
+```
+
+```ts
+export default defineProvider({
+  name: "local",
+  label: "Local Search",
+  options: {
+    model: { env: ["LOCAL_SEARCH_MODEL"], default: "local-1" },
+  },
+  search: {
+    async run(query, { options, signal }) {
+      const res = await fetch(
+        `https://search.internal/v1?q=${encodeURIComponent(query)}&model=${encodeURIComponent(options.model)}`,
+        { signal },
+      );
+      // ...
+    },
+  },
+});
+```
+
+Only declared options are resolved and placed in `context.options`; an unresolved option is omitted, and an undeclared key in the config file is not injected. Values are strings, trimmed by the same rules as credentials. `/webbox config` does not prompt for them; edit `config.json` or set the declared environment variable. `/webbox status` reports each declared option with its value and source (`env`, `config`, `default` or `unset`).
+
+### Search operations and filters
+
+`web_search` passes `recency` (`"day"`, `"week"`, `"month"` or `"year"`), `includeDomains`, `excludeDomains`, `language` (two-letter ISO 639-1 code preference) and `region` (two-letter ISO 3166-1 alpha-2 code) in the search context only when the model supplied them. Declare the filters your search operation natively implements; an undeclared filter is rejected before `run` executes instead of being silently ignored:
+
+```ts
+export default {
+  name: "my-search",
+  label: "My Search",
+  search: {
+    features: {
+      recency: true,
+      includeDomains: true,
+      excludeDomains: true,
+      language: true,
+      region: true,
+    },
+    validateOptions(options) {
+      // Reject vendor-specific combinations before any request is sent.
+    },
+    async run(query, { recency, includeDomains, excludeDomains, language, region, signal }) {
+      // map only the filters you declared to your API's native parameters
+    },
+  },
+};
+```
+
+Each declared field must be a boolean. Omit `features` if your provider supports no filters. Built-in providers follow the same declaration rule.
+
+The search result is checked when `run` resolves, before it reaches the tool: `{ results: [...] }` with an array of `{ title, url, snippet }` strings. An empty array is a valid answer — it becomes "No results found". Anything else (a missing `results`, `null`, a wrong type) is a contract error naming your provider and the offending field; the payload is never echoed back. A rejected request is an execution failure and is reported as one — the module's own error message is what surfaces.
+
+### Fetch operations
+
+A fetch operation has two shapes. A native multi-URL provider declares `maxBatch` (a positive safe integer) and implements `runMany`, receiving a chunk of at most that many requested URLs:
+
+```ts
+export default defineProvider({
+  name: "my-fetch",
+  label: "My Fetch",
+  connection: { apiKey: { required: true, env: ["MY_FETCH_KEY"] } },
+  fetch: {
+    maxBatch: 4,
+    async runMany(urls, { format, signal, creds, fetchPage }) {
+      // Call your API with the URLs, then map its rows back by the exact requested URL.
+      return urls.map((url) => ({ ok: true, url, response: { text: await extract(url) } }));
+    },
+  },
+});
+```
+
+A provider that only fetches one URL at a time implements `run(url, format, context)` instead; the host runs it with `maxBatch: 1`:
+
+```ts
+export default defineProvider({
+  name: "my-single-fetch",
+  label: "My Single URL Fetch",
+  fetch: {
+    async run(url, format, { creds, signal, fetchPage }) {
+      return fetchPage(url, { format });
+    },
+  },
+});
+```
+
+`context` contains `format` (`"text"`, `"markdown"` or `"raw"`, also passed as `format` for the single-URL shape), the call's `signal`, this call's `creds`, `runtime`, `options`, and `fetchPage`. Both shapes return outcomes: `runMany` returns `Promise<readonly FetchItemOutcome[]>` for its chunk, while `run` returns one `Promise<FetchResponse>`. An operation may also declare `quality(response, { url, format })`; it returns an error string when a response is too poor to accept and the host runs it only when a fallback chain is configured. The outcome shape is:
+
+```ts
+type FetchItemOutcome =
+  | { ok: true; url: string; response: FetchResponse }
+  | { ok: false; url: string; error: unknown };
+```
+
+Return one outcome for every URL in `urls`, in any order. Each outcome's `url` must be the exact requested URL, never a redirect or final URL; redirects belong only in `response.finalUrl`. The loader snapshots and validates the operation shape; the host validates the returned envelope and each `FetchResponse` (`text` required; optional `title`, `contentType`, `contentLength`, `pageCount`, `originalContentType`, `finalUrl`, `binary`) through the shared validator and rejects malformed outcomes as a contract error.
+
+A vendor-reported per-URL failure is an `{ ok: false, url, error }` outcome, not a thrown error. If a constraint excludes part of the chunk before sending, return `ok: false` for those URLs with an `invalid-request` `FetchError` and send only the remaining subset; still include the excluded outcomes if the vendor call for the subset later fails. Reject the whole promise only for whole-call failures (authentication, quota, transport, invalid whole request, malformed vendor response) or cancellation. One provider must never replay or fall back internally, and never consults host cache, metadata or other providers.
+
+The host owns interception, cache lookup and storage, provider-chain fallback, chunking and concurrency. A cache hit or an interceptor skips your operation entirely; eligible failures advance per URL to the next candidate in a configured chain. Return a `FetchError` with an explicit category when you know one (for example `invalid-request` for a bad URL or `retryable-http` from `classifyHttpStatus`); an unclassified error is treated as `provider-error`. A `cancelled` outcome aborts the whole tool call.
 
 #### Calling your own API
 
 Use `globalThis.fetch`. Node's `fetch` is available to the module as-is, and the call's cancellation is `signal` — pass it along:
 
 ```ts
-async fetch(url, format, { signal, creds }) {
-  const res = await fetch(`${creds.baseUrl}/v1/extract`, {
-    method: "POST",
-    headers: { authorization: `Bearer ${creds.apiKey}`, "content-type": "application/json" },
-    body: JSON.stringify({ url }),
-    signal,
-  });
-  if (!res.ok) throw new Error(`extract failed: ${res.status}`);
-  const { text } = (await res.json()) as { text: string };
-  return { text };
-}
+fetch: {
+  maxBatch: 4,
+  async runMany(urls, { signal, creds }) {
+    const res = await fetch(`${creds.baseUrl}/v1/extract`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${creds.apiKey}`, "content-type": "application/json" },
+      body: JSON.stringify({ urls }),
+      signal,
+    });
+    if (!res.ok) throw new Error(`extract failed: ${res.status}`);
+    const body = (await res.json()) as { pages: Record<string, string> };
+    return urls.map((url) =>
+      body.pages[url] === undefined
+        ? { ok: false, url, error: new Error("missing page") }
+        : { ok: true, url, response: { text: body.pages[url] } },
+    );
+  },
+},
 ```
 
 The extension injects no HTTP client of its own: a wrapper would add no policy the module could not apply itself, and would owe a public contract in exchange. Your requests are yours — they are not the path `web_fetch` uses for the model's URLs.
 
-A user can configure request headers for your provider in `config.json`. The `api` map arrives as `creds.headers.api` for your own API calls, while the `target` map is applied for you to the pages `fetchPage()` fetches. `api` and `target` are kept apart, so a credential of yours never travels to the page. Each map is optional: `creds.headers` is absent when nothing is configured. See [configuration.md](../configuration.md#custom-request-headers).
+A user can configure request headers for your provider in `config.json`. The `api` map arrives as `creds.headers.api` for your own API calls, while the host applies the `target` map to pages `fetchPage` fetches. `api` and `target` are kept apart, so your API credential never travels to the page. Each map is optional: `creds.headers` is absent when nothing is configured. See [configuration.md](../configuration.md#custom-request-headers).
 
 Keep these points in mind:
 
-- The snippet above assumes a declared `connection.baseUrl` (and `apiKey`) that `/webbox` has configured; `creds` only ever carries values you declared.
-- `url` is request _data_ here — the model is asking your service to extract that page. To retrieve the page through this extension's guarded pipeline instead, use `fetchPage()` below.
+- The snippet assumes a declared `connection.baseUrl` (and `apiKey`) that `/webbox` has configured; `creds` only ever carries values you declared.
+- A URL inside `urls` is request _data_ here — the model is asking your service to extract that page. To retrieve a page through this extension's guarded pipeline instead, use `fetchPage` below.
 
 #### Delegating the page to the built-in pipeline
 
-`fetchPage(options?)` runs a request on the built-in `http` provider — the same guarded HTTP pipeline and text/Markdown conversion — so a module can add logic around it instead of reimplementing extraction:
+`fetchPage(url, options?)` runs one request on the built-in `http` provider — the same guarded HTTP pipeline and text/Markdown conversion — so a module can add logic around it instead of reimplementing extraction:
 
 ```ts
-async fetch(url, format, { fetchPage }) {
-  return fetchPage();                                    // the built-in implementation, same URL and format
-}
-
-async fetch(url, format, { fetchPage }) {
-  if (isApiUrl(url)) return callMyApi(url);
-  return fetchPage();                                    // everything else: HTTP + conversion
-}
-
-async fetch(url, format, { fetchPage }) {
-  // A different page, as Markdown, with one header of your own for this request.
-  return fetchPage({ url: printableUrl(url), format: "markdown", headers: { Referer: url } });
-}
-```
-
-| Option    | Default                        | What it does                                                                                                                                                 |
-| --------- | ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `url`     | this call's `url`              | The page to fetch, through the same guard                                                                                                                    |
-| `format`  | this call's `format`           | `"text"`, `"markdown"` or `"raw"` — see [tools.md](../tools.md#web_fetch)                                                                                    |
-| `headers` | none beyond the configured set | Extra headers for this request, merged over the provider's configured `target` ones, your value winning per name; scoped to the origin of the `url` you pass |
-
-Cancellation is always this call's `signal`, so a delegation cannot outlive the tool call. Each hop receives only the `target` headers configured for the origin it lands on — never the `api` set, so delegating does not carry your configured credential to a page. What you pass applies to the page you asked for and, like the configured set, does not follow a redirect to another origin. A header name or value that cannot be sent throws `fetchPage: unusable request header "<name>"` instead of being dropped, and the old `fetchPage("markdown")` form throws its own error rather than losing its format: this is code, so it is a bug to fix, not a file to tolerate. Do not replace it with a bare `fetch(url)` when you want the page itself: that bypasses the guard built for these URLs and skips conversion.
-
-### Search filters
-
-`web_search` passes `recency` (`"day"`, `"week"`, `"month"` or `"year"`), `includeDomains` and `excludeDomains` in the search context only when the model supplied them. Declare the filters your provider natively implements; an undeclared filter is rejected before your `search` method runs instead of being silently ignored:
-
-```ts
-export default {
-  name: "my-search",
-  label: "My Search",
-  searchFeatures: { recency: true, includeDomains: true, excludeDomains: true },
-  async search(query, { recency, includeDomains, excludeDomains, signal }) {
-    // map only the filters you declared to your API's native parameters
+fetch: {
+  maxBatch: 4,
+  async runMany(urls, { fetchPage }) {
+    const outcomes = [];
+    for (const url of urls) {
+      if (isApiUrl(url)) {
+        outcomes.push({ ok: true, url, response: await callMyApi(url) });
+      } else {
+        outcomes.push({ ok: true, url, response: await fetchPage(url) });
+      }
+    }
+    return outcomes;
   },
-};
+},
 ```
 
-Omit `searchFeatures` if your provider supports no filters. Built-in providers follow the same declaration rule.
+The target is explicit because a batch call has no single current URL. `url` must be a valid `http://` or `https://` URL; `options.format` defaults to the call's format, and `options.headers` adds headers for this request, merged over the provider's configured `target` headers for that URL's origin.
 
-### What `search` must return
+```ts
+// A different page, as Markdown, with one header of your own for this request.
+await fetchPage(printableUrl(url), { format: "markdown", headers: { Referer: url } });
+```
 
-The search result is checked when your method resolves, before it reaches the tool: `{ results: [...] }` with an array of `{ title, url, snippet }` strings. An empty array is a valid answer — it becomes "No results found". Anything else (a missing `results`, `null`, a wrong type) is a contract error naming your provider and the offending field; the payload is never echoed back. A rejected request is an execution failure and is reported as one — the module's own error message is what surfaces.
+A binary response arrives as `FetchResponse.binary` with an empty `text`; return it unchanged and `web_fetch` saves the bytes and reports `details.savedPath`.
 
-Any single method alone is a legal provider: only `search` is a search provider, only `fetch` a fetch provider, only `answer` an answer provider, and a module may implement any combination. The config must name a provider that has the slot's capability: picking one that does not is a slot error reported by `/webbox status`, and that tool is not registered.
+Cancellation is always this call's `signal`, so a delegation cannot outlive the tool call. Each hop receives only the `target` headers configured for the origin it lands on; the `api` set is never sent, so delegating does not carry your credential to a page. Headers you pass apply only to the page you asked for and, like the configured `target` set, do not follow a redirect to another origin.
 
-`search` and `fetch` are called with your provider object as `this`, so a plain object can read its own fields, and a class instance's prototype methods — private fields included — work as written.
+A header name or value that cannot be sent throws `fetchPage: unusable request header "<name>"` instead of being dropped. The legacy `fetchPage()` and `fetchPage("markdown")` forms are rejected with a `TypeError` rather than silently losing the target or format; pass a valid URL and, when needed, an options object. Do not replace it with a bare `fetch(url)` when you want the page itself: that bypasses the guard built for these URLs and skips conversion.
 
-A `name` with surrounding whitespace is trimmed before it reaches config keys or the picker.
+### Answer operations
+
+`answer` is `{ run(query, context) }` and makes the module usable by `web_answer`. It returns `{ answer, citations }` — the same shape the built-in answer providers return, checked the same way — and receives `context.creds` and `context.options`, so a module that declares a key, a base URL or an option is configured like one that searches or fetches. Its `connection` may name `answer` in a per-capability `baseUrl` declaration; `/webbox config` then prompts for it and stores it under `baseUrls.<name>.answer`.
 
 ## A name that is already taken
 
@@ -185,7 +278,7 @@ That is deliberate. A replacement would attach the built-in's credentials and se
 - The directory is scanned once, at extension load. `.ts`, `.mts`, `.js` and `.mjs` are imported; `*.d.ts`, dotfiles, `_`-prefixed files and `node_modules` are not. Files load in filename order.
 - Modules are TypeScript compiled at load by `jiti`, the same loader Pi uses for its own extensions, with the module cache off so an edited provider is re-read on the next load.
 - Editing a provider takes effect at the next start; a module you delete stops being registered then too.
-- A module that fails to import, does not export an object, is missing `name` or `label`, implements no capability, or reuses a name that is already taken is **skipped** and recorded. `/webbox status` lists it with the reason; the tools keep working with everything else.
+- A module that fails to import, does not export an object, is missing `name` or `label`, declares no operation, has an invalid operation (missing `run` or `runMany`, invalid `maxBatch`, non-object `features`, non-function `validateOptions` or `quality`, invalid `options` declaration, legacy flat method, old `fetch` / `fetchMany` method names, or old `{ maxBatch, run }` fetch declaration), or reuses a name that is already taken is **skipped** and recorded. `/webbox status` lists it with the reason; the tools keep working with everything else.
 
 ```
 Skipped provider modules:
@@ -195,5 +288,3 @@ Skipped provider modules:
 ## Trust
 
 Provider modules run in-process with the same privileges as the extension: they can read files, environment variables and the network. Only put code there that you would run anyway. Nothing in `~/.pi/agent/webbox/` is picked up by Pi's own extension discovery, so this loader is the only path that executes it.
-
-`answer(query, context)` makes the module usable by `web_answer`. It returns `{ answer, citations }` — the same shape the built-in answer providers return, checked the same way — and receives `context.creds`, so a module that declares a key or a base URL is configured exactly like one that searches or fetches. Its `connection` may name `answer` in a per-capability `baseUrl` declaration, which `/webbox config` then prompts for and stores under `baseUrls.<name>.answer`.

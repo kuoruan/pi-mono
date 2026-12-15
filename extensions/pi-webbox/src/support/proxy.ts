@@ -12,6 +12,7 @@
  * `ALL_PROXY` are out of scope, and the docs say so.
  */
 
+import { FetchError } from "./errors.ts";
 import { isHttpScheme, normalizeHostname, parseUrl } from "./url.ts";
 import { readEnvVar } from "./values.ts";
 
@@ -134,7 +135,7 @@ function envProxyUrl(url: URL): string | undefined {
  */
 export function routeFor(setting: ProxySetting, url: URL): ProxyRoute {
   if (setting.kind === "invalid") {
-    throw new Error(`Proxy is misconfigured: ${setting.reason}`);
+    throw new FetchError("configuration", `Proxy is misconfigured: ${setting.reason}`);
   }
   if (setting.kind === "direct") return { kind: "direct" };
 
@@ -151,7 +152,7 @@ export function routeFor(setting: ProxySetting, url: URL): ProxyRoute {
   const checked = parseProxySetting(proxyUrl);
   if (checked.kind !== "proxy") {
     const reason = checked.kind === "invalid" ? checked.reason : "no proxy URL";
-    throw new Error(`Proxy is misconfigured: ${reason}`);
+    throw new FetchError("configuration", `Proxy is misconfigured: ${reason}`);
   }
   return { kind: "proxy", url: checked.url };
 }

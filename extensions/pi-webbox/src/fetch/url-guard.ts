@@ -15,11 +15,12 @@
  * entry-point check.
  */
 
-import { lookup as dnsLookup } from "node:dns/promises";
+import { lookup } from "node:dns/promises";
 import { isIP } from "node:net";
 
 import { FetchError, invalidRequestError } from "#src/support/errors.ts";
 import { isHttpScheme, normalizeHostname, parseUrl } from "#src/support/url.ts";
+import { isNullOrUndef } from "#src/support/values.ts";
 
 /** Resolves a hostname to its addresses; injectable so tests stay offline. */
 export type ResolveHost = (hostname: string) => Promise<string[]>;
@@ -27,10 +28,40 @@ export type ResolveHost = (hostname: string) => Promise<string[]>;
 function parseIpv4(hostname: string): [number, number, number, number] | null {
   const match = hostname.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
   if (!match) return null;
-  const octets = match.slice(1, 5).map(Number);
-  if (octets.some((octet) => octet > 255)) return null;
-  return octets as [number, number, number, number];
+  const [, first, second, third, fourth] = match;
+  if (
+    isNullOrUndef(first) ||
+    isNullOrUndef(second) ||
+    isNullOrUndef(third) ||
+    isNullOrUndef(fourth)
+  ) {
+    return null;
+  }
+  const octets: [number, number, number, number] = [
+    Number(first),
+    Number(second),
+    Number(third),
+    Number(fourth),
+  ];
+  return octets.some((octet) => octet > 255) ? null : octets;
 }
+
+/** Blocked IPv4 ranges as `[network, prefix length]`, in network byte order. */
+const BLOCKED_IPV4_RANGES: ReadonlyArray<readonly [number, number]> = [
+  [0x00000000, 8], // this-host 0.0.0.0/8
+  [0x0a000000, 8], // RFC1918 10.0.0.0/8
+  [0x7f000000, 8], // loopback 127.0.0.0/8
+  [0x64400000, 10], // CGNAT 100.64.0.0/10
+  [0xa9fe0000, 16], // link-local 169.254.0.0/16 (cloud metadata lives here)
+  [0xac100000, 12], // RFC1918 172.16.0.0/12
+  [0xc0a80000, 16], // RFC1918 192.168.0.0/16
+  [0xc0000000, 24], // 192.0.0.0/24
+  [0xc0000200, 24], // TEST-NET-1 192.0.2.0/24
+  [0xc6120000, 15], // benchmarking 198.18.0.0/15
+  [0xc6336400, 24], // TEST-NET-2 198.51.100.0/24
+  [0xcb007100, 24], // TEST-NET-3 203.0.113.0/24
+  [0xe0000000, 3], // multicast + reserved 224.0.0.0/3
+];
 
 /**
  * Whether an IPv4 address is one `web_fetch` must not reach.
@@ -47,18 +78,12 @@ function parseIpv4(hostname: string): [number, number, number, number] | null {
  *   a test/benchmark range.
  */
 function isBlockedIpv4(octets: [number, number, number, number]): boolean {
-  const [a, b, c] = octets;
-  if (a === 0 || a === 10 || a === 127) return true; // this-host, RFC1918, loopback
-  if (a >= 224) return true; // multicast + reserved
-  if (a === 100 && b >= 64 && b <= 127) return true; // CGNAT 100.64.0.0/10
-  if (a === 169 && b === 254) return true; // link-local (cloud metadata lives here)
-  if (a === 172 && b >= 16 && b <= 31) return true; // RFC1918 172.16.0.0/12
-  if (a === 192 && b === 168) return true; // RFC1918 192.168.0.0/16
-  if (a === 192 && b === 0 && (c === 0 || c === 2)) return true; // 192.0.0.0/24, TEST-NET-1
-  if (a === 198 && (b === 18 || b === 19)) return true; // benchmarking 198.18.0.0/15
-  if (a === 198 && b === 51 && c === 100) return true; // TEST-NET-2
-  if (a === 203 && b === 0 && c === 113) return true; // TEST-NET-3
-  return false;
+  const address = ((octets[0] << 24) | (octets[1] << 16) | (octets[2] << 8) | octets[3]) >>> 0;
+  return BLOCKED_IPV4_RANGES.some(([network, prefix]) => {
+    const mask = prefix === 0 ? 0 : (0xffffffff << (32 - prefix)) >>> 0;
+    const masked = (address & mask) >>> 0;
+    return masked === network;
+  });
 }
 
 function expandIpv6Part(part: string): number[] | null {
@@ -80,8 +105,8 @@ function parseIpv6(hostname: string): number[] | null {
   if (hostname.includes("%")) return null; // zone id — not a boundary we can classify
   const halves = hostname.split("::");
   if (halves.length > 2) return null;
-  const head = expandIpv6Part(halves[0] ?? "");
-  const tail = halves.length === 2 ? expandIpv6Part(halves[1] ?? "") : [];
+  const head = expandIpv6Part(halves[0]);
+  const tail = halves.length === 2 ? expandIpv6Part(halves[1]) : [];
   if (!head || !tail) return null;
   const explicit = head.length + tail.length;
   if (halves.length === 1) return explicit === 8 ? head : null;
@@ -99,7 +124,7 @@ function parseIpv6(hostname: string): number[] | null {
  *   site-local, multicast, or carries a blocked IPv4 address.
  */
 function isBlockedIpv6(groups: number[]): boolean {
-  const [first] = groups as [number];
+  const [first] = groups;
   if (groups.every((group) => group === 0)) return true; // ::
   if (groups.slice(0, 7).every((group) => group === 0) && groups[7] === 1) return true; // ::1
   if ((first & 0xffc0) === 0xfe80) return true; // fe80::/10 link-local
@@ -111,8 +136,7 @@ function isBlockedIpv6(groups: number[]): boolean {
     groups.slice(0, 5).every((group) => group === 0) &&
     (groups[5] === 0 || groups[5] === 0xffff)
   ) {
-    const v6 = groups[6] as number;
-    const v7 = groups[7] as number;
+    const [, , , , , , v6 = 0, v7 = 0] = groups;
     return isBlockedIpv4([v6 >> 8, v6 & 0xff, v7 >> 8, v7 & 0xff]);
   }
   return false;
@@ -184,7 +208,7 @@ export function parseAndAssertHttpUrl(raw: string): URL {
  * @returns The resolved addresses.
  */
 export const systemResolveHost: ResolveHost = async (hostname) => {
-  const records = await dnsLookup(hostname, { all: true, verbatim: true });
+  const records = await lookup(hostname, { all: true, verbatim: true });
   return records.map((record) => record.address);
 };
 

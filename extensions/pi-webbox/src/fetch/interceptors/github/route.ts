@@ -9,6 +9,8 @@
  * interceptor still owns *doing* the work: spawning, waiting, rendering.
  */
 
+import { formatByteSize } from "#src/support/bytes.ts";
+
 import type { CachedClone } from "./cache.ts";
 
 /** Why a commit SHA cannot come from a clone, shown above the API view. */
@@ -26,8 +28,8 @@ export interface GitHubRouteFacts {
   refIsFullSha: boolean;
   /** The repository size in KB as `gh api` reported it, or `null` if unknown. */
   repoSizeKB: number | null;
-  /** The configured ceiling, in MB. */
-  maxRepoSizeMB: number;
+  /** The configured ceiling, in bytes. */
+  maxRepoSizeBytes: number;
 }
 
 /** What to do with one request. */
@@ -54,13 +56,13 @@ export function needsRepoSize(facts: Omit<GitHubRouteFacts, "repoSizeKB">): bool
  * The size note shown when a repository is too large to clone.
  *
  * @param sizeKB - The size `gh api` reported.
- * @param maxRepoSizeMB - The configured ceiling.
+ * @param maxRepoSizeBytes - The configured ceiling, in bytes.
  * @returns The sentence that opens the API view.
  */
-export function sizeThresholdNote(sizeKB: number, maxRepoSizeMB: number): string {
+export function sizeThresholdNote(sizeKB: number, maxRepoSizeBytes: number): string {
   const sizeMB = sizeKB / 1024;
   return (
-    `Note: Repository is ${Math.round(sizeMB)}MB (threshold: ${maxRepoSizeMB}MB). ` +
+    `Note: Repository is ${Math.round(sizeMB)}MB (threshold: ${formatByteSize(maxRepoSizeBytes)}). ` +
     `Showing API-fetched content instead of a full clone. ` +
     `To work with the whole repository, clone it with git or gh and use the read/bash tools.`
   );
@@ -76,11 +78,10 @@ export function planRoute(facts: GitHubRouteFacts): GitHubRoute {
   if (facts.cached) return { kind: "cache", entry: facts.cached };
   if (facts.refIsFullSha) return { kind: "api", sizeNote: SHA_VIEW_NOTE };
   if (facts.repoSizeKB !== null) {
-    const sizeMB = facts.repoSizeKB / 1024;
-    if (sizeMB > facts.maxRepoSizeMB) {
+    if (facts.repoSizeKB * 1024 > facts.maxRepoSizeBytes) {
       return {
         kind: "api",
-        sizeNote: sizeThresholdNote(facts.repoSizeKB, facts.maxRepoSizeMB),
+        sizeNote: sizeThresholdNote(facts.repoSizeKB, facts.maxRepoSizeBytes),
       };
     }
   }

@@ -11,6 +11,7 @@
 
 import type {
   ExtensionAPI,
+  ExtensionCommandContext,
   ExtensionToolContext,
   ExtensionUIContext,
   RegisteredCommand,
@@ -83,6 +84,21 @@ export function createMockCtx(options: MockCtxOptions = {}): MockCtx {
     cwd: "/tmp/pi-webbox-test-cwd",
     ui,
   } as unknown as MockCtx;
+}
+
+/**
+ * Runs the `/webbox` command handler against a captured registration.
+ *
+ * @param captured - The registered command set.
+ * @param args - The command argument string.
+ * @param ctx - The mock command context.
+ */
+export async function runWebboxCommand(
+  captured: CapturedPi,
+  args: string,
+  ctx: MockCtx,
+): Promise<void> {
+  await captured.commands.get("webbox")?.handler(args, ctx as unknown as ExtensionCommandContext);
 }
 
 /**

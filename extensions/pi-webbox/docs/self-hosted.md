@@ -1,6 +1,6 @@
-# Self-hosted backends
+# Self-hosted providers
 
-Built-in providers that can talk to an instance you run yourself include **Firecrawl**, **Jina** (its search and reader endpoints), **SearXNG**, **Ollama** and **FastCRW**, so nothing has to leave your network. Each declares a base URL, and `/webbox` asks for exactly the fields the declaration names — URL first, then the key. No provider supplies its own flow.
+These built-in providers can target a self-hosted instance: **Firecrawl**, **Jina** (its search and reader endpoints), **SearXNG**, **Ollama** and **FastCRW**. Each declares a base URL, and `/webbox config` asks only for the fields the declaration names — URL first, then key.
 
 ## SearXNG
 
@@ -50,7 +50,7 @@ A `403` here means JSON is still disabled — re-check `~/.searxng/settings.yml`
 
 ### Fetching
 
-SearXNG can only search, so it cannot fill the fetch slot (`/webbox` does not offer it there). With a shared string (`"provider": "searxng"`) the fetch slot resolves to the built-in `http` provider, which is the HTTP pipeline plus the text/Markdown conversion: URLs returned by `web_search` are readable with no extra setup, and every `format` is honoured. In the object form, write `"fetch": "http"` to say the same thing explicitly.
+SearXNG can only search, so it cannot fill the fetch slot (`/webbox config` does not offer it there). With a shared string (`"provider": "searxng"`), the fetch slot resolves to the built-in `http` provider, which is the HTTP pipeline plus text/Markdown conversion: URLs returned by `web_search` are readable with no extra setup, and every `format` is honored. In the object form, write `"fetch": "http"` to say the same thing explicitly.
 
 ## Ollama
 

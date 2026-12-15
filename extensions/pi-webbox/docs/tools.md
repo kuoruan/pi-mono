@@ -1,13 +1,13 @@
 # Tools
 
-`pi-webbox` registers `web_search` and `web_fetch`, registers `get_web_content` when the optional content cache is enabled, and registers `web_answer` only when you enable it. Pick by what you need back:
+`pi-webbox` registers `web_search` when the search slot is enabled and `web_fetch` when the fetch slot is enabled. It also registers `web_cached_content` when the fetch slot is enabled and the optional content cache is on, and `web_answer` only when you enable it. Pick by what you need back:
 
-| Tool              | Returns                                                                  | Use it for                                    |
-| ----------------- | ------------------------------------------------------------------------ | --------------------------------------------- |
-| `web_search`      | titles, URLs and snippets                                                | finding out what exists, and where            |
-| `web_fetch`       | one page or a batch of pages, as text/Markdown/raw or extracted PDF text | reading pages you or a search already found   |
-| `get_web_content` | a slice or text match from cached page content                           | paging through a page or searching within it  |
-| `web_answer`      | a synthesized answer plus its sources                                    | a direct question you want answered, not read |
+| Tool                 | Returns                                                                                                            | Use it for                                    |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------ | --------------------------------------------- |
+| `web_search`         | titles, URLs and snippets                                                                                          | finding out what exists, and where            |
+| `web_fetch`          | one page or a batch of pages, returned as text, Markdown or raw content, extracted PDF text or a saved binary file | reading pages you or a search already found   |
+| `web_cached_content` | a slice or text match from cached page content                                                                     | paging through a page or searching within it  |
+| `web_answer`         | a synthesized answer plus its sources                                                                              | a direct question you want answered, not read |
 
 ## `web_search`
 
@@ -21,25 +21,29 @@ web_search({
   recency?: "day" | "week" | "month" | "year",
   include_domains?: string[],         // up to 10 hostnames
   exclude_domains?: string[],         // up to 10 hostnames
+  language?: string,                  // two-letter ISO 639-1 code, e.g. "en"
+  region?: string,                    // two-letter ISO 3166-1 code, e.g. "us"
   provider?: "<configured-provider>", // one call, another usable provider
 })
 ```
 
-`max_results` is clamped rather than rejected: below `1` becomes `1`, above `10` becomes `10`, omitted becomes `5`. A query that matches nothing is a normal result — `No results found for "<query>".` — not an error.
+`max_results` is clamped rather than rejected: values below `1` become `1`, values above `10` become `10`, and an omitted value becomes `5`. A query that matches nothing returns a normal result, `No results found for "<query>".`, rather than an error.
 
 `query` and `queries` are mutually exclusive. Batch searches run up to 3 queries at a time and return results in input order; a failed query is recorded in `details.queries` without hiding the others, and the call throws only when every query fails.
 
-The filter parameters are opt-in provider capabilities. A provider that does not declare a filter rejects the call before sending a request, for example `Provider "duckduckgo" does not support recency filtering.` Supported filters:
+Filters are opt-in provider capabilities. A provider that does not declare a filter rejects the call before sending a request, for example `Provider "duckduckgo" does not support recency filtering.` Supported filters:
 
-| Filter            | Providers that declare it                               |
-| ----------------- | ------------------------------------------------------- |
-| `recency`         | Brave, Tavily, Serper, SearXNG, Exa, Firecrawl, You.com |
-| `include_domains` | Tavily, Exa, Firecrawl, You.com                         |
-| `exclude_domains` | Tavily, Exa, Firecrawl, You.com                         |
+| Filter            | Providers that declare it                                                                                                 |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| `recency`         | Brave, Tavily, Serper, SearXNG, Exa, Firecrawl, You.com, FastCRW, Perplexity, Parallel, Linkup, Kagi, Baidu, Doubao, Kimi |
+| `include_domains` | Tavily, Exa, Firecrawl, You.com, FastCRW, Perplexity, Parallel, Linkup, Baidu, Doubao, Jina, Kimi                         |
+| `exclude_domains` | Tavily, Exa, Firecrawl, You.com, FastCRW, Perplexity, Parallel, Linkup, Baidu, Doubao                                     |
+| `language`        | Brave, Serper, SearXNG, Jina, Perplexity, You.com, FastCRW                                                                |
+| `region`          | Brave, Serper, Jina, Perplexity, You.com, Firecrawl, Parallel, Kagi                                                       |
 
-Domain entries must be bare hostnames such as `example.com`; invalid entries are rejected before the provider runs. The call also fails when the provider's declared credential is missing (`Provider "exa" needs an API key (set EXA_API_KEY). Run /webbox config to configure it.`), when `provider` names something that cannot search, or when the provider's API returns a non-2xx status with that status in the message.
+Domain entries must be bare hostnames such as `example.com`; invalid entries are rejected before the provider runs. `language` takes a two-letter ISO 639-1 code (such as `en` or `zh`); `region` takes a two-letter ISO 3166-1 alpha-2 code (such as `us` or `cn`). Both are case-insensitive and normalized before the request. `language` is a preference, not a strict result-language guarantee; providers differ in whether it affects result language, interface language or ranking. Some providers accept only a subset of language or region codes; unsupported codes are rejected before the request. Firecrawl rejects using `include_domains` and `exclude_domains` together; Jina accepts one included domain, Kimi accepts up to five included domains, and Doubao accepts up to five excluded domains. The call also fails when the provider's declared credential is missing (`Provider "exa" needs an API key (set EXA_API_KEY). Run /webbox config to configure it.`), when `provider` names something that cannot search, or when the provider's API returns a non-2xx status; the status appears in the error message.
 
-When the `search` slot is a provider list, retryable network/HTTP failures can try the next provider in order. Every provider in the chain must support the requested filters; otherwise the call is rejected before any request rather than silently switching providers. An explicit per-call `provider` bypasses the chain. `details.attempts`, `details.fallbackUsed` and a fallback note in the text describe each attempt; every failed chain summarizes all attempts. A missing key, cancellation, invalid request or unsupported filter never triggers fallback.
+When the `search` slot is a provider list, retryable network/HTTP failures and provider errors can try the next provider in order. Every provider in the chain must support the requested filters; otherwise the call is rejected before any request instead of switching providers silently. An explicit per-call `provider` bypasses the chain. `details.attempts`, `details.fallbackUsed` and a fallback note in the text describe each attempt; every failed chain summarizes all attempts. A missing key, cancellation, invalid request or unsupported filter never triggers fallback.
 
 ## `web_fetch`
 
@@ -63,9 +67,11 @@ Batch URLs are trimmed, deduplicated, fetched with bounded concurrency and retur
 | `markdown`       | converted to GitHub-flavoured Markdown, relative links made absolute, page furniture dropped | body as received      |
 | `raw`            | body as received                                                                             | body as received      |
 
-The built-in `http` provider does that conversion locally. A vendor extraction endpoint returns its own representation instead — Markdown, plain text or the page's HTML, depending on the vendor — and `details.contentType` says what actually came back. `details.title`, `details.truncation` and `details.fullOutputPath` describe the page; the full result envelope is in [tool internals](dev/tool-internals.md#result-envelopes).
+The built-in `http` provider performs this conversion locally. A provider that calls a vendor extraction API returns the representation its endpoint produces — Markdown, plain text or page HTML — and `details.contentType` reports what actually came back. `details.title`, `details.truncation` and `details.fullOutputPath` describe the page; the full result envelope is in [tool internals](dev/tool-internals.md#result-envelopes).
 
-For PDF responses, the local `http` provider extracts text page by page and reports `details.pageCount`, `details.originalContentType` and `details.finalUrl`. PDFs are capped at 20 MB, must carry a valid `%PDF-` signature, and cannot be fetched with `format: "raw"`. Encrypted, corrupt and image-only PDFs fail explicitly; OCR is not performed.
+For PDF responses, the local `http` provider extracts text page by page and reports `details.pageCount`, `details.originalContentType` and `details.finalUrl`. Text-based PDFs, including CJK documents that rely on predefined CMaps, are decoded locally; Kangxi radicals and CJK compatibility ideographs are normalized. PDFs use the download limit in `fetch.maxDownloadSize` (default 20 MiB), must carry a valid `%PDF-` signature, and cannot be fetched with `format: "raw"`. Encrypted, corrupt and image-only PDFs fail explicitly; OCR is not performed.
+
+Recognized binary media types — common image, audio, video and font types; archives; office documents (`doc`/`docx`, `xls`/`xlsx`, `ppt`/`pptx`, OpenDocument, RTF); `application/csv`; and `application/octet-stream` — are not decoded. The local `http` provider checks the response size against `fetch.maxDownloadSize` (default 20 MiB) before reading the body and again while streaming, saves the original bytes to a temp file under `$TMPDIR/pi-webbox-fetch-XXXXXX/content.<ext>`, and reports `details.savedPath` plus a `Binary content saved to: …` line. The filename extension follows the response media type; `.bin` is used for `application/octet-stream`, while `text/csv` is returned as text rather than saved. Files are written with mode `0600`, and the model can read images from that path with its own file tools. `format` is ignored for binary responses, and binary responses are not stored in the content cache. Any other media type is refused with `Unsupported content type: …`.
 
 Long bodies are truncated to 2000 lines / 50 KB. When that happens the complete body is written to a temp file, `details.fullOutputPath` names it, and the tool's text says exactly what was omitted and where the rest is:
 
@@ -74,20 +80,20 @@ Long bodies are truncated to 2000 lines / 50 KB. When that happens the complete 
  924 lines (58.2 KB) omitted. Full content saved to: /tmp/pi-webbox-fetch-Xa0k/content.txt]
 ```
 
-**Who fetches matters.** With `http` — the default — the page is retrieved locally and the host guard (private and loopback addresses, every redirect hop) applies. Naming a vendor hands the URL to that vendor instead: it fetches the page itself, bills the call, and decides what it may reach. `details.backend` reports which provider actually fetched.
+**Who fetches matters.** With `http` — the default — the page is retrieved locally and the host guard (private and loopback addresses, every redirect hop) applies. Naming a provider that fetches remotely hands it the URL instead: it fetches the page itself, may bill the call, and decides what it may reach. `details.backend` reports which provider actually fetched.
 
-`web_fetch` throws when the URL is invalid or not http/https, when `provider` names something that cannot fetch, when the host guard refuses the target, when the response is not 2xx, or when the content type is unsupported (`text/*`, `+json`/`+xml`, the known textual `application/*` types and `application/pdf` are accepted; images, audio and video are refused). A vendor's own failure or an empty body surfaces as that vendor's error.
+`web_fetch` throws when the URL is invalid or not http/https, when `provider` names something that cannot fetch, when the host guard refuses the target, when the response is not 2xx, when a local download exceeds `fetch.maxDownloadSize`, when the content type is unsupported, or when a PDF is requested with `format: "raw"` or cannot be read. On a local `http` non-2xx response, the error includes `Content-Type`, `Retry-After` when present, and a whitespace-normalized snippet of up to 300 characters for text-like error bodies; the snippet is diagnostic only and is never cached or returned as page content. The local `http` provider decodes `text/*`, `+json`/`+xml`, the known textual `application/*` types and `application/pdf`; recognized binary types are saved locally, and everything else is refused. A provider's own failure or an empty body surfaces as that provider's error.
 
-When the `fetch` slot is a provider list, retryable network/HTTP failures and short HTML text (under 200 characters) from the local `http` provider can try the next listed provider. Explicit `provider` calls, interceptor hits, cancellation, configuration/request errors and guard refusals never trigger fallback. When fallback is used, `details.fallbackUsed` and `details.attempts` record each provider tried, and the tool text says so. Default single-provider behavior is unchanged when the slot names one provider.
+When the `fetch` slot is a provider list, retryable network/HTTP failures, provider errors, and short HTML text (under 200 characters) from the local `http` provider can try the next listed provider. Explicit `provider` calls, interceptor hits, cancellation, configuration/request errors and guard refusals never trigger fallback. When fallback is used, `details.fallbackUsed` and `details.attempts` record each provider tried, and the tool text says so. With a single provider in the slot, no fallback occurs.
 
 The fetch path in detail — dispatch order, the guard's address ranges, truncation internals — is in [tool internals](dev/tool-internals.md).
 
-## `get_web_content`
+## `web_cached_content`
 
-Registered only when `cache.enabled` is `true` and the fetch slot is enabled. Eligible successful `web_fetch` results then carry an opaque `details.contentId`; use it to page through the cached body or find passages without reading it all:
+Registered only when `fetch.cache.enabled` is `true` and the fetch slot is enabled. Eligible successful `web_fetch` results then carry an opaque `details.contentId`; use it to page through the cached body or find passages without reading the whole page:
 
 ```ts
-get_web_content({
+web_cached_content({
   contentId: string,
   offset?: number,     // character offset, default 0
   limit?: number,      // 1-50000, default 20000
@@ -95,7 +101,7 @@ get_web_content({
 })
 ```
 
-Cache entries live under `<agent-dir>/webbox/cache/content/` with directory mode `0700` and file mode `0600`, default TTL 60 minutes, at most 128 entries and 128 MiB. Credentials, cookies, original headers, errors and guard-refused requests are never stored; fetches that use configured provider `target` headers are not cached by default. `fresh: true` bypasses a cached hit and stores the new result. Invalid or expired ids report `Cached content not found or expired`. Cache settings are in [configuration.md](configuration.md#content-cache).
+Cache entries live under `<agent-dir>/webbox/cache/content/` with directory mode `0700` and file mode `0600`. By default, entries expire after 60 minutes, and the cache holds at most 128 entries totaling 128 MiB. Credentials, cookies, original headers, errors, binary responses and guard-refused requests are never stored; fetches that use configured provider `target` headers are not cached. Pass `fresh: true` to `web_fetch` to bypass a cached hit and store the new result. `findText` returns at most 20 matches and sets `details.matchesTruncated` when more exist. Invalid or expired ids report `Cached content not found or expired: <id>`. Cache settings are in [configuration.md](configuration.md#content-cache).
 
 ## `web_answer`
 
@@ -108,10 +114,10 @@ web_answer({
 })
 ```
 
-There is no `max_results`: the vendor decides how many sources to consult. Citations come back as a `Sources:` list; when the vendor cites nothing the body says `(no sources cited)`. An empty answer is a result, not an error: `No answer returned for "<query>".`
+There is no `max_results`: the provider decides how many sources to consult. Citations come back as a `Sources:` list; when nothing is cited, the body says `(no sources cited)`. An empty answer is a result, not an error: `No answer returned for "<query>".`
 
-The built-in providers are `grok` (`XAI_API_KEY`) and `gemini` (`GEMINI_API_KEY`), or a module of your own. Gemini cites Google redirect links, which its terms forbid shortening, so they are returned as received; Grok returns the cited URLs directly.
+The built-in providers are `grok` (`XAI_API_KEY`) and `gemini` (`GEMINI_API_KEY`). You can also use a provider module of your own. Gemini cites Google redirect links, which its terms forbid shortening, so they are returned as received; Grok returns the cited URLs directly.
 
-**Cost and trust.** Each call is a model call at the vendor, billed by the vendor, with a model this extension pins — changing it takes an extension update. The answer is unverified synthesis over pages the model chose: check key facts against the citations. A failing answer never falls back to another answer provider or to `web_search` — a paid call that failed is reported, not quietly retried elsewhere.
+**Cost and trust.** Each call is a model call at the vendor, billed by the vendor, with a pinned default model (`grok-4.7` for Grok, `gemini-4-hydrogen` for Gemini). You can override it per provider with `options.<provider>.model` in the config file or the provider's environment variable (`XAI_ANSWER_MODEL`, `GEMINI_ANSWER_MODEL`); changing the model can change cost and behavior, and the model must support the vendor's web-search tool. The answer is unverified synthesis over pages the model chose: check key facts against the citations. A failing answer never falls back to another answer provider or to `web_search` — a paid call that failed is reported, not quietly retried elsewhere.
 
 It throws when the provider's declared credential is missing, or when its API returns a non-2xx status (`Grok Answer API error (500)`).

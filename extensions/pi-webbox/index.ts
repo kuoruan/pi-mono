@@ -6,9 +6,10 @@
  * decides what `RegisterOptions` allows, including the transports it runs with
  * (`PageFetcher`, `InterceptorChain`, `createInterceptorChain`).
  *
- * A custom provider module under `<agent-dir>/webbox/providers/` writes its
- * default export against `defineProvider`, `CustomProvider`, the types its
- * methods are written in, and the `ProviderConnection` it declares.
+ * A provider module under `<agent-dir>/webbox/providers/` writes its default
+ * export against `defineProvider`, `ProviderDefinition`, the operation and
+ * call-context types its functions are written in, and the `ProviderConnection`
+ * and `ProviderOptionDeclaration` it declares.
  */
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
@@ -23,27 +24,41 @@ export type { GitHubInterceptor } from "#src/fetch/interceptors/github.ts";
 export type { UrlInterceptor } from "#src/fetch/interceptors/types.ts";
 export type { PageFetcher, PageRequestOptions } from "#src/catalog/types.ts";
 
-// A custom provider module: the helper, the provider shape, and the types its
-// methods, contexts and `connection` declaration are written in.
+// A provider module: the helper, the provider shape, and the types its
+// operations, contexts and `connection` declaration are written in.
 export { defineProvider } from "#src/catalog/types.ts";
 export type {
+  AnswerCallContext,
   AnswerCitation,
   AnswerContext,
+  AnswerOperation,
   AnswerResponse,
-  CustomAnswerContext,
-  CustomFetchContext,
-  CustomProvider,
-  CustomSearchContext,
+  BatchFetchOperation,
+  FetchBatchCallContext,
+  FetchBatchContext,
+  FetchCallContext,
   FetchContext,
   FetchFormat,
+  FetchItemOutcome,
+  FetchOperation,
+  FetchPage,
   FetchPageOptions,
   FetchResponse,
+  ProviderCallContext,
   ProviderConnection,
   ProviderCredentials,
+  ProviderDefinition,
   ProviderHeaders,
+  ProviderOptionDeclaration,
+  ProviderOptions,
+  ProviderRuntime,
+  SearchCallContext,
   SearchContext,
+  SearchFeatures,
+  SearchOperation,
   SearchResponse,
   SearchResult,
+  SingleUrlFetchOperation,
 } from "#src/catalog/types.ts";
 
 /**
@@ -51,6 +66,6 @@ export type {
  *
  * @param pi - The host API to register into.
  */
-export default function piWebbox(pi: ExtensionAPI): void {
-  registerWebTools(pi);
+export default async function piWebbox(pi: ExtensionAPI): Promise<void> {
+  await registerWebTools(pi);
 }

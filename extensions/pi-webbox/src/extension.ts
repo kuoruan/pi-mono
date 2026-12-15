@@ -11,19 +11,20 @@
  * `BRAVE_SEARCH_API_KEY`) win over it.
  */
 
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI, ToolDefinition } from "@earendil-works/pi-coding-agent";
 
-import { loadProviderModules } from "#src/catalog/custom.ts";
+import { loadProviderModules } from "#src/catalog/module-loader.ts";
 import { BUILTIN_PROVIDERS } from "#src/catalog/registry.ts";
 import type { PageFetcher } from "#src/catalog/types.ts";
 import { registerWebSearchConfigCommand } from "#src/commands/webbox.ts";
-import { readConfig } from "#src/config/config.ts";
+import { createConfigStore, type ConfigStore } from "#src/config/config.ts";
 import { createInterceptorChain, type InterceptorChain } from "#src/fetch/interceptors/index.ts";
-import { createSession } from "#src/session.ts";
-import { registerWebAnswerTool } from "#src/tools/web-answer.ts";
-import { registerWebContentTool } from "#src/tools/web-content.ts";
-import { registerWebFetchTool } from "#src/tools/web-fetch.ts";
-import { registerWebSearchTool } from "#src/tools/web-search.ts";
+import { ProviderCaller } from "#src/runtime/prepare.ts";
+import { createSession, type WebboxSession } from "#src/session.ts";
+import { createWebAnswerTool } from "#src/tools/web-answer.ts";
+import { createWebCachedContentTool } from "#src/tools/web-cached-content.ts";
+import { createWebFetchTool } from "#src/tools/web-fetch.ts";
+import { createWebSearchTool } from "#src/tools/web-search.ts";
 
 /**
  * What a caller may decide for one load instead of leaving to the defaults:
@@ -36,6 +37,11 @@ import { registerWebSearchTool } from "#src/tools/web-search.ts";
  * keeps the handle needed to `reset()` it.
  */
 export interface RegisterOptions {
+  /**
+   * Config store for this load (config path, directories and environment view).
+   * Defaults to the production agent dir and `process.env`.
+   */
+  configStore?: ConfigStore;
   /**
    * Programmatic opt-in for the GitHub interceptor, for a caller that cannot
    * write the config file. The user's `interceptors` config still wins: it is
@@ -67,13 +73,21 @@ export interface RegisterOptions {
  * @param pi - The host API to register into.
  * @param opts - The embedder's opt-ins and, if it needs them, its own transports.
  */
-export function registerWebTools(pi: ExtensionAPI, opts?: RegisterOptions): void {
+export async function registerWebTools(pi: ExtensionAPI, opts?: RegisterOptions): Promise<void> {
   // A second load in one process builds its own session (see the file header).
-  const config = readConfig();
-  const session = createSession(loadProviderModules({ builtin: BUILTIN_PROVIDERS }), config, {
-    pageFetcher: opts?.pageFetcher,
-    interceptors: opts?.interceptorChain ?? createInterceptorChain(opts?.interceptors),
-  });
+  const store = opts?.configStore ?? createConfigStore();
+  const config = store.read();
+  const session = createSession(
+    await loadProviderModules({ builtin: BUILTIN_PROVIDERS, dir: store.paths.providersDir }),
+    config,
+    {
+      store,
+      pageFetcher: opts?.pageFetcher,
+      interceptors:
+        opts?.interceptorChain ??
+        createInterceptorChain({ config: config.interceptors, consumer: opts?.interceptors }),
+    },
+  );
 
   // One tool per resolved slot. A slot is enabled unless the config disables it
   // with an explicit `null` or names a provider that cannot serve it; the
@@ -82,9 +96,36 @@ export function registerWebTools(pi: ExtensionAPI, opts?: RegisterOptions): void
   // `web_answer` exists only when the config names a provider for it. `/webbox`
   // is registered in every configuration — including one with every slot off,
   // where it is the only way back.
-  registerWebSearchTool(pi, session);
-  registerWebFetchTool(pi, session);
-  registerWebContentTool(pi, session);
-  registerWebAnswerTool(pi, session);
+  const caller = new ProviderCaller(session);
+  if (session.providers.search) {
+    registerSchemaTool(pi, session, () => createWebSearchTool(caller));
+  }
+  if (session.providers.fetch) {
+    registerSchemaTool(pi, session, () => createWebFetchTool(caller));
+    if (session.contentCache) {
+      pi.registerTool(createWebCachedContentTool(session.contentCache));
+    }
+  }
+  if (session.providers.answer) {
+    registerSchemaTool(pi, session, () => createWebAnswerTool(caller));
+  }
   registerWebSearchConfigCommand(pi, session);
+}
+
+/**
+ * Registers one schema-bearing tool and schedules its re-registration after a
+ * same-set save.
+ *
+ * @param pi - The host API to register into.
+ * @param session - The session that owns the schema refresh list.
+ * @param create - Builds the current tool definition from live state.
+ */
+function registerSchemaTool(
+  pi: ExtensionAPI,
+  session: WebboxSession,
+  create: () => ToolDefinition,
+): void {
+  const register = () => pi.registerTool(create());
+  register();
+  session.addSchemaRefresh(register);
 }

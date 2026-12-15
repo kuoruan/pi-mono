@@ -6,6 +6,8 @@
  * call may add the embedder options it is testing.
  */
 
+import { readConfig } from "#src/config/config.ts";
+import { resolveMaxDownloadSize } from "#src/config/fetch-limits.ts";
 import { registerWebTools } from "#src/extension.ts";
 import { createInterceptorChain, type InterceptorChain } from "#src/fetch/interceptors/index.ts";
 
@@ -28,11 +30,12 @@ export interface RegisteredLoad extends MockPi {
  *
  * @returns The host, what it captured, and the chain the load consults.
  */
-export function registerAndCapture(): RegisteredLoad {
+export async function registerAndCapture(): Promise<RegisteredLoad> {
   const { pi, captured } = createMockPi();
-  const chain = createInterceptorChain();
-  registerWebTools(pi, {
-    pageFetcher: createTestPageFetcher(),
+  const config = readConfig();
+  const chain = createInterceptorChain({ config: config.interceptors });
+  await registerWebTools(pi, {
+    pageFetcher: createTestPageFetcher({ maxDownloadSize: resolveMaxDownloadSize(config) }),
     interceptorChain: chain,
   });
   return { pi, captured, chain };

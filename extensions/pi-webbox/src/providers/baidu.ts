@@ -1,32 +1,14 @@
-import type {
-  ProviderCredentials,
-  ProviderMeta,
-  ProviderRuntime,
-  SearchContext,
-  SearchProvider,
-  SearchResponse,
-  SearchResult,
-} from "#src/catalog/types.ts";
-import { toSearchResults, VendorBackedProvider } from "#src/providers/vendor.ts";
+import type { ProviderDefinition, SearchCallContext, SearchResponse } from "#src/catalog/types.ts";
+import { providerApiKey, providerRequest, toSearchResults } from "#src/providers/vendor.ts";
 import { readApiJson } from "#src/support/http.ts";
+import { recencyDateWindow } from "#src/support/recency.ts";
 
 const BAIDU_API_URL = "https://qianfan.baidubce.com/v2/ai_search";
 const BAIDU_API_KEY_ENV_VAR = "QIANFAN_API_KEY";
+const BAIDU_PROVIDER_NAME = "baidu";
+const BAIDU_PROVIDER_LABEL = "Baidu";
 // `top_k` for web results is 1–50 in the standard edition.
 const BAIDU_MAX_RESULTS = 50;
-
-export const BAIDU_PROVIDER_META: ProviderMeta = {
-  name: "baidu",
-  label: "Baidu",
-  capabilities: { search: true, fetch: false },
-  connection: { apiKey: { required: true, env: [BAIDU_API_KEY_ENV_VAR] } },
-  create: (creds: ProviderCredentials, runtime?: ProviderRuntime) =>
-    new BaiduProvider({
-      apiKey: creds.apiKey,
-      headers: creds.headers?.api,
-      proxy: runtime?.proxy,
-    }),
-};
 
 interface BaiduRow {
   title?: string;
@@ -39,20 +21,9 @@ interface BaiduSearchResponse {
   references?: BaiduRow[];
 }
 
-/**
- * Maps the vendor's rows onto the tool's shape.
- *
- * @param rows - The rows the vendor returned.
- * @returns One result per row, in order.
- */
-function normalizeBaiduResults(rows: BaiduRow[]): SearchResult[] {
-  // `content` is a short body excerpt, not the page; the snippet is the
-  // readable summary the API documents for a result list.
-  return toSearchResults(rows, (row) => ({
-    title: row.title,
-    url: row.url,
-    snippet: row.snippet || row.content,
-  }));
+interface BaiduSearchFilter {
+  match?: { site: readonly string[] };
+  range?: { page_time: { gte: string; lte: string } };
 }
 
 /**
@@ -60,33 +31,59 @@ function normalizeBaiduResults(rows: BaiduRow[]): SearchResult[] {
  * separate page-fetch product, but its endpoint is not published in the
  * reference this adapter was written against, so only search is wired.
  */
-export class BaiduProvider extends VendorBackedProvider implements SearchProvider {
-  readonly name = BAIDU_PROVIDER_META.name;
-  readonly label = BAIDU_PROVIDER_META.label;
+export const BAIDU_PROVIDER_META = {
+  name: BAIDU_PROVIDER_NAME,
+  label: BAIDU_PROVIDER_LABEL,
+  connection: { apiKey: { required: true, env: [BAIDU_API_KEY_ENV_VAR] } },
+  headers: { api: true },
+  search: {
+    features: {
+      recency: true,
+      includeDomains: true,
+      excludeDomains: true,
+    },
+    /**
+     * @param query - The search query.
+     * @param context - The search options, credentials and cancellation.
+     * @returns The results the tool reports.
+     */
+    async run(query: string, context: SearchCallContext): Promise<SearchResponse> {
+      const { maxResults, signal, recency, includeDomains, excludeDomains } = context;
+      const apiKey = providerApiKey(context);
+      const request = providerRequest(context);
+      const searchFilter: BaiduSearchFilter = {};
+      if (includeDomains?.length) searchFilter.match = { site: includeDomains };
+      if (recency) {
+        const window = recencyDateWindow(recency);
+        searchFilter.range = { page_time: { gte: window.start, lte: window.end } };
+      }
+      const res = await request(`${BAIDU_API_URL}/web_search`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${apiKey}`,
+        },
+        body: JSON.stringify({
+          // The API takes the query as a one-turn message, not a bare string.
+          messages: [{ role: "user", content: query }],
+          search_source: "baidu_search_v2",
+          resource_type_filter: [{ type: "web", top_k: Math.min(maxResults, BAIDU_MAX_RESULTS) }],
+          ...(Object.keys(searchFilter).length ? { search_filter: searchFilter } : {}),
+          ...(excludeDomains?.length ? { block_websites: excludeDomains } : {}),
+        }),
+        signal,
+      });
 
-  /**
-   * @param query - The search query.
-   * @param context - The requested result count and cancellation.
-   * @returns The results the tool reports.
-   */
-  async search(query: string, context: SearchContext): Promise<SearchResponse> {
-    const { maxResults, signal } = context;
-    const res = await this.request(`${BAIDU_API_URL}/web_search`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${this.apiKey}`,
-      },
-      body: JSON.stringify({
-        // The API takes the query as a one-turn message, not a bare string.
-        messages: [{ role: "user", content: query }],
-        search_source: "baidu_search_v2",
-        resource_type_filter: [{ type: "web", top_k: Math.min(maxResults, BAIDU_MAX_RESULTS) }],
-      }),
-      signal,
-    });
-
-    const raw = await readApiJson<BaiduSearchResponse>(res, this.label, "Search");
-    return { results: normalizeBaiduResults(raw.references ?? []) };
-  }
-}
+      const raw = await readApiJson<BaiduSearchResponse>(res, BAIDU_PROVIDER_LABEL, "Search");
+      // `content` is a short body excerpt, not the page; the snippet is the
+      // readable summary the API documents for a result list.
+      return {
+        results: toSearchResults(raw.references ?? [], (row) => ({
+          title: row.title,
+          url: row.url,
+          snippet: row.snippet || row.content,
+        })),
+      };
+    },
+  },
+} as const satisfies ProviderDefinition;

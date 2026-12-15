@@ -11,56 +11,19 @@ import { join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { providerModulesDir } from "#src/catalog/custom.ts";
+import { providerModulesDir } from "#src/catalog/module-loader.ts";
 import { getConfigPath, readConfig } from "#src/config/config.ts";
 import type { AnswerDetails } from "#src/tools/web-answer.ts";
 
-import {
-  answerSelects,
-  createMockCtx,
-  type MockCtx,
-  registerAndCapture,
-  type Sent,
-  useProviderServer,
-  writeConfig,
-} from "./support/index.ts";
-import { resetTransport } from "./support/transport.ts";
+import { writeConfig } from "./support/config.ts";
+import { useProviderServer } from "./support/msw.ts";
+import { runWebboxCommand, answerSelects, createMockCtx } from "./support/pi.ts";
+import { registerAndCapture } from "./support/register.ts";
 
 const CONFIG_PATH = getConfigPath();
-const { stub: stubOn } = useProviderServer();
+const { stubJson } = useProviderServer();
 
-/**
- * The `ui.input` mock, for asserting what the flow asked for.
- *
- * @param ctx - The mock context.
- * @returns Its input prompt.
- */
-function inputMock(ctx: MockCtx): MockCtx["ui"]["input"] {
-  return ctx.ui.input;
-}
-
-/**
- * Every `ui.notify` call, as the flow made it.
- *
- * @param ctx - The mock context.
- * @returns Its notify calls.
- */
-function notifyMessages(ctx: MockCtx): MockCtx["ui"]["notify"]["mock"]["calls"] {
-  return ctx.ui.notify.mock.calls;
-}
-
-type Captured = ReturnType<typeof registerAndCapture>["captured"];
-
-function stubProvider(match: (url: string) => boolean, json: unknown, status = 200): Sent[] {
-  return stubOn(
-    match,
-    () =>
-      new Response(JSON.stringify(json), {
-        status,
-        headers: { "Content-Type": "application/json" },
-      }),
-  );
-}
+type Captured = Awaited<ReturnType<typeof registerAndCapture>>["captured"];
 
 /**
  * Runs `web_answer` once and returns the tool result.
@@ -79,7 +42,7 @@ async function ask(
 ) {
   return captured.tools
     .get("web_answer")
-    ?.execute?.("tc", { query, ...params }, signal as never, undefined as never, createMockCtx());
+    ?.execute?.("tc", { query, ...params }, signal, undefined, createMockCtx());
 }
 
 const GROK_URL = "https://api.x.ai/v1/responses";
@@ -141,17 +104,18 @@ const GEMINI_BODY = {
 };
 
 beforeEach(() => {
-  resetTransport();
   rmSync(CONFIG_PATH, { force: true });
   delete process.env.GEMINI_API_KEY;
   delete process.env.XAI_API_KEY;
+  delete process.env.GEMINI_ANSWER_MODEL;
+  delete process.env.XAI_ANSWER_MODEL;
 });
 
 describe("web_answer registration", () => {
-  it("registers no tool when no answer provider is configured", () => {
+  it("registers no tool when no answer provider is configured", async () => {
     process.env.XAI_API_KEY = "xai-key";
     writeConfig({ provider: { search: "brave", fetch: "http" } });
-    const { captured } = registerAndCapture();
+    const { captured } = await registerAndCapture();
     expect(captured.tools.get("web_answer")).toBeUndefined();
     expect(captured.tools.get("web_search")).toBeDefined();
   });
@@ -159,7 +123,7 @@ describe("web_answer registration", () => {
   it("does not enable answers from the shared provider string", async () => {
     process.env.XAI_API_KEY = "xai-key";
     writeConfig({ provider: "grok" });
-    const { captured } = registerAndCapture();
+    const { captured } = await registerAndCapture();
     expect(captured.tools.get("web_answer")).toBeUndefined();
     // The shared name cannot search either, so the search slot reports it.
     expect(captured.tools.get("web_search")).toBeUndefined();
@@ -168,8 +132,8 @@ describe("web_answer registration", () => {
   it("registers the tool when the answer slot names a provider", async () => {
     process.env.XAI_API_KEY = "xai-key";
     writeConfig({ provider: { search: "brave", fetch: "http", answer: "grok" } });
-    const sent = stubProvider((u) => u === GROK_URL, GROK_BODY);
-    const { captured } = registerAndCapture();
+    const sent = stubJson((u) => u === GROK_URL, GROK_BODY);
+    const { captured } = await registerAndCapture();
 
     const r = await ask(captured);
     const details = r?.details as AnswerDetails;
@@ -197,9 +161,9 @@ describe("web_answer provider parameter", () => {
     process.env.XAI_API_KEY = "xai-key";
     process.env.GEMINI_API_KEY = "gem-key";
     writeConfig({ provider: { search: "brave", fetch: "http", answer: "grok" } });
-    const grok = stubProvider((u) => u === GROK_URL, GROK_BODY);
-    const gemini = stubProvider((u) => u === GEMINI_URL, GEMINI_BODY);
-    const { captured } = registerAndCapture();
+    const grok = stubJson((u) => u === GROK_URL, GROK_BODY);
+    const gemini = stubJson((u) => u === GEMINI_URL, GEMINI_BODY);
+    const { captured } = await registerAndCapture();
 
     const r = await ask(captured, undefined, undefined, { provider: "gemini" });
 
@@ -212,7 +176,7 @@ describe("web_answer provider parameter", () => {
   it("omits the parameter when the configured provider is the only one that can answer", async () => {
     process.env.XAI_API_KEY = "xai-key";
     writeConfig({ provider: { search: "brave", fetch: "http", answer: "grok" } });
-    const { captured } = registerAndCapture();
+    const { captured } = await registerAndCapture();
     const schema = captured.tools.get("web_answer")?.parameters as unknown as {
       properties: Record<string, unknown>;
     };
@@ -225,7 +189,7 @@ describe("web_answer provider parameter", () => {
     process.env.XAI_API_KEY = "xai-key";
     process.env.GEMINI_API_KEY = "gem-key";
     writeConfig({ provider: { search: "brave", fetch: "http", answer: "grok" } });
-    const { captured } = registerAndCapture();
+    const { captured } = await registerAndCapture();
     const schema = captured.tools.get("web_answer")?.parameters as unknown as {
       properties: { provider: { enum: string[] } };
     };
@@ -235,8 +199,8 @@ describe("web_answer provider parameter", () => {
   it("rejects a name that cannot answer", async () => {
     process.env.XAI_API_KEY = "xai-key";
     writeConfig({ provider: { search: "brave", fetch: "http", answer: "grok" } });
-    stubProvider(() => true, GROK_BODY);
-    const { captured } = registerAndCapture();
+    stubJson(() => true, GROK_BODY);
+    const { captured } = await registerAndCapture();
 
     await expect(ask(captured, undefined, undefined, { provider: "brave" })).rejects.toThrow(
       'Unknown web_answer provider: "brave".',
@@ -248,8 +212,8 @@ describe("web_answer output", () => {
   it("sends the question with the google_search tool and keeps redirect URIs verbatim", async () => {
     process.env.GEMINI_API_KEY = "gem-key";
     writeConfig({ provider: { search: "brave", fetch: "http", answer: "gemini" } });
-    const sent = stubProvider((u) => u === GEMINI_URL, GEMINI_BODY);
-    const { captured } = registerAndCapture();
+    const sent = stubJson((u) => u === GEMINI_URL, GEMINI_BODY);
+    const { captured } = await registerAndCapture();
 
     const r = await ask(captured);
     const details = r?.details as AnswerDetails;
@@ -268,11 +232,55 @@ describe("web_answer output", () => {
     ]);
   });
 
+  it("uses the configured grok model option", async () => {
+    process.env.XAI_API_KEY = "xai-key";
+    writeConfig({
+      provider: { search: "brave", fetch: "http", answer: "grok" },
+      options: { grok: { model: "grok-config-model" } },
+    });
+    const sent = stubJson((u) => u === GROK_URL, GROK_BODY);
+    const { captured } = await registerAndCapture();
+
+    await ask(captured);
+
+    expect(JSON.parse(sent[0].body).model).toBe("grok-config-model");
+  });
+
+  it("lets XAI_ANSWER_MODEL win over the configured grok model", async () => {
+    process.env.XAI_API_KEY = "xai-key";
+    process.env.XAI_ANSWER_MODEL = "grok-env-model";
+    writeConfig({
+      provider: { search: "brave", fetch: "http", answer: "grok" },
+      options: { grok: { model: "grok-config-model" } },
+    });
+    const sent = stubJson((u) => u === GROK_URL, GROK_BODY);
+    const { captured } = await registerAndCapture();
+
+    await ask(captured);
+
+    expect(JSON.parse(sent[0].body).model).toBe("grok-env-model");
+  });
+
+  it("uses GEMINI_ANSWER_MODEL in the generateContent endpoint", async () => {
+    process.env.GEMINI_API_KEY = "gem-key";
+    process.env.GEMINI_ANSWER_MODEL = "gemini-env-model";
+    writeConfig({ provider: { search: "brave", fetch: "http", answer: "gemini" } });
+    const url =
+      "https://generativelanguage.googleapis.com/v1beta/models/gemini-env-model:generateContent";
+    const sent = stubJson((u) => u === url, GEMINI_BODY);
+    const { captured } = await registerAndCapture();
+
+    const r = await ask(captured);
+
+    expect(sent).toHaveLength(1);
+    expect(r?.details).toMatchObject({ backend: "gemini" });
+  });
+
   it("states in the body that the answer is vendor synthesis to verify", async () => {
     process.env.XAI_API_KEY = "xai-key";
     writeConfig({ provider: { search: "brave", fetch: "http", answer: "grok" } });
-    stubProvider(() => true, GROK_BODY);
-    const { captured } = registerAndCapture();
+    stubJson(() => true, GROK_BODY);
+    const { captured } = await registerAndCapture();
 
     const r = await ask(captured);
     expect(r!.content[0]).toMatchObject({
@@ -287,7 +295,7 @@ describe("web_answer output", () => {
     // dropped, never coerced into "5" or "[object Object]".
     process.env.XAI_API_KEY = "xai-key";
     writeConfig({ provider: { search: "brave", fetch: "http", answer: "grok" } });
-    stubProvider(() => true, {
+    stubJson(() => true, {
       output: [
         {
           type: "message",
@@ -305,7 +313,7 @@ describe("web_answer output", () => {
         },
       ],
     });
-    const { captured } = registerAndCapture();
+    const { captured } = await registerAndCapture();
 
     const r = await ask(captured);
     const details = r!.details as AnswerDetails;
@@ -325,7 +333,7 @@ describe("web_answer output", () => {
   it("drops a Gemini chunk without a usable web source", async () => {
     process.env.GEMINI_API_KEY = "gem-key";
     writeConfig({ provider: { search: "brave", fetch: "http", answer: "gemini" } });
-    stubProvider(() => true, {
+    stubJson(() => true, {
       candidates: [
         {
           content: { parts: [{ text: "Spain won." }] },
@@ -340,7 +348,7 @@ describe("web_answer output", () => {
         },
       ],
     });
-    const { captured } = registerAndCapture();
+    const { captured } = await registerAndCapture();
 
     const r = await ask(captured);
     expect((r!.details as AnswerDetails).citations).toEqual([
@@ -353,8 +361,8 @@ describe("web_answer output", () => {
     // no text means "nothing came back", not a TypeError from inside the reader.
     process.env.XAI_API_KEY = "xai-key";
     writeConfig({ provider: { search: "brave", fetch: "http", answer: "grok" } });
-    stubProvider(() => true, null);
-    const { captured } = registerAndCapture();
+    stubJson(() => true, null);
+    const { captured } = await registerAndCapture();
 
     const r = await ask(captured, "shapeless");
     expect(r!.content[0]).toEqual({
@@ -362,18 +370,18 @@ describe("web_answer output", () => {
       text: 'No answer returned for "shapeless".',
     });
 
-    stubProvider(() => true, {
+    stubJson(() => true, {
       output: [null, { content: [null, { type: "output_text", text: 5 }] }],
     });
-    const second = await ask(registerAndCapture().captured, "shapeless");
+    const second = await ask((await registerAndCapture()).captured, "shapeless");
     expect(second!.content[0]).toMatchObject({ text: expect.stringContaining("No answer") });
   });
 
   it("reports an unreadable Gemini body as an empty answer instead of throwing", async () => {
     process.env.GEMINI_API_KEY = "gem-key";
     writeConfig({ provider: { search: "brave", fetch: "http", answer: "gemini" } });
-    stubProvider(() => true, { candidates: [null, { content: { parts: [null] } }] });
-    const { captured } = registerAndCapture();
+    stubJson(() => true, { candidates: [null, { content: { parts: [null] } }] });
+    const { captured } = await registerAndCapture();
 
     const r = await ask(captured, "shapeless");
     expect(r!.content[0]).toEqual({
@@ -385,21 +393,29 @@ describe("web_answer output", () => {
   it("says so when the provider cites nothing, without claiming a sourced answer", async () => {
     process.env.XAI_API_KEY = "xai-key";
     writeConfig({ provider: { search: "brave", fetch: "http", answer: "grok" } });
-    stubProvider(() => true, {
+    stubJson(() => true, {
       output: [{ type: "message", content: [{ type: "output_text", text: "42." }] }],
     });
-    const { captured } = registerAndCapture();
+    const { captured } = await registerAndCapture();
 
     const r = await ask(captured);
     expect(r?.content[0]).toMatchObject({ text: expect.stringContaining("(no sources cited)") });
     expect((r!.details as AnswerDetails).citationCount).toBe(0);
   });
 
+  it("rejects a blank question before calling the provider", async () => {
+    process.env.XAI_API_KEY = "xai-key";
+    writeConfig({ provider: { search: "brave", fetch: "http", answer: "grok" } });
+    const { captured } = await registerAndCapture();
+
+    await expect(ask(captured, "   ")).rejects.toThrow("query must not be empty.");
+  });
+
   it("reports an empty answer as a result, not an error", async () => {
     process.env.XAI_API_KEY = "xai-key";
     writeConfig({ provider: { search: "brave", fetch: "http", answer: "grok" } });
-    stubProvider(() => true, { output: [] });
-    const { captured } = registerAndCapture();
+    stubJson(() => true, { output: [] });
+    const { captured } = await registerAndCapture();
 
     const r = await ask(captured, "unanswerable");
     expect(r!.content[0]).toEqual({
@@ -412,16 +428,16 @@ describe("web_answer output", () => {
   it("wraps non-2xx as 'Grok Answer API error (status)'", async () => {
     process.env.XAI_API_KEY = "xai-key";
     writeConfig({ provider: { search: "brave", fetch: "http", answer: "grok" } });
-    stubProvider(() => true, { error: "boom" }, 500);
-    const { captured } = registerAndCapture();
+    stubJson(() => true, { error: "boom" }, 500);
+    const { captured } = await registerAndCapture();
     await expect(ask(captured)).rejects.toThrow("Grok Answer API error (500)");
   });
 
   it("propagates the caller's cancellation", async () => {
     process.env.XAI_API_KEY = "xai-key";
     writeConfig({ provider: { search: "brave", fetch: "http", answer: "grok" } });
-    stubProvider(() => true, GROK_BODY);
-    const { captured } = registerAndCapture();
+    stubJson(() => true, GROK_BODY);
+    const { captured } = await registerAndCapture();
     const controller = new AbortController();
     controller.abort();
     await expect(ask(captured, "anything", controller.signal)).rejects.toThrow(/aborted/i);
@@ -429,7 +445,7 @@ describe("web_answer output", () => {
 
   it("refuses the call before the adapter when the key is missing", async () => {
     writeConfig({ provider: { search: "brave", fetch: "http", answer: "gemini" } });
-    const { captured } = registerAndCapture();
+    const { captured } = await registerAndCapture();
     await expect(ask(captured)).rejects.toThrow(
       'Provider "gemini" needs an API key (set GEMINI_API_KEY). Run /webbox config to configure it.',
     );
@@ -440,30 +456,51 @@ describe("/webbox with answers", () => {
   it("reports the answer slot in the status report", async () => {
     process.env.XAI_API_KEY = "xai-key";
     writeConfig({ provider: { search: "brave", fetch: "http", answer: "grok" } });
-    const { captured } = registerAndCapture();
+    const { captured } = await registerAndCapture();
     const ctx = createMockCtx();
-    await captured.commands.get("webbox")?.handler("status", ctx as never);
-    const report = notifyMessages(ctx)[0]?.[0] ?? "";
+    await runWebboxCommand(captured, "status", ctx);
+    const report = ctx.ui.notify.mock.calls[0]?.[0] ?? "";
     expect(report).toContain("  answer provider: grok (source: config)");
     expect(report).toContain("  search provider: brave (source: config)");
+    expect(report).toContain("model grok-4.7 (source: default)");
+  });
+
+  it("reports answer model options with their source", async () => {
+    process.env.XAI_API_KEY = "xai-key";
+    writeConfig({
+      provider: { search: "brave", fetch: "http", answer: "grok" },
+      options: { grok: { model: "grok-config-model" } },
+    });
+    const { captured } = await registerAndCapture();
+    const ctx = createMockCtx();
+    await runWebboxCommand(captured, "status", ctx);
+    const report = ctx.ui.notify.mock.calls[0]?.[0] ?? "";
+    expect(report).toContain("model grok-config-model (source: config)");
+
+    process.env.XAI_ANSWER_MODEL = "grok-env-model";
+    const { captured: envCaptured } = await registerAndCapture();
+    const envCtx = createMockCtx();
+    await runWebboxCommand(envCaptured, "status", envCtx);
+    const envReport = envCtx.ui.notify.mock.calls[0]?.[0] ?? "";
+    expect(envReport).toContain("model grok-env-model (source: env)");
   });
 
   it("shows the answer slot as disabled when nothing names it", async () => {
     writeConfig({ provider: { search: "brave", fetch: "http" } });
-    const { captured } = registerAndCapture();
+    const { captured } = await registerAndCapture();
     const ctx = createMockCtx();
-    await captured.commands.get("webbox")?.handler("status", ctx as never);
-    const report = notifyMessages(ctx)[0]?.[0] ?? "";
+    await runWebboxCommand(captured, "status", ctx);
+    const report = ctx.ui.notify.mock.calls[0]?.[0] ?? "";
     // Nothing named it, and no `null` was written: the line says which.
     expect(report).toContain("  answer provider: disabled (no default)");
   });
 
   it("still names an explicit null as the reason", async () => {
     writeConfig({ provider: { search: "brave", fetch: "http", answer: null } });
-    const { captured } = registerAndCapture();
+    const { captured } = await registerAndCapture();
     const ctx = createMockCtx();
-    await captured.commands.get("webbox")?.handler("status", ctx as never);
-    const report = notifyMessages(ctx)[0]?.[0] ?? "";
+    await runWebboxCommand(captured, "status", ctx);
+    const report = ctx.ui.notify.mock.calls[0]?.[0] ?? "";
     expect(report).toContain("  answer provider: disabled (set to null)");
   });
 
@@ -472,12 +509,12 @@ describe("/webbox with answers", () => {
     // Key-free providers for the search and fetch slots, so the only thing the save can add
     // is the answer slot itself.
     writeConfig({ provider: { search: "searxng", fetch: "http" } });
-    const { captured } = registerAndCapture();
+    const { captured } = await registerAndCapture();
     const ctx = createMockCtx({ hasUI: true });
     answerSelects(ctx, "SearXNG", "Built-in HTTP", "Grok");
     // SearXNG's URL keeps its declared default, so the flow asks for no key.
-    inputMock(ctx).mockResolvedValueOnce("");
-    await captured.commands.get("webbox")?.handler("config", ctx as never);
+    ctx.ui.input.mockResolvedValueOnce("");
+    await runWebboxCommand(captured, "config", ctx);
 
     const saved = readConfig();
     expect(saved.provider).toEqual({
@@ -512,11 +549,11 @@ describe("a custom provider that answers", () => {
     writeModule(`export default {
   name: "mine",
   label: "Mine",
-  answer: async (query) => ({ answer: "A: " + query, citations: [{ url: "https://a.test", title: "A" }] }),
+  answer: { run: async (query) => ({ answer: "A: " + query, citations: [{ url: "https://a.test", title: "A" }] }) },
 };
 `);
     writeConfig({ provider: { search: "searxng", fetch: "http", answer: "mine" } });
-    const { captured } = registerAndCapture();
+    const { captured } = await registerAndCapture();
 
     const r = await ask(captured, "why");
     expect((r!.details as AnswerDetails).backend).toBe("mine");
@@ -536,7 +573,7 @@ describe("a custom provider that answers", () => {
     apiKey: { required: true, env: ["ANSWERING_KEY"] },
     baseUrl: { answer: { required: true, env: ["ANSWERING_URL"], default: "http://default.test" } },
   },
-  answer: async (query, context) => ({ answer: JSON.stringify(context.creds), citations: [] }),
+  answer: { run: async (query, context) => ({ answer: JSON.stringify(context.creds), citations: [] }) },
 };
 `);
     writeConfig({
@@ -544,7 +581,7 @@ describe("a custom provider that answers", () => {
       apiKeys: { mine: "from-config" },
       baseUrls: { mine: { answer: "http://configured.test" } },
     });
-    const { captured } = registerAndCapture();
+    const { captured } = await registerAndCapture();
 
     const r = await ask(captured, "q");
     expect(JSON.parse((r!.content[0] as { text: string }).text.split("\n")[0])).toEqual({
@@ -554,7 +591,7 @@ describe("a custom provider that answers", () => {
 
     // The environment wins over the file, the same order search and fetch use.
     process.env.ANSWERING_URL = "http://from-env.test";
-    const { captured: reloaded } = registerAndCapture();
+    const { captured: reloaded } = await registerAndCapture();
     const env = await ask(reloaded, "q");
     expect(JSON.parse((env!.content[0] as { text: string }).text.split("\n")[0])).toEqual({
       apiKey: "from-config",
@@ -567,16 +604,16 @@ describe("a custom provider that answers", () => {
   name: "mine",
   label: "Mine",
   connection: { baseUrl: { answer: { required: true, env: [] } } },
-  answer: async (query) => ({ answer: query, citations: [] }),
+  answer: { run: async (query) => ({ answer: query, citations: [] }) },
 };
 `);
     writeConfig({ provider: { search: "searxng", fetch: "http" } });
-    const { captured } = registerAndCapture();
+    const { captured } = await registerAndCapture();
     const ctx = createMockCtx({ hasUI: true });
     answerSelects(ctx, "SearXNG", "Built-in HTTP", "Mine");
     // SearXNG keeps its default URL; the module's answer URL is then asked for.
-    inputMock(ctx).mockResolvedValueOnce("").mockResolvedValueOnce("http://answer.test");
-    await captured.commands.get("webbox")?.handler("config", ctx as never);
+    ctx.ui.input.mockResolvedValueOnce("").mockResolvedValueOnce("http://answer.test");
+    await runWebboxCommand(captured, "config", ctx);
 
     expect(readConfig().provider).toEqual({
       search: "searxng",
@@ -584,7 +621,7 @@ describe("a custom provider that answers", () => {
       answer: "mine",
     });
     expect(readConfig().baseUrls).toEqual({ mine: { answer: "http://answer.test" } });
-    expect(inputMock(ctx).mock.calls[1]?.[0]).toBe(
+    expect(ctx.ui.input.mock.calls[1]?.[0]).toBe(
       "Mine answer base URL — Leave blank to keep this field unset.",
     );
   });
@@ -594,17 +631,17 @@ describe("a custom provider that answers", () => {
   name: "mine",
   label: "Mine",
   connection: { baseUrl: { answer: { required: true, env: [] } } },
-  answer: async (query) => ({ answer: query, citations: [] }),
+  answer: { run: async (query) => ({ answer: query, citations: [] }) },
 };
 `);
     writeConfig({
       provider: { search: "searxng", fetch: "http", answer: "mine" },
       baseUrls: { mine: { answer: "http://answer.test" } },
     });
-    const { captured } = registerAndCapture();
+    const { captured } = await registerAndCapture();
     const ctx = createMockCtx();
-    await captured.commands.get("webbox")?.handler("status", ctx as never);
-    const report = notifyMessages(ctx)[0]?.[0] ?? "";
+    await runWebboxCommand(captured, "status", ctx);
+    const report = ctx.ui.notify.mock.calls[0]?.[0] ?? "";
     expect(report).toContain("  answer provider: mine (source: config)");
     expect(report).toContain("mine: answer base URL set (source: config)");
   });
@@ -614,11 +651,11 @@ describe("a custom provider that answers", () => {
   name: "mine",
   label: "Mine",
   connection: { baseUrl: { answer: { required: true, env: ["ANSWERING_URL"] } } },
-  answer: async (query) => ({ answer: query, citations: [] }),
+  answer: { run: async (query) => ({ answer: query, citations: [] }) },
 };
 `);
     writeConfig({ provider: { search: "searxng", fetch: "http", answer: "mine" } });
-    const { captured } = registerAndCapture();
+    const { captured } = await registerAndCapture();
 
     await expect(ask(captured)).rejects.toThrow(
       'Provider "mine" needs an answer base URL (set ANSWERING_URL). Run /webbox config to configure it.',

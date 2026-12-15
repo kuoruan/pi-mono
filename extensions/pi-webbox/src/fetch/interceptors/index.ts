@@ -1,43 +1,71 @@
 /**
- * The URL interceptor chain: what one load built, and which GitHub interceptor
- * (if any) it contains.
- *
- * The chain is a value, not module state: `createInterceptorChain` returns it,
- * the session holds it, and `web_fetch` and `/webbox status` read it from there. A
- * second load in one process therefore cannot change what the first one uses —
- * the same rule the provider catalog follows. Nothing here is retained between
- * loads, so releasing a chain's clones is its owner's call (`chain.reset()`).
+ * The URL interceptor chain for one load: enabled interceptors, status
+ * descriptions, and the way to release their resources.
  */
 
+import type { WebToolsConfig } from "#src/config/schema.ts";
+
 import { GitHubInterceptor } from "./github.ts";
-import { readUserGitHubConfig, resolveGitHubOptions } from "./github/options.ts";
+import { resolveGitHubOptions, type ResolvedGitHubOptions } from "./github/options.ts";
 import type { UrlInterceptor } from "./types.ts";
 
-/** What a load hands its tools: the chain to consult, and the way to release it. */
+/** One interceptor's status, for `/webbox status`. */
+export type InterceptorStatus =
+  | { name: "github"; enabled: false }
+  | { name: "github"; enabled: true; options: ResolvedGitHubOptions };
+
+/** One enabled interceptor entry, plus its release hook. */
+export interface InterceptorEntry {
+  name: string;
+  interceptor: UrlInterceptor;
+  reset?(): void;
+}
+
+/** What a load hands its tools: the chain to consult, its status and reset hook. */
 export interface InterceptorChain {
   /** The interceptors, in the order they get a URL. */
   readonly interceptors: readonly UrlInterceptor[];
-  /** The GitHub interceptor, when it is on; `/webbox status` reports from it. */
-  readonly github: GitHubInterceptor | null;
-  /** Releases every clone this chain created. */
+  /** Enabled entries, in chain order. */
+  readonly entries: readonly InterceptorEntry[];
+  /** Status rows for every known interceptor, enabled or not. */
+  describe(): readonly InterceptorStatus[];
+  /** Releases every resource this chain created. */
   reset(): void;
 }
 
 /** What a consumer may opt into. User config still wins (Tier 2 vs Tier 1). */
-type ConsumerOptIn = { github?: boolean };
+export type ConsumerOptIn = { github?: boolean };
+
+export interface CreateInterceptorChainOptions {
+  /** The config's `interceptors` stanza, read once by the load. */
+  config?: WebToolsConfig["interceptors"];
+  /** The embedder's opt-in; end-user config overrides it. */
+  consumer?: ConsumerOptIn;
+}
 
 /**
- * Builds the chain for one load.
+ * Builds the chain for one load from already-read configuration.
  *
- * @param consumer - The embedder's opt-in; end-user config overrides it.
+ * @param options - The config stanza and the embedder's opt-in.
  * @returns The chain, with the GitHub interceptor when it resolved enabled.
  */
-export function createInterceptorChain(consumer?: ConsumerOptIn): InterceptorChain {
-  const resolved = resolveGitHubOptions(readUserGitHubConfig(), consumer?.github);
+export function createInterceptorChain(
+  options: CreateInterceptorChainOptions = {},
+): InterceptorChain {
+  const resolved = resolveGitHubOptions(options.config?.github, options.consumer?.github);
   const github = resolved.enabled ? new GitHubInterceptor(resolved) : null;
+  const entries: InterceptorEntry[] = github
+    ? [{ name: "github", interceptor: github, reset: () => github.reset() }]
+    : [];
   return {
-    interceptors: github ? [github] : [],
-    github,
-    reset: () => github?.reset(),
+    interceptors: entries.map((entry) => entry.interceptor),
+    entries,
+    describe: () =>
+      resolved.enabled
+        ? [{ name: "github", enabled: true, options: resolved }]
+        : [{ name: "github", enabled: false }],
+    reset: () => {
+      for (const entry of entries) entry.reset?.();
+    },
   };
 }

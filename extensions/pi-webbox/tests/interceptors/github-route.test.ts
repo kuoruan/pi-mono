@@ -38,13 +38,13 @@ function facts(overrides: Partial<GitHubRouteFacts> = {}): GitHubRouteFacts {
   return {
     refIsFullSha: false,
     repoSizeKB: 1_024,
-    maxRepoSizeMB: 100,
+    maxRepoSizeBytes: 100 * 1024 * 1024,
     ...overrides,
   };
 }
 
 describe("needsRepoSize", () => {
-  const base = { refIsFullSha: false, maxRepoSizeMB: 100 };
+  const base = { refIsFullSha: false, maxRepoSizeBytes: 100 * 1024 * 1024 };
 
   it("asks only when nothing else decides the route", () => {
     expect(needsRepoSize(base)).toBe(true);
@@ -76,15 +76,17 @@ describe("planRoute", () => {
   });
 
   it("answers an oversized repository from the API, with the size note", () => {
-    const route = planRoute(facts({ repoSizeKB: 400 * 1024, maxRepoSizeMB: 100 }));
+    const route = planRoute(facts({ repoSizeKB: 400 * 1024, maxRepoSizeBytes: 100 * 1024 * 1024 }));
     expect(route).toEqual({
       kind: "api",
-      sizeNote: sizeThresholdNote(400 * 1024, 100),
+      sizeNote: sizeThresholdNote(400 * 1024, 100 * 1024 * 1024),
     });
   });
 
   it("clones at exactly the threshold, not above it", () => {
-    expect(planRoute(facts({ repoSizeKB: 100 * 1024, maxRepoSizeMB: 100 }))).toEqual({
+    expect(
+      planRoute(facts({ repoSizeKB: 100 * 1024, maxRepoSizeBytes: 100 * 1024 * 1024 })),
+    ).toEqual({
       kind: "clone",
     });
   });
@@ -96,7 +98,7 @@ describe("planRoute", () => {
 
 describe("sizeThresholdNote", () => {
   it("names the size, the threshold, and the way to work with the whole repository", () => {
-    const note = sizeThresholdNote(400 * 1024, 100);
+    const note = sizeThresholdNote(400 * 1024, 100 * 1024 * 1024);
     expect(note).toContain("400MB");
     expect(note).toContain("threshold: 100MB");
     expect(note).toContain("clone it with git or gh");

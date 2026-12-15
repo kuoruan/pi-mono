@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import type { SearchProvider } from "#src/catalog/types.ts";
+import { createSearchCallContext } from "#src/catalog/context.ts";
 import { createPageFetcher } from "#src/fetch/page.ts";
 import { requestTransport } from "#src/fetch/transport.ts";
 import { SEARXNG_PROVIDER_META } from "#src/providers/searxng.ts";
@@ -99,24 +99,24 @@ describe("a provider's own request under a proxy", () => {
   });
 
   it("reaches the adapter through the proxy setting the load hands it", async () => {
-    const provider = SEARXNG_PROVIDER_META.create(
-      { baseUrl: "http://search.example" },
-      { proxy: { kind: "proxy", url: proxy.url } },
-    ) as SearchProvider;
-
-    await provider.search("proxy question", {
-      maxResults: 1,
-      signal: new AbortController().signal,
-    });
+    await SEARXNG_PROVIDER_META.search?.run(
+      "proxy question",
+      createSearchCallContext({
+        creds: { baseUrl: "http://search.example" },
+        runtime: { proxy: { kind: "proxy", url: proxy.url } },
+        maxResults: 1,
+        signal: new AbortController().signal,
+      }),
+    );
 
     expect(proxy.seen).toEqual([
       "GET http://search.example/search?q=proxy+question&format=json&safesearch=0",
     ]);
   });
 
-  it("is the host's own fetch when the path is direct", () => {
-    expect(createVendorRequest(undefined, { kind: "direct" })).toBe(fetch);
-    expect(createVendorRequest(undefined)).toBe(fetch);
+  it("still returns a vendor request function when the path is direct", () => {
+    expect(typeof createVendorRequest(undefined, { kind: "direct" })).toBe("function");
+    expect(typeof createVendorRequest(undefined)).toBe("function");
   });
 });
 

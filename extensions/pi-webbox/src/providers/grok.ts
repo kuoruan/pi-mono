@@ -1,33 +1,20 @@
 import type {
+  AnswerCallContext,
   AnswerCitation,
-  AnswerContext,
-  AnswerProvider,
   AnswerResponse,
-  ProviderCredentials,
-  ProviderMeta,
-  ProviderRuntime,
+  ProviderDefinition,
 } from "#src/catalog/types.ts";
-import { asRows, VendorBackedProvider } from "#src/providers/vendor.ts";
+import { asRows, providerApiKey, providerRequest } from "#src/providers/vendor.ts";
 import { readApiJson } from "#src/support/http.ts";
 
 const GROK_API_URL = "https://api.x.ai/v1/responses";
 const GROK_API_KEY_ENV_VAR = "XAI_API_KEY";
+const GROK_PROVIDER_NAME = "grok";
+const GROK_PROVIDER_LABEL = "Grok";
 // The model the vendor's own web-search guide passes; it has to be a model that
 // accepts the `web_search` tool, and the answer is that model's output.
-const GROK_MODEL = "grok-4.7";
-
-export const GROK_PROVIDER_META: ProviderMeta = {
-  name: "grok",
-  label: "Grok",
-  capabilities: { search: false, fetch: false, answer: true },
-  connection: { apiKey: { required: true, env: [GROK_API_KEY_ENV_VAR] } },
-  create: (creds: ProviderCredentials, runtime?: ProviderRuntime) =>
-    new GrokProvider({
-      apiKey: creds.apiKey,
-      headers: creds.headers?.api,
-      proxy: runtime?.proxy,
-    }),
-};
+const GROK_ANSWER_MODEL = "grok-4.7";
+const GROK_ANSWER_MODEL_ENV_VAR = "XAI_ANSWER_MODEL";
 
 interface GrokAnnotation {
   type?: string;
@@ -86,31 +73,43 @@ function readGrokAnswer(response: GrokResponse | null): AnswerResponse {
  * inline citations. This is an answer provider, not a search one — the output
  * is the synthesized text, and the citations sit on `output[].content[].annotations`.
  */
-export class GrokProvider extends VendorBackedProvider implements AnswerProvider {
-  readonly name = GROK_PROVIDER_META.name;
-  readonly label = GROK_PROVIDER_META.label;
+export const GROK_PROVIDER_META = {
+  name: GROK_PROVIDER_NAME,
+  label: GROK_PROVIDER_LABEL,
+  connection: { apiKey: { required: true, env: [GROK_API_KEY_ENV_VAR] } },
+  headers: { api: true },
+  options: {
+    model: {
+      env: [GROK_ANSWER_MODEL_ENV_VAR],
+      default: GROK_ANSWER_MODEL,
+    },
+  },
+  answer: {
+    /**
+     * @param query - The question to answer.
+     * @param context - The call context: credentials, runtime, options and cancellation.
+     * @returns The answer text and its citations.
+     */
+    async run(query: string, context: AnswerCallContext): Promise<AnswerResponse> {
+      const apiKey = providerApiKey(context);
+      const request = providerRequest(context);
+      const model = context.options.model ?? GROK_ANSWER_MODEL;
+      const res = await request(GROK_API_URL, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${apiKey}`,
+        },
+        body: JSON.stringify({
+          model,
+          input: [{ role: "user", content: query }],
+          tools: [{ type: "web_search" }],
+        }),
+        signal: context.signal,
+      });
 
-  /**
-   * @param query - The question to answer.
-   * @param context - The call's cancellation signal.
-   * @returns The answer text and its citations.
-   */
-  async answer(query: string, context: AnswerContext): Promise<AnswerResponse> {
-    const res = await this.request(GROK_API_URL, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${this.apiKey}`,
-      },
-      body: JSON.stringify({
-        model: GROK_MODEL,
-        input: [{ role: "user", content: query }],
-        tools: [{ type: "web_search" }],
-      }),
-      signal: context.signal,
-    });
-
-    const raw = await readApiJson<GrokResponse>(res, this.label, "Answer");
-    return readGrokAnswer(raw);
-  }
-}
+      const raw = await readApiJson<GrokResponse>(res, GROK_PROVIDER_LABEL, "Answer");
+      return readGrokAnswer(raw);
+    },
+  },
+} as const satisfies ProviderDefinition;

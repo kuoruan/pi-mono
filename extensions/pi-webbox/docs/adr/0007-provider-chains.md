@@ -6,7 +6,7 @@ Accepted.
 
 ## Context
 
-A provider owns the answer for a call: keeping that single-owner rule avoids duplicate requests, surprise vendor billing and silent replacement of a configured backend. Some users still want a controlled second attempt when the configured provider fails retryably, and the same need applies to both search and fetch.
+A provider owns the answer for a call: keeping that single-owner rule avoids duplicate requests, surprise vendor billing and silent replacement of a configured provider. Some users still want a controlled second attempt when the configured provider fails retryably, and the same need applies to both search and fetch.
 
 Always retrying would break the single-provider contract and could hide configuration, request, guard or cancellation failures. String matching on errors would also make fallback fragile and turn unrelated failures into retries.
 
@@ -14,7 +14,7 @@ Always retrying would break the single-provider contract and could hide configur
 
 **`provider.search` and `provider.fetch` accept an ordered provider list, classified by typed errors.**
 
-- A string slot is a one-provider chain and behaves exactly as before; an ordered list makes its first entry primary and the rest fallbacks. `answer` stays single-provider.
+- A string slot is a one-provider chain and behaves as before; an ordered list makes its first entry primary and the rest fallbacks. `answer` stays single-provider.
 - Only retryable network/HTTP failures, provider errors, and short HTML extraction from the local `http` provider are eligible (`http` text under 200 characters is `content-quality`).
 - Configuration errors (including missing credentials on a chain entry), invalid requests, guard refusals, unsupported content and cancellation are never swallowed by fallback. An explicit per-call `provider` and a fetch interceptor hit bypass the chain.
 - Search filters are validated against every provider in the chain before any request; an unsupported filter fails rather than silently changing provider.
@@ -25,6 +25,6 @@ Always retrying would break the single-provider contract and could hide configur
 
 ## Consequences
 
-- Default behavior is unchanged when a slot names a single provider.
+- With a single provider in a slot, no fallback occurs.
 - A chain is explicit about every provider that may be contacted and about which provider actually answered.
 - Tests can assert fallback decisions against error categories and attempt records without parsing messages.

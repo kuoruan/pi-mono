@@ -10,6 +10,9 @@
 
 import { type Static, Type } from "typebox";
 
+import { BYTE_SIZE_JSON_PATTERN, BYTE_SIZE_WITH_UNIT_JSON_PATTERN } from "#src/support/bytes.ts";
+import { DURATION_JSON_PATTERN } from "#src/support/duration.ts";
+
 import { GuidanceFieldsSchema } from "./guidance.ts";
 
 // The per-tool wrapper is this package's concept; the leaf schema
@@ -22,15 +25,17 @@ const WebToolsGuidanceSchema = Type.Object(
   { additionalProperties: true },
 );
 
-const GitHubInterceptorOptionsSchema = Type.Object(
+export const GitHubInterceptorOptionsSchema = Type.Object(
   {
     enabled: Type.Optional(Type.Boolean()),
-    maxRepoSizeMB: Type.Optional(Type.Number()),
-    cloneTimeoutSeconds: Type.Optional(Type.Number()),
+    maxRepoSize: Type.Optional(Type.String({ pattern: BYTE_SIZE_WITH_UNIT_JSON_PATTERN })),
+    cloneTimeout: Type.Optional(Type.String({ pattern: DURATION_JSON_PATTERN })),
     clonePath: Type.Optional(Type.String()),
   },
   { additionalProperties: true },
 );
+
+export type GitHubInterceptorOptions = Static<typeof GitHubInterceptorOptionsSchema>;
 
 // Custom request headers, per provider. `api` goes to the provider's own
 // service; `target` is keyed by origin (or `"*"`) and goes to the page being
@@ -60,12 +65,31 @@ const BaseUrlEntrySchema = Type.Union([
   ),
 ]);
 
+const ByteSizeConfigSchema = Type.Union([
+  Type.Integer({ minimum: 1 }),
+  Type.String({ pattern: BYTE_SIZE_JSON_PATTERN }),
+]);
+
+// A number is minutes; a string carries its own unit (ms, s, m, h, d).
+const DurationConfigSchema = Type.Union([
+  Type.Number({ minimum: 1 }),
+  Type.String({ pattern: DURATION_JSON_PATTERN }),
+]);
+
 const ContentCacheConfigSchema = Type.Object(
   {
     enabled: Type.Optional(Type.Boolean()),
-    ttlMinutes: Type.Optional(Type.Number({ minimum: 1 })),
-    maxEntries: Type.Optional(Type.Number({ minimum: 1 })),
-    maxBytes: Type.Optional(Type.Number({ minimum: 1 })),
+    ttl: Type.Optional(DurationConfigSchema),
+    maxEntries: Type.Optional(Type.Integer({ minimum: 1 })),
+    maxSize: Type.Optional(ByteSizeConfigSchema),
+  },
+  { additionalProperties: true },
+);
+
+const FetchConfigSchema = Type.Object(
+  {
+    maxDownloadSize: Type.Optional(ByteSizeConfigSchema),
+    cache: Type.Optional(ContentCacheConfigSchema),
   },
   { additionalProperties: true },
 );
@@ -114,9 +138,10 @@ export const WebToolsConfigSchema = Type.Object(
     apiKeys: Type.Optional(Type.Record(Type.String(), Type.String())),
     baseUrls: Type.Optional(Type.Record(Type.String(), BaseUrlEntrySchema)),
     headers: Type.Optional(Type.Record(Type.String(), ProviderHeadersSchema)),
+    options: Type.Optional(Type.Record(Type.String(), Type.Record(Type.String(), Type.String()))),
     guidance: Type.Optional(WebToolsGuidanceSchema),
     interceptors: Type.Optional(InterceptorsConfigSchema),
-    cache: Type.Optional(ContentCacheConfigSchema),
+    fetch: Type.Optional(FetchConfigSchema),
   },
   { additionalProperties: true },
 );

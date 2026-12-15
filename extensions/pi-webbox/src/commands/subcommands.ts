@@ -25,7 +25,7 @@ export const SUBCOMMANDS = [
 /** Every word the handler must answer — derived, so a new row cannot skip it. */
 export type SubcommandName = (typeof SUBCOMMANDS)[number]["name"];
 
-/** What an unrecognised or incomplete invocation prints. */
+/** What an unrecognized or incomplete invocation prints. */
 export const USAGE = `Usage: /webbox, ${SUBCOMMANDS.map((c) => `/webbox ${c.name}`).join(", ")}`;
 
 /** What `/webbox help` prints. */

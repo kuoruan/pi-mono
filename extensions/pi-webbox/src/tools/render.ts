@@ -1,6 +1,6 @@
 /**
  * The shared parts of the tool rows: the call header, the in-flight line, the
- * failure line, and the backend suffix.
+ * failure line, and the provider suffix.
  *
  * Each tool keeps its own success line and its own expanded preview — that is
  * where the tools genuinely differ — so nothing here tries to be a generic row
@@ -65,8 +65,8 @@ export function renderErrorLine(result: AgentToolResult<unknown>, theme: Theme):
  *
  * @param theme - The active theme.
  * @param text - The success line so far.
- * @param backend - The provider name, when one ran.
- * @returns The line, with the backend in the muted colour when there is one.
+ * @param backend - The `details.backend` provider name, when one ran.
+ * @returns The line, with the provider name in the muted color when there is one.
  */
 export function withBackend(theme: Theme, text: string, backend: string | undefined): string {
   return backend ? text + theme.fg("muted", ` · ${backend}`) : text;

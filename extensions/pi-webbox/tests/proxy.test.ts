@@ -156,6 +156,18 @@ describe("routeFor", () => {
     expect(() =>
       routeFor({ kind: "invalid", reason: "not an http(s) URL" }, new URL("https://example.com/x")),
     ).toThrow("Proxy is misconfigured: not an http(s) URL");
+    const error = (() => {
+      try {
+        routeFor(
+          { kind: "invalid", reason: "not an http(s) URL" },
+          new URL("https://example.com/x"),
+        );
+        return undefined;
+      } catch (caught) {
+        return caught;
+      }
+    })();
+    expect(error).toMatchObject({ category: "configuration" });
   });
 
   it("fails a request when the environment's proxy URL is unusable", () => {

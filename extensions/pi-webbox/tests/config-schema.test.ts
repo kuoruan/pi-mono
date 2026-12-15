@@ -26,6 +26,64 @@ describe("config schema file", () => {
     );
   });
 
+  it("accepts fetch limits and nested cache settings", () => {
+    expect(
+      Value.Check(WebToolsConfigSchema, {
+        fetch: { maxDownloadSize: 1024, cache: { enabled: true, maxSize: "128 MiB" } },
+      }),
+    ).toBe(true);
+    expect(Value.Check(WebToolsConfigSchema, { fetch: { maxDownloadSize: "10MB" } })).toBe(true);
+    expect(Value.Check(WebToolsConfigSchema, { fetch: { maxDownloadSize: "1.5 MiB" } })).toBe(true);
+    expect(Value.Check(WebToolsConfigSchema, { fetch: { maxDownloadSize: 0 } })).toBe(false);
+    expect(Value.Check(WebToolsConfigSchema, { fetch: { maxDownloadSize: 1.5 } })).toBe(false);
+    expect(Value.Check(WebToolsConfigSchema, { fetch: { maxDownloadSize: "10 MBs" } })).toBe(false);
+    expect(
+      Value.Check(WebToolsConfigSchema, { fetch: { cache: { maxSize: 2048, maxEntries: 4 } } }),
+    ).toBe(true);
+    expect(Value.Check(WebToolsConfigSchema, { fetch: { cache: { maxSize: "2 KiB" } } })).toBe(
+      true,
+    );
+    expect(Value.Check(WebToolsConfigSchema, { fetch: { cache: { maxSize: 1.5 } } })).toBe(false);
+    expect(Value.Check(WebToolsConfigSchema, { fetch: { cache: { maxEntries: 1.5 } } })).toBe(
+      false,
+    );
+    expect(Value.Check(WebToolsConfigSchema, { fetch: { cache: { ttl: 60 } } })).toBe(true);
+    expect(Value.Check(WebToolsConfigSchema, { fetch: { cache: { ttl: "30m" } } })).toBe(true);
+    expect(Value.Check(WebToolsConfigSchema, { fetch: { cache: { ttl: "1.5h" } } })).toBe(true);
+    expect(Value.Check(WebToolsConfigSchema, { fetch: { cache: { ttl: "500ms" } } })).toBe(true);
+    expect(Value.Check(WebToolsConfigSchema, { fetch: { cache: { ttl: "1H" } } })).toBe(true);
+    expect(Value.Check(WebToolsConfigSchema, { fetch: { cache: { ttl: "60" } } })).toBe(false);
+    expect(Value.Check(WebToolsConfigSchema, { fetch: { cache: { ttl: "1w" } } })).toBe(false);
+    expect(Value.Check(WebToolsConfigSchema, { fetch: { cache: { ttl: 0 } } })).toBe(false);
+  });
+
+  it("accepts GitHub options with explicit size and duration units only", () => {
+    expect(
+      Value.Check(WebToolsConfigSchema, {
+        interceptors: { github: { maxRepoSize: "350MB", cloneTimeout: "30s" } },
+      }),
+    ).toBe(true);
+    for (const bad of [
+      { maxRepoSize: 350 },
+      { maxRepoSize: "350" },
+      { maxRepoSize: "350MBs" },
+      { cloneTimeout: 30 },
+      { cloneTimeout: "30" },
+    ]) {
+      expect(Value.Check(WebToolsConfigSchema, { interceptors: { github: bad } })).toBe(false);
+    }
+  });
+
+  it("accepts provider options keyed by provider and option name", () => {
+    expect(
+      Value.Check(WebToolsConfigSchema, {
+        options: { grok: { model: "grok-test" }, custom: { mode: "fast" } },
+      }),
+    ).toBe(true);
+    expect(Value.Check(WebToolsConfigSchema, { options: "grok" })).toBe(false);
+    expect(Value.Check(WebToolsConfigSchema, { options: { grok: { model: 1 } } })).toBe(false);
+  });
+
   it("accepts provider lists for search and fetch but not for answer", () => {
     expect(
       Value.Check(WebToolsConfigSchema, {

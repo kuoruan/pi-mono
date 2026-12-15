@@ -16,6 +16,7 @@ describe("htmlToText", () => {
     expect(htmlToText("<p>&amp;</p>")).toBe("&");
     expect(htmlToText("<p>it&#39;s &quot;quoted&quot;</p>")).toBe('it\'s "quoted"');
     expect(htmlToText("<p>&#65;&#x42;</p>")).toBe("AB");
+    expect(htmlToText("<p>&copy; &mdash;</p>")).toBe("© —");
     expect(htmlToText("<p>a&nbsp;b</p>")).toBe("a b");
   });
 
@@ -23,9 +24,10 @@ describe("htmlToText", () => {
     expect(htmlToText("<p>&amp;lt;</p>")).toBe("&lt;");
   });
 
-  it("leaves unknown entities and invalid code points alone", () => {
+  it("leaves unknown entities alone and replaces invalid numeric code points", () => {
     expect(htmlToText("<p>&bogus;</p>")).toBe("&bogus;");
-    expect(htmlToText("<p>&#xD800;</p>")).toBe("&#xD800;");
+    expect(htmlToText("<p>&#xD800;</p>")).toBe("\uFFFD");
+    expect(htmlToText("<p>&#x110000;</p>")).toBe("\uFFFD");
   });
 
   it("drops script, style and noscript blocks with their contents", () => {
@@ -58,7 +60,11 @@ describe("extractTitle", () => {
   });
 
   it("reads a title tag that carries attributes and surrounding whitespace", () => {
-    expect(extractTitle('<title lang="en">\n  Docs &amp; more\n</title>')).toBe("Docs &amp; more");
+    expect(extractTitle('<title lang="en">\n  Docs &amp; more\n</title>')).toBe("Docs & more");
+  });
+
+  it("decodes entities in the title", () => {
+    expect(extractTitle("<title>Docs &copy; 2026</title>")).toBe("Docs © 2026");
   });
 
   it("strips markup inside the title and trims it", () => {

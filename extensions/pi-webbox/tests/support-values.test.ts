@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { firstEnvVar, ownValue, readEnvVar } from "#src/support/values.ts";
+import { firstEnvVar, isNullOrUndef, ownValue, readEnvVar } from "#src/support/values.ts";
 
 const NAMES = ["PI_WEBBOX_TEST_UPPER", "pi_webbox_test_upper", "PI_WEBBOX_TEST_OTHER"];
 
@@ -10,6 +10,17 @@ beforeEach(() => {
 
 afterEach(() => {
   for (const name of NAMES) delete process.env[name];
+});
+
+describe("isNullOrUndef", () => {
+  it("matches only null and undefined", () => {
+    expect(isNullOrUndef(null)).toBe(true);
+    expect(isNullOrUndef(undefined)).toBe(true);
+    expect(isNullOrUndef(0)).toBe(false);
+    expect(isNullOrUndef("")).toBe(false);
+    expect(isNullOrUndef(false)).toBe(false);
+    expect(isNullOrUndef({})).toBe(false);
+  });
 });
 
 describe("readEnvVar", () => {

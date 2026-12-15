@@ -33,7 +33,12 @@ export interface FakeChild extends EventEmitter {
 export type ExecCallback = (error: Error | null, stdout?: string) => void;
 
 /** Scripts one `execFile` call; return a child to time its `close` by hand. */
-export type FakeExecScript = (file: string, args: string[], callback: ExecCallback) => unknown;
+export type FakeExecScript = (
+  file: string,
+  args: string[],
+  callback: ExecCallback,
+  options: unknown,
+) => unknown;
 
 /** The `execFile` replacement a suite installs over `node:child_process`. */
 export interface FakeExecFile {
@@ -70,7 +75,7 @@ export function createExecFileFake(script: FakeExecScript): FakeExecFile {
         queueMicrotask(() => child.emit("close"));
       };
 
-      const returned = script(file, args, settle);
+      const returned = script(file, args, settle, _options);
       return isChildLike(returned) ? returned : child;
     },
   };

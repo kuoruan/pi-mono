@@ -193,11 +193,11 @@ describe("readConfig — interceptors.github union", () => {
   it("accepts the object override form", () => {
     writeRaw(
       JSON.stringify({
-        interceptors: { github: { maxRepoSizeMB: 1000, clonePath: "/x" } },
+        interceptors: { github: { maxRepoSize: "1000MB", clonePath: "/x" } },
       }),
     );
     const gh = readConfig().interceptors?.github;
-    expect(gh).toEqual({ maxRepoSizeMB: 1000, clonePath: "/x" });
+    expect(gh).toEqual({ maxRepoSize: "1000MB", clonePath: "/x" });
   });
 
   it("drops only the type-incompatible github entry (per-field salvage)", () => {
@@ -215,7 +215,7 @@ describe("writeConfig", () => {
   });
 
   it("preserves the interceptors.github stanza across save+load", () => {
-    expect(writeConfig({ interceptors: { github: { maxRepoSizeMB: 500 } } })).toBe(true);
-    expect(readConfig().interceptors?.github).toEqual({ maxRepoSizeMB: 500 });
+    expect(writeConfig({ interceptors: { github: { maxRepoSize: "500MB" } } })).toBe(true);
+    expect(readConfig().interceptors?.github).toEqual({ maxRepoSize: "500MB" });
   });
 });

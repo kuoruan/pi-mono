@@ -6,26 +6,21 @@
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { readConfig } from "#src/config/config.ts";
-
-export interface GitHubInterceptorOptions {
-  enabled?: boolean;
-  maxRepoSizeMB?: number;
-  cloneTimeoutSeconds?: number;
-  clonePath?: string;
-}
+import type { GitHubInterceptorOptions } from "#src/config/schema.ts";
+import { parseByteSizeWithUnit } from "#src/support/bytes.ts";
+import { parseDuration } from "#src/support/duration.ts";
 
 export interface ResolvedGitHubOptions {
   enabled: boolean;
-  maxRepoSizeMB: number;
-  cloneTimeoutSeconds: number;
+  maxRepoSizeBytes: number;
+  cloneTimeoutMs: number;
   clonePath: string;
 }
 
 export const DEFAULTS: ResolvedGitHubOptions = {
   enabled: false,
-  maxRepoSizeMB: 350,
-  cloneTimeoutSeconds: 30,
+  maxRepoSizeBytes: 350 * 1024 * 1024,
+  cloneTimeoutMs: 30_000,
   clonePath: join(tmpdir(), "pi-github-repos"),
 };
 
@@ -48,23 +43,21 @@ export function resolveGitHubOptions(
   if (userConfig === true) return { ...DEFAULTS, enabled: true };
   if (userConfig && typeof userConfig === "object") {
     const enabled = userConfig.enabled ?? true;
+    const maxRepoSizeBytes =
+      typeof userConfig.maxRepoSize === "string"
+        ? parseByteSizeWithUnit(userConfig.maxRepoSize)
+        : undefined;
+    const cloneTimeoutMs =
+      typeof userConfig.cloneTimeout === "string"
+        ? parseDuration(userConfig.cloneTimeout)
+        : undefined;
     return {
       enabled,
-      maxRepoSizeMB: userConfig.maxRepoSizeMB ?? DEFAULTS.maxRepoSizeMB,
-      cloneTimeoutSeconds: userConfig.cloneTimeoutSeconds ?? DEFAULTS.cloneTimeoutSeconds,
+      maxRepoSizeBytes: maxRepoSizeBytes ?? DEFAULTS.maxRepoSizeBytes,
+      cloneTimeoutMs: cloneTimeoutMs ?? DEFAULTS.cloneTimeoutMs,
       clonePath: userConfig.clonePath ?? DEFAULTS.clonePath,
     };
   }
   if (consumerDefault === true) return { ...DEFAULTS, enabled: true };
   return { ...DEFAULTS };
-}
-
-/**
- * Reads the `interceptors.github` stanza off the canonical config, so this
- * module and the config layer always see the same parsed object.
- *
- * @returns The stanza, or `undefined` when unset.
- */
-export function readUserGitHubConfig(): boolean | GitHubInterceptorOptions | undefined {
-  return readConfig().interceptors?.github as boolean | GitHubInterceptorOptions | undefined;
 }

@@ -21,9 +21,11 @@ export interface HandlerHost {
   use(...handlers: ReturnType<typeof http.all>[]): void;
 }
 
-/** The one way a suite stubs a provider on its server. */
+/** The ways a suite stubs a provider on its server. */
 export interface ProviderServer {
   stub: (match: (url: string) => boolean, reply: () => Response) => Sent[];
+  /** Stubs a JSON reply, recording requests like `stub`. */
+  stubJson: (match: (url: string) => boolean, json: unknown, status?: number) => Sent[];
 }
 
 /**
@@ -41,7 +43,19 @@ export function useProviderServer(): ProviderServer {
   beforeAll(() => server.listen({ onUnhandledFrame: "error" }));
   afterEach(() => server.resetHandlers());
   afterAll(() => server.close());
-  return { stub: (match, reply) => stubProviderOn(server, match, reply) };
+  return {
+    stub: (match, reply) => stubProviderOn(server, match, reply),
+    stubJson: (match, json, status = 200) =>
+      stubProviderOn(
+        server,
+        match,
+        () =>
+          new Response(JSON.stringify(json), {
+            status,
+            headers: { "Content-Type": "application/json" },
+          }),
+      ),
+  };
 }
 
 /**

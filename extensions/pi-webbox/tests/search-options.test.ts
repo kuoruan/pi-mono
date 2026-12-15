@@ -4,27 +4,23 @@ import { join } from "node:path";
 import { HttpResponse } from "msw";
 import { beforeEach, describe, expect, it } from "vitest";
 
-import { providerModulesDir } from "#src/catalog/custom.ts";
+import { providerModulesDir } from "#src/catalog/module-loader.ts";
 import type { BatchSearchDetails, SearchDetails } from "#src/tools/web-search.ts";
 
-import {
-  createMockCtx,
-  registerAndCapture,
-  resultText,
-  useProviderServer,
-  writeConfig,
-} from "./support/index.ts";
-import { resetTransport } from "./support/transport.ts";
+import { writeConfig } from "./support/config.ts";
+import { useProviderServer } from "./support/msw.ts";
+import { createMockCtx } from "./support/pi.ts";
+import { registerAndCapture } from "./support/register.ts";
+import { resultText } from "./support/tool-result.ts";
 
 const { stub } = useProviderServer();
 const MODULES_DIR = providerModulesDir();
 
-function searchTool(captured: ReturnType<typeof registerAndCapture>["captured"]) {
+function searchTool(captured: Awaited<ReturnType<typeof registerAndCapture>>["captured"]) {
   return captured.tools.get("web_search");
 }
 
 beforeEach(() => {
-  resetTransport();
   rmSync(MODULES_DIR, { recursive: true, force: true });
 });
 
@@ -36,7 +32,7 @@ describe("web_search filters", () => {
       (url) => url.includes("api.tavily.com/search"),
       () => HttpResponse.json({ results: [] }),
     );
-    const { captured } = registerAndCapture();
+    const { captured } = await registerAndCapture();
     await searchTool(captured)?.execute?.(
       "tc",
       {
@@ -45,8 +41,8 @@ describe("web_search filters", () => {
         include_domains: ["Example.com", "docs.example.com"],
         exclude_domains: ["spam.example.com"],
       },
-      undefined as never,
-      undefined as never,
+      undefined,
+      undefined,
       createMockCtx(),
     );
     expect(JSON.parse(sent[0]?.body ?? "{}")).toMatchObject({
@@ -64,13 +60,13 @@ describe("web_search filters", () => {
       (url) => url.includes("api.search.brave.com"),
       () => HttpResponse.json({ web: { results: [] } }),
     );
-    const { captured } = registerAndCapture();
+    const { captured } = await registerAndCapture();
     await expect(
       searchTool(captured)?.execute?.(
         "tc",
         { query: "pi", include_domains: ["example.com"] },
-        undefined as never,
-        undefined as never,
+        undefined,
+        undefined,
         createMockCtx(),
       ),
     ).rejects.toThrow(/does not support include_domains filtering/);
@@ -84,12 +80,12 @@ describe("web_search filters", () => {
       (url) => url.includes("api.search.brave.com"),
       () => HttpResponse.json({ web: { results: [] } }),
     );
-    const { captured } = registerAndCapture();
+    const { captured } = await registerAndCapture();
     await searchTool(captured)?.execute?.(
       "tc",
       { query: "pi", recency: "month" },
-      undefined as never,
-      undefined as never,
+      undefined,
+      undefined,
       createMockCtx(),
     );
     const url = new URL(sent[0]?.url ?? "");
@@ -97,16 +93,43 @@ describe("web_search filters", () => {
   });
 
   it("rejects malformed domains before the provider runs", async () => {
-    const { captured } = registerAndCapture();
+    const { captured } = await registerAndCapture();
     await expect(
       searchTool(captured)?.execute?.(
         "tc",
         { query: "pi", include_domains: ["https://example.com/path"] },
-        undefined as never,
-        undefined as never,
+        undefined,
+        undefined,
         createMockCtx(),
       ),
     ).rejects.toThrow(/Invalid domain/);
+  });
+
+  it("passes language and region to custom providers that declare them", async () => {
+    mkdirSync(MODULES_DIR, { recursive: true });
+    writeFileSync(
+      join(MODULES_DIR, "localized.js"),
+      `export default {
+        name: "localized",
+        label: "Localized",
+        search: {
+          features: { language: true, region: true },
+          async run(query, context) {
+            return { results: [{ title: query, url: "https://example.com/", snippet: context.language + ":" + context.region }] };
+          },
+        },
+      };`,
+    );
+    writeConfig({ provider: "localized" });
+    const { captured } = await registerAndCapture();
+    const result = await searchTool(captured)?.execute?.(
+      "tc",
+      { query: "pi", language: "EN", region: "us" },
+      undefined,
+      undefined,
+      createMockCtx(),
+    );
+    expect(resultText(result)).toContain("en:US");
   });
 });
 
@@ -120,16 +143,17 @@ describe("web_search batch queries", () => {
           headers: { "Content-Type": "text/html" },
         }),
     );
-    const { captured } = registerAndCapture();
+    const { captured } = await registerAndCapture();
     const result = await searchTool(captured)?.execute?.(
       "tc",
       { queries: ["first", "second"] },
-      undefined as never,
-      undefined as never,
+      undefined,
+      undefined,
       createMockCtx(),
     );
     const details = result?.details as BatchSearchDetails;
     expect(details.batch).toBe(true);
+    expect(details.backend).toBe("duckduckgo");
     expect(details.queryCount).toBe(2);
     expect(details.queries.map((entry) => entry.query)).toEqual(["first", "second"]);
     expect(resultText(result)).toContain('No results found for "first".');
@@ -142,20 +166,22 @@ describe("web_search batch queries", () => {
       `export default {
         name: "flaky",
         label: "Flaky",
-        searchFeatures: { recency: true, includeDomains: true },
-        async search(query, context) {
-          if (query === "bad") throw new Error("boom");
-          return { results: [{ title: query, url: "https://example.com/" + query, snippet: context.recency ?? "" }] };
+        search: {
+          features: { recency: true, includeDomains: true },
+          async run(query, context) {
+            if (query === "bad") throw new Error("boom");
+            return { results: [{ title: query, url: "https://example.com/" + query, snippet: context.recency ?? "" }] };
+          },
         },
       };`,
     );
     writeConfig({ provider: "flaky" });
-    const { captured } = registerAndCapture();
+    const { captured } = await registerAndCapture();
     const partial = await searchTool(captured)?.execute?.(
       "tc",
       { queries: ["good", "bad"], recency: "day" },
-      undefined as never,
-      undefined as never,
+      undefined,
+      undefined,
       createMockCtx(),
     );
     const partialDetails = partial?.details as BatchSearchDetails;
@@ -172,37 +198,79 @@ describe("web_search batch queries", () => {
       searchTool(captured)?.execute?.(
         "tc",
         { queries: ["bad", "bad"] },
-        undefined as never,
-        undefined as never,
+        undefined,
+        undefined,
         createMockCtx(),
       ),
     ).rejects.toThrow(/All queries failed/);
   });
 
   it("validates query/queries exclusivity", async () => {
-    const { captured } = registerAndCapture();
+    const { captured } = await registerAndCapture();
     await expect(
       searchTool(captured)?.execute?.(
         "tc",
         { query: "x", queries: ["y"] },
-        undefined as never,
-        undefined as never,
+        undefined,
+        undefined,
         createMockCtx(),
       ),
     ).rejects.toThrow(/either query or queries/);
     await expect(
-      searchTool(captured)?.execute?.(
-        "tc",
-        {},
-        undefined as never,
-        undefined as never,
-        createMockCtx(),
-      ),
+      searchTool(captured)?.execute?.("tc", {}, undefined, undefined, createMockCtx()),
     ).rejects.toThrow(/Provide query or queries/);
   });
 
+  it("trims queries and rejects blank input before any provider runs", async () => {
+    mkdirSync(MODULES_DIR, { recursive: true });
+    writeFileSync(
+      join(MODULES_DIR, "trim.js"),
+      `export default {
+        name: "trim",
+        label: "Trim",
+        search: {
+          async run(query, context) {
+            return { results: [{ title: query, url: "https://example.com/", snippet: String(context.maxResults) }] };
+          },
+        },
+      };`,
+    );
+    writeConfig({ provider: "trim" });
+    const { captured } = await registerAndCapture();
+    const trimmed = await searchTool(captured)?.execute?.(
+      "tc",
+      { query: "  pi  ", max_results: 2.9 },
+      undefined,
+      undefined,
+      createMockCtx(),
+    );
+    expect(trimmed?.details).toMatchObject({
+      query: "pi",
+      results: [{ title: "pi", snippet: "2" }],
+    });
+
+    await expect(
+      searchTool(captured)?.execute?.(
+        "tc",
+        { query: "   " },
+        undefined,
+        undefined,
+        createMockCtx(),
+      ),
+    ).rejects.toThrow(/must not be empty/);
+    await expect(
+      searchTool(captured)?.execute?.(
+        "tc",
+        { queries: ["ok", "  "] },
+        undefined,
+        undefined,
+        createMockCtx(),
+      ),
+    ).rejects.toThrow(/non-empty strings/);
+  });
+
   it("keeps single-query details unchanged", async () => {
-    const { captured } = registerAndCapture();
+    const { captured } = await registerAndCapture();
     stub(
       (url) => url.includes("html.duckduckgo.com"),
       () =>
@@ -214,8 +282,8 @@ describe("web_search batch queries", () => {
     const result = await searchTool(captured)?.execute?.(
       "tc",
       { query: "x" },
-      undefined as never,
-      undefined as never,
+      undefined,
+      undefined,
       createMockCtx(),
     );
     expect(result?.details as SearchDetails).toEqual({

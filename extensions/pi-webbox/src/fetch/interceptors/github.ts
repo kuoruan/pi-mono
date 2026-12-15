@@ -40,10 +40,62 @@ import type { InterceptorOpts, UrlInterceptor } from "./types.ts";
 const MAX_TREE_OUTPUT_BYTES = 5 * 1024 * 1024;
 const MAX_FILE_API_OUTPUT_BYTES = 2 * 1024 * 1024;
 
-/** Timeout and output cap for one `gh api` read. */
+/** Timeout, output cap and cancellation for one `gh api` read. */
 interface GhApiOptions {
   timeoutMs: number;
   maxBuffer?: number;
+  signal?: AbortSignal;
+}
+
+function encodeGitHubPath(path: string): string {
+  return path.split("/").map(encodeURIComponent).join("/");
+}
+
+function encodeGitHubRef(ref: string): string {
+  return encodeURIComponent(ref);
+}
+
+/** Everything needed to render one API fallback view. */
+interface ApiViewContext {
+  owner: string;
+  repo: string;
+  info: GitHubUrlInfo;
+  ref: string;
+  sizeNote?: string;
+  signal?: AbortSignal;
+}
+
+/** Inputs for resolving a GitHub URL through the API instead of a clone. */
+interface FetchViaApiOptions {
+  owner: string;
+  repo: string;
+  info: GitHubUrlInfo;
+  sizeNote?: string;
+  signal?: AbortSignal;
+}
+
+interface CloneRepoOptions {
+  record: OwnedClone;
+  owner: string;
+  repo: string;
+  ref: string | undefined;
+  signal?: AbortSignal;
+}
+
+interface AwaitCachedCloneOptions {
+  cached: CachedClone;
+  owner: string;
+  repo: string;
+  info: GitHubUrlInfo;
+  signal?: AbortSignal;
+}
+
+interface CloneRequestOptions {
+  key: string;
+  owner: string;
+  repo: string;
+  info: GitHubUrlInfo;
+  signal?: AbortSignal;
 }
 
 export class GitHubInterceptor implements UrlInterceptor {
@@ -70,7 +122,7 @@ export class GitHubInterceptor implements UrlInterceptor {
     return this.options;
   }
 
-  async intercept(url: string, opts: InterceptorOpts): Promise<FetchResponse | null> {
+  intercept(url: string, opts: InterceptorOpts): Promise<FetchResponse | null> {
     return this.fetchGitHub(url, opts.signal);
   }
 
@@ -94,11 +146,12 @@ export class GitHubInterceptor implements UrlInterceptor {
     const issueJson = await this.ghApi([`repos/${owner}/${repo}/issues/${info.number}`], {
       timeoutMs: 10_000,
       maxBuffer: 2 * 1024 * 1024,
+      signal,
     });
     if (issueJson === null || signal?.aborted) return null;
     const commentsJson = await this.ghApi(
       [`repos/${owner}/${repo}/issues/${info.number}/comments?per_page=100`],
-      { timeoutMs: 10_000, maxBuffer: 2 * 1024 * 1024 },
+      { timeoutMs: 10_000, maxBuffer: 2 * 1024 * 1024, signal },
     );
     if (commentsJson === null || signal?.aborted) return null;
     const parsed = parseGitHubThreadJson(issueJson, commentsJson);
@@ -125,14 +178,20 @@ export class GitHubInterceptor implements UrlInterceptor {
    * @returns The trimmed stdout, or `null` on any failure.
    */
   private async ghApi(args: string[], opts: GhApiOptions): Promise<string | null> {
+    if (opts.signal?.aborted) return null;
     // `gh` missing makes every route here unavailable: one probe answers for
     // all of them, cached, instead of a failed spawn per call.
-    if (!(await this.checkGhAvailable())) return null;
+    if (!(await this.checkGhAvailable(opts.signal))) return null;
+    if (opts.signal?.aborted) return null;
     return new Promise((resolve) => {
       execFile(
         "gh",
         ["api", ...args],
-        { timeout: opts.timeoutMs, ...(opts.maxBuffer ? { maxBuffer: opts.maxBuffer } : {}) },
+        {
+          timeout: opts.timeoutMs,
+          ...(opts.maxBuffer ? { maxBuffer: opts.maxBuffer } : {}),
+          ...(opts.signal ? { signal: opts.signal } : {}),
+        },
         (err, stdout) => {
           resolve(err ? null : stdout.trim());
         },
@@ -140,19 +199,25 @@ export class GitHubInterceptor implements UrlInterceptor {
     });
   }
 
-  async checkGhAvailable(): Promise<boolean> {
+  async checkGhAvailable(signal?: AbortSignal): Promise<boolean> {
     if (this.ghAvailable !== null) return this.ghAvailable;
+    if (signal?.aborted) return false;
     return new Promise((resolve) => {
-      execFile("gh", ["--version"], { timeout: 5000 }, (err) => {
+      execFile("gh", ["--version"], { timeout: 5000, ...(signal ? { signal } : {}) }, (err) => {
+        if (signal?.aborted) {
+          resolve(false);
+          return;
+        }
         this.ghAvailable = !err;
         resolve(!err);
       });
     });
   }
 
-  async checkRepoSize(owner: string, repo: string): Promise<number | null> {
+  async checkRepoSize(owner: string, repo: string, signal?: AbortSignal): Promise<number | null> {
     const stdout = await this.ghApi([`repos/${owner}/${repo}`, "--jq", ".size"], {
       timeoutMs: 10_000,
+      signal,
     });
     if (stdout === null) return null;
     const kb = Number.parseInt(stdout, 10);
@@ -194,18 +259,32 @@ export class GitHubInterceptor implements UrlInterceptor {
     }
   }
 
-  private async getDefaultBranch(owner: string, repo: string): Promise<string | null> {
+  private async getDefaultBranch(
+    owner: string,
+    repo: string,
+    signal?: AbortSignal,
+  ): Promise<string | null> {
     return (
       (await this.ghApi([`repos/${owner}/${repo}`, "--jq", ".default_branch"], {
         timeoutMs: 10_000,
+        signal,
       })) || null
     );
   }
 
-  private async fetchTreeViaApi(owner: string, repo: string, ref: string): Promise<string | null> {
+  private async fetchTreeViaApi(
+    owner: string,
+    repo: string,
+    ref: string,
+    signal?: AbortSignal,
+  ): Promise<string | null> {
     const stdout = await this.ghApi(
-      [`repos/${owner}/${repo}/git/trees/${ref}?recursive=1`, "--jq", ".tree[].path"],
-      { timeoutMs: 15_000, maxBuffer: MAX_TREE_OUTPUT_BYTES },
+      [
+        `repos/${owner}/${repo}/git/trees/${encodeGitHubRef(ref)}?recursive=1`,
+        "--jq",
+        ".tree[].path",
+      ],
+      { timeoutMs: 15_000, maxBuffer: MAX_TREE_OUTPUT_BYTES, signal },
     );
     if (stdout === null) return null;
     const paths = stdout.split("\n").filter(Boolean);
@@ -220,8 +299,14 @@ export class GitHubInterceptor implements UrlInterceptor {
     owner: string,
     repo: string,
     ref: string,
+    signal?: AbortSignal,
   ): Promise<string | null> {
-    const content = await this.fetchContentViaApi(`readme?ref=${ref}`, owner, repo);
+    const content = await this.fetchContentViaApi(
+      `readme?ref=${encodeGitHubRef(ref)}`,
+      owner,
+      repo,
+      { signal },
+    );
     return content === null ? null : truncateReadme(content);
   }
 
@@ -239,7 +324,7 @@ export class GitHubInterceptor implements UrlInterceptor {
     endpoint: string,
     owner: string,
     repo: string,
-    opts: Pick<GhApiOptions, "maxBuffer"> = {},
+    opts: Pick<GhApiOptions, "maxBuffer" | "signal"> = {},
   ): Promise<string | null> {
     const stdout = await this.ghApi([`repos/${owner}/${repo}/${endpoint}`, "--jq", ".content"], {
       timeoutMs: 10_000,
@@ -252,60 +337,52 @@ export class GitHubInterceptor implements UrlInterceptor {
   /**
    * Renders the requested view from the API instead of a clone.
    *
-   * @param owner - Repository owner.
-   * @param repo - Repository name.
-   * @param info - The parsed GitHub URL.
-   * @param sizeNote - A leading note explaining why the API route was taken.
+   * @param options - Repository, parsed GitHub URL, size note and cancellation.
    * @returns The view, or `null` when the API cannot answer.
    */
-  private async fetchViaApi(
-    owner: string,
-    repo: string,
-    info: GitHubUrlInfo,
-    sizeNote?: string,
-  ): Promise<FetchResponse | null> {
-    const ref = info.ref || (await this.getDefaultBranch(owner, repo));
+  private async fetchViaApi(options: FetchViaApiOptions): Promise<FetchResponse | null> {
+    const { owner, repo, info, sizeNote, signal } = options;
+    const ref = info.ref || (await this.getDefaultBranch(owner, repo, signal));
     if (!ref) return null;
-
-    const lines: string[] = [];
-    if (sizeNote) {
-      lines.push(sizeNote);
-      lines.push("");
-    }
-
+    const ctx: ApiViewContext = { owner, repo, info, ref, sizeNote, signal };
     if (info.type === "blob" && info.path) {
-      const content = await this.fetchContentViaApi(
-        `contents/${info.path}?ref=${ref}`,
-        owner,
-        repo,
-        { maxBuffer: MAX_FILE_API_OUTPUT_BYTES },
-      );
-      if (!content) return null;
-
-      lines.push(`## ${info.path}`);
-      lines.push(truncateInlineFile(content));
-
-      const title = `${owner}/${repo} - ${info.path}`;
-      return { text: lines.join("\n"), title, contentType: "text/plain" };
+      return this.fetchBlobViaApi(ctx, info.path);
     }
+    return this.fetchRepoViaApi(ctx);
+  }
 
+  private async fetchBlobViaApi(
+    ctx: ApiViewContext,
+    filePath: string,
+  ): Promise<FetchResponse | null> {
+    const { owner, repo, ref, signal } = ctx;
+    const content = await this.fetchContentViaApi(
+      `contents/${encodeGitHubPath(filePath)}?ref=${encodeGitHubRef(ref)}`,
+      owner,
+      repo,
+      {
+        maxBuffer: MAX_FILE_API_OUTPUT_BYTES,
+        signal,
+      },
+    );
+    if (!content) return null;
+
+    const lines = leadingLines(ctx.sizeNote, `## ${filePath}`, truncateInlineFile(content));
+    const title = `${owner}/${repo} - ${filePath}`;
+    return { text: lines.join("\n"), title, contentType: "text/plain" };
+  }
+
+  private async fetchRepoViaApi(ctx: ApiViewContext): Promise<FetchResponse | null> {
+    const { owner, repo, info, ref, signal } = ctx;
     const [tree, readme] = await Promise.all([
-      this.fetchTreeViaApi(owner, repo, ref),
-      this.fetchReadmeViaApi(owner, repo, ref),
+      this.fetchTreeViaApi(owner, repo, ref, signal),
+      this.fetchReadmeViaApi(owner, repo, ref, signal),
     ]);
-
     if (!tree && !readme) return null;
 
-    if (tree) {
-      lines.push("## Structure");
-      lines.push(tree);
-      lines.push("");
-    }
-    if (readme) {
-      lines.push("## README.md");
-      lines.push(readme);
-      lines.push("");
-    }
+    const lines = leadingLines(ctx.sizeNote);
+    if (tree) lines.push("## Structure", tree, "");
+    if (readme) lines.push("## README.md", readme, "");
     lines.push(
       "This is an API-only view. Clone the repo or use `read`/`bash` for deeper exploration.",
     );
@@ -333,6 +410,10 @@ export class GitHubInterceptor implements UrlInterceptor {
     timeoutMs: number,
     signal?: AbortSignal,
   ): Promise<string | null> {
+    if (signal?.aborted) {
+      this.clones.retire(record);
+      return Promise.resolve(null);
+    }
     return new Promise((resolve) => {
       let failed: boolean | null = null;
       let closed = false;
@@ -373,24 +454,24 @@ export class GitHubInterceptor implements UrlInterceptor {
   /**
    * Clones the repository into its owned directory, preferring `gh` over `git`.
    *
-   * @param record - The directory the clone writes into.
-   * @param owner - Repository owner.
-   * @param repo - Repository name.
-   * @param ref - The pinned ref, when the URL named one.
-   * @param signal - Cancellation from the request.
+   * @param opts - The clone record, repository, pinned ref, and cancellation.
    * @returns The clone directory, or `null` when the clone failed.
    */
-  private async cloneRepo(
-    record: OwnedClone,
-    owner: string,
-    repo: string,
-    ref: string | undefined,
-    signal?: AbortSignal,
-  ): Promise<string | null> {
+  private async cloneRepo(opts: CloneRepoOptions): Promise<string | null> {
+    const { record, owner, repo, ref, signal } = opts;
     const localPath = record.dir;
     try {
-      const timeoutMs = this.options.cloneTimeoutSeconds * 1000;
-      if (await this.checkGhAvailable()) {
+      const timeoutMs = this.options.cloneTimeoutMs;
+      if (signal?.aborted) {
+        this.clones.retire(record);
+        return null;
+      }
+      const ghAvailable = await this.checkGhAvailable(signal);
+      if (signal?.aborted) {
+        this.clones.retire(record);
+        return null;
+      }
+      if (ghAvailable) {
         const args = [
           "gh",
           "repo",
@@ -407,6 +488,10 @@ export class GitHubInterceptor implements UrlInterceptor {
       }
 
       this.showGhHint();
+      if (signal?.aborted) {
+        this.clones.retire(record);
+        return null;
+      }
       const args = ["git", "clone", "--depth", "1", "--single-branch"];
       if (ref) args.push("--branch", ref);
       args.push(`https://github.com/${owner}/${repo}.git`, localPath);
@@ -419,22 +504,11 @@ export class GitHubInterceptor implements UrlInterceptor {
   /**
    * Serves the view from a clone already in flight, or falls back to the API.
    *
-   * @param cached - The in-flight clone.
-   * @param url - The original URL.
-   * @param owner - Repository owner.
-   * @param repo - Repository name.
-   * @param info - The parsed GitHub URL.
-   * @param signal - Cancellation from the request.
+   * @param opts - The in-flight clone, repository, parsed URL, and cancellation.
    * @returns The view, or `null` when the request was abandoned.
    */
-  private async awaitCachedClone(
-    cached: CachedClone,
-    url: string,
-    owner: string,
-    repo: string,
-    info: GitHubUrlInfo,
-    signal?: AbortSignal,
-  ): Promise<FetchResponse | null> {
+  private async awaitCachedClone(opts: AwaitCachedCloneOptions): Promise<FetchResponse | null> {
+    const { cached, owner, repo, info, signal } = opts;
     if (signal?.aborted) return null;
     const generation = this.clones.generation;
     const result = await cached.clonePromise;
@@ -443,7 +517,7 @@ export class GitHubInterceptor implements UrlInterceptor {
     if (this.clones.generation !== generation) return null;
     if (signal?.aborted) return null;
     if (result) return this.cloneResponse(result, owner, repo, info);
-    return this.fetchViaApi(owner, repo, info);
+    return this.fetchViaApi({ owner, repo, info, signal });
   }
 
   /**
@@ -475,12 +549,7 @@ export class GitHubInterceptor implements UrlInterceptor {
    */
   private async fetchGitHub(url: string, signal?: AbortSignal): Promise<FetchResponse | null> {
     const info = parseGitHubUrl(url);
-    if (!info) {
-      const thread = parseGitHubThreadUrl(url);
-      if (!thread) return null;
-      if (signal?.aborted) return null;
-      return this.fetchThread(thread.owner, thread.repo, thread, signal);
-    }
+    if (!info) return this.fetchThreadUrl(url, signal);
     // Cancellation is checked before every await the routing takes, so an
     // aborted call never spends a resolution or a subprocess out of politeness.
     if (signal?.aborted) return null;
@@ -490,34 +559,43 @@ export class GitHubInterceptor implements UrlInterceptor {
     const facts = {
       cached: this.clones.get(key),
       refIsFullSha: info.refIsFullSha,
-      maxRepoSizeMB: this.options.maxRepoSizeMB,
+      maxRepoSizeBytes: this.options.maxRepoSizeBytes,
     };
 
     // The one decision, and the only fact it may have to look up first.
-    const repoSizeKB = needsRepoSize(facts) ? await this.checkRepoSize(owner, repo) : null;
+    const repoSizeKB = needsRepoSize(facts) ? await this.checkRepoSize(owner, repo, signal) : null;
     if (signal?.aborted) return null;
 
     const route = planRoute({ ...facts, repoSizeKB });
-    switch (route.kind) {
-      case "cache":
-        return this.awaitCachedClone(route.entry, url, owner, repo, info, signal);
-      case "api":
-        return this.fetchViaApi(owner, repo, info, route.sizeNote);
-      case "clone":
-        break;
+    if (route.kind === "cache") {
+      return this.awaitCachedClone({ cached: route.entry, owner, repo, info, signal });
     }
+    if (route.kind === "api") {
+      return this.fetchViaApi({ owner, repo, info, sizeNote: route.sizeNote, signal });
+    }
+    return this.cloneAndRespond({ key, owner, repo, info, signal });
+  }
 
+  private async fetchThreadUrl(url: string, signal?: AbortSignal): Promise<FetchResponse | null> {
+    const thread = parseGitHubThreadUrl(url);
+    if (!thread) return null;
+    if (signal?.aborted) return null;
+    return this.fetchThread(thread.owner, thread.repo, thread, signal);
+  }
+
+  private async cloneAndRespond(opts: CloneRequestOptions): Promise<FetchResponse | null> {
+    const { key, owner, repo, info, signal } = opts;
     // A clone may have been started while the size was being fetched: join it
     // rather than cloning the same repository twice.
     const cachedAfterCheck = this.clones.get(key);
     if (cachedAfterCheck) {
-      return this.awaitCachedClone(cachedAfterCheck, url, owner, repo, info, signal);
+      return this.awaitCachedClone({ cached: cachedAfterCheck, owner, repo, info, signal });
     }
 
     const record = this.clones.acquire();
-    if (!record) return this.fetchViaApi(owner, repo, info);
+    if (!record) return this.fetchViaApi({ owner, repo, info, signal });
     const generation = this.clones.generation;
-    const clonePromise = this.cloneRepo(record, owner, repo, info.ref, signal);
+    const clonePromise = this.cloneRepo({ record, owner, repo, ref: info.ref, signal });
     const entry = { clonePromise };
     this.clones.set(key, entry);
 
@@ -537,9 +615,20 @@ export class GitHubInterceptor implements UrlInterceptor {
     if (!result) {
       // Only evict our own entry: a reset() plus a new clone may own the key now.
       this.clones.evict(key, entry);
-      return this.fetchViaApi(owner, repo, info);
+      return this.fetchViaApi({ owner, repo, info, signal });
     }
 
     return this.cloneResponse(result, owner, repo, info);
   }
+}
+
+/**
+ * Starts a view's line list, optionally with a leading note and blank line.
+ *
+ * @param sizeNote - A leading note explaining why the API route was taken.
+ * @param initial - Lines that follow the optional note.
+ * @returns The lines to continue building on.
+ */
+function leadingLines(sizeNote?: string, ...initial: string[]): string[] {
+  return sizeNote ? [sizeNote, "", ...initial] : initial;
 }

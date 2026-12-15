@@ -3,7 +3,7 @@
  * which capabilities it gives a URL, how that entry is read, and the one rule
  * that writes it back. Read and write live together because they implement one
  * rule: a string is the shorthand for every capability, and a per-capability
- * object is honoured only for a split declaration.
+ * object is honored only for a split declaration.
  */
 
 import {
@@ -17,10 +17,34 @@ import { ownValue } from "#src/support/values.ts";
 
 import type { WebToolsConfig } from "./schema.ts";
 
+/** A declaration plus the capability it belongs to, when the provider splits URLs. */
+export interface BaseUrlTarget {
+  declaration: BaseUrlDeclaration;
+  tool?: ProviderTool;
+}
+
 /**
  * The declaration one capability gets. `undefined` names the provider's own
  * declaration, the one a single-object shorthand gives every capability; a split
  * declaration has none, since each URL belongs to a capability.
+ *
+ * @param spec - The provider's declaration.
+ * @param scope - The capability being resolved for, or `undefined` for the provider's own.
+ * @returns The declaration and its capability, or `undefined` when there is none.
+ */
+export function baseUrlTargetFor(
+  spec: BaseUrlSpec | undefined,
+  scope: ProviderTool | undefined,
+): BaseUrlTarget | undefined {
+  if (!spec) return undefined;
+  if (!isBaseUrlsByCapability(spec)) return { declaration: spec };
+  if (scope === undefined) return undefined;
+  const declaration = spec[scope];
+  return declaration ? { declaration, tool: scope } : undefined;
+}
+
+/**
+ * The declaration one capability gets, without its capability label.
  *
  * @param spec - The provider's declaration.
  * @param scope - The capability being resolved for, or `undefined` for the provider's own.
@@ -30,9 +54,7 @@ export function baseUrlDeclarationFor(
   spec: BaseUrlSpec | undefined,
   scope: ProviderTool | undefined,
 ): BaseUrlDeclaration | undefined {
-  if (!spec) return undefined;
-  if (!isBaseUrlsByCapability(spec)) return spec;
-  return scope === undefined ? undefined : spec[scope];
+  return baseUrlTargetFor(spec, scope)?.declaration;
 }
 
 /**
@@ -93,24 +115,24 @@ export function configuredBaseUrlEntry(
  * Reads the base URL a provider's config entry gives one scope. A string is the
  * shorthand: it answers for whichever capability asks. A per-capability object
  * is read only for a split declaration — the form is written for one, so
- * honouring it for the other would make the surfaces disagree about one file.
+ * honoring it for the other would make the surfaces disagree about one file.
  *
  * @param config - The parsed config.
  * @param name - The provider name.
+ * @param spec - The provider's declaration, which decides the entry shape.
  * @param scope - The capability being resolved for, or `undefined` for the provider's own.
- * @param split - Whether the provider declares one URL per capability.
  * @returns The configured URL, or `undefined`.
  */
-export function ownBaseUrl(
+export function configuredBaseUrlFor(
   config: WebToolsConfig,
   name: string,
+  spec: BaseUrlSpec | undefined,
   scope: ProviderTool | undefined,
-  split: boolean,
 ): string | undefined {
   const entry = configuredBaseUrlEntry(config, name);
   if (typeof entry === "string") return entry;
-  if (!entry || typeof entry !== "object" || !split || scope === undefined) return undefined;
-  return ownValue(entry as Record<string, string>, scope);
+  if (!entry || !spec || !isBaseUrlsByCapability(spec) || scope === undefined) return undefined;
+  return ownValue(entry, scope);
 }
 
 /**

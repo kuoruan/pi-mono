@@ -1,14 +1,20 @@
 /**
  * The pieces every adapter shares: the response-reading tail, and the redirect
- * loop a configured header turns on. The tail must report a non-JSON body with
- * the provider and the status, must not echo the body back, and must let a read
- * failure keep its own identity. Every adapter test that parses a real response
- * covers the happy path.
+ * loop every vendor request runs through. The tail must report a non-JSON body
+ * with the provider and the status, must not echo the body back, and must let a
+ * read failure keep its own identity. Every adapter test that parses a real
+ * response covers the happy path.
  */
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { apiError, capErrorBody, createVendorRequest, parseJsonBody } from "#src/support/http.ts";
+import {
+  apiError,
+  capErrorBody,
+  createVendorRequest,
+  parseJsonBody,
+  readErrorText,
+} from "#src/support/http.ts";
 
 const LABEL = "Acme";
 const KIND = "Search";
@@ -46,6 +52,36 @@ describe("capErrorBody", () => {
   });
 });
 
+describe("readErrorText", () => {
+  it("stops waiting for a stalled body when its signal aborts", async () => {
+    const controller = new AbortController();
+    let cancelled = false;
+    const res = new Response(
+      new ReadableStream({
+        cancel() {
+          cancelled = true;
+        },
+      }),
+      { status: 500 },
+    );
+
+    const pending = readErrorText(res, controller.signal);
+    controller.abort();
+
+    await expect(pending).resolves.toBe("");
+    expect(cancelled).toBe(true);
+  });
+
+  it("returns immediately without reading when the signal is already aborted", async () => {
+    const controller = new AbortController();
+    controller.abort();
+    // A body that never settles: only an immediate return can resolve this test.
+    const res = new Response(new ReadableStream({ start() {} }), { status: 500 });
+
+    await expect(readErrorText(res, controller.signal)).resolves.toBe("");
+  });
+});
+
 describe("parseJsonBody", () => {
   it("names the provider, the operation and the status when the body is not JSON", async () => {
     const res = new Response("<html>blocked by proxy</html>", {
@@ -78,6 +114,32 @@ describe("parseJsonBody", () => {
     );
 
     await expect(parseJsonBody(response, LABEL, KIND)).rejects.toBe(abort);
+  });
+
+  it("rejects a response body over the vendor size ceiling", async () => {
+    const chunk = new Uint8Array(1024 * 1024).fill(0x20);
+    let pulls = 0;
+    const stream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        pulls += 1;
+        if (pulls > 10) controller.close();
+        else controller.enqueue(chunk);
+      },
+    });
+    const res = new Response(stream, { status: 200 });
+
+    await expect(parseJsonBody(res, LABEL, KIND)).rejects.toThrow(
+      "Acme Search API error (200): response exceeded 4MB",
+    );
+    expect(pulls).toBeLessThan(8);
+  });
+
+  it("rejects JSON null for search and fetch responses with provider context", async () => {
+    const res = new Response("null", { status: 200 });
+    await expect(parseJsonBody(res, LABEL, KIND)).rejects.toMatchObject({
+      category: "provider-error",
+      status: 200,
+    });
   });
 });
 
@@ -126,9 +188,14 @@ const redirect =
 describe("createVendorRequest", () => {
   afterEach(() => vi.unstubAllGlobals());
 
-  it("is `fetch` itself when no header is configured", () => {
-    expect(createVendorRequest({})).toBe(globalThis.fetch);
-    expect(createVendorRequest(undefined)).toBe(globalThis.fetch);
+  it("still sends through the host `fetch` when no header is configured", async () => {
+    const calls = stubFetch([() => new Response("{}", { status: 200 })]);
+    const request = createVendorRequest({});
+
+    await request("https://api.test/v1", { method: "GET" });
+
+    expect(calls).toHaveLength(1);
+    expect(typeof createVendorRequest(undefined)).toBe("function");
   });
 
   it("adds the configured header to the request it sends", async () => {
@@ -151,6 +218,31 @@ describe("createVendorRequest", () => {
     expect(calls[1]?.url).toBe("https://api.test/moved");
     expect(calls[1]?.method).toBe("POST");
     expect(calls[1]?.body).toBe('{"q":"x"}');
+  });
+
+  it("strips configured and adapter credentials and the body on a cross-origin redirect", async () => {
+    const calls = stubFetch([
+      redirect(307, "https://other.test/moved"),
+      () => new Response("{}", { status: 200 }),
+    ]);
+
+    await createVendorRequest({ "X-Integration": "acme" })("https://api.test/v1", {
+      method: "POST",
+      headers: {
+        Authorization: "Bearer secret",
+        "x-api-key": "secret",
+        "Content-Type": "application/json",
+      },
+      body: '{"q":"x"}',
+    });
+
+    expect(calls[1]?.url).toBe("https://other.test/moved");
+    expect(calls[1]?.method).toBe("GET");
+    expect(calls[1]?.body).toBeUndefined();
+    expect(calls[1]?.headers.get("x-integration")).toBeNull();
+    expect(calls[1]?.headers.get("authorization")).toBeNull();
+    expect(calls[1]?.headers.get("x-api-key")).toBeNull();
+    expect(calls[1]?.headers.get("content-type")).toBe("application/json");
   });
 
   it("turns a redirected POST into a GET on a 301, a 302 and a 303", async () => {

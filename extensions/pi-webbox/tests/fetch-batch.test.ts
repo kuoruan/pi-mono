@@ -1,13 +1,11 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 
 import { type BatchFetchDetails, type FetchItemFailure } from "#src/tools/web-fetch.ts";
 
-import { createMockCtx, registerAndCapture, resultText } from "./support/index.ts";
-import { resetTransport, respondWith, transportCalls } from "./support/transport.ts";
-
-beforeEach(() => {
-  resetTransport();
-});
+import { createMockCtx } from "./support/pi.ts";
+import { registerAndCapture } from "./support/register.ts";
+import { resultText } from "./support/tool-result.ts";
+import { respondWith, transportCalls } from "./support/transport.ts";
 
 function reply(call: { url: string }) {
   return call.url.includes("bad.example")
@@ -19,10 +17,10 @@ function reply(call: { url: string }) {
 }
 
 async function callFetch(args: Record<string, unknown>) {
-  const { captured } = registerAndCapture();
+  const { captured } = await registerAndCapture();
   return captured.tools
     .get("web_fetch")
-    ?.execute?.("tc", args, undefined as never, undefined as never, createMockCtx());
+    ?.execute?.("tc", args, undefined, undefined, createMockCtx());
 }
 
 describe("web_fetch batch urls", () => {

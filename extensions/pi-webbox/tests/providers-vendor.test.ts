@@ -40,4 +40,14 @@ describe("toSearchResults", () => {
   it("returns an empty list for an empty list", () => {
     expect(toSearchResults([], (row: { title?: string }) => row)).toEqual([]);
   });
+
+  it("treats non-array rows and null entries as no results", () => {
+    expect(
+      toSearchResults(
+        [null, { title: "T" }, undefined] as unknown as Array<{ title?: string }>,
+        (row) => row,
+      ),
+    ).toEqual([{ title: "T", url: "", snippet: "" }]);
+    expect(toSearchResults({} as unknown as Array<{ title?: string }>, (row) => row)).toEqual([]);
+  });
 });

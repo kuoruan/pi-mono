@@ -1,33 +1,19 @@
 import type {
-  FetchContext,
+  FetchCallContext,
   FetchFormat,
   FetchResponse,
-  FullProvider,
-  ProviderCredentials,
-  ProviderMeta,
-  ProviderRuntime,
-  SearchContext,
+  ProviderDefinition,
+  SearchCallContext,
   SearchResponse,
-  SearchResult,
 } from "#src/catalog/types.ts";
-import { toSearchResults, VendorBackedProvider } from "#src/providers/vendor.ts";
+import { providerApiKey, providerRequest, toSearchResults } from "#src/providers/vendor.ts";
 import { emptyContentError, readApiJson } from "#src/support/http.ts";
+import { recencyStartDate } from "#src/support/recency.ts";
 
 const LINKUP_API_URL = "https://api.linkup.so/v1";
 const LINKUP_API_KEY_ENV_VAR = "LINKUP_API_KEY";
-
-export const LINKUP_PROVIDER_META: ProviderMeta = {
-  name: "linkup",
-  label: "Linkup",
-  capabilities: { search: true, fetch: true },
-  connection: { apiKey: { required: true, env: [LINKUP_API_KEY_ENV_VAR] } },
-  create: (creds: ProviderCredentials, runtime?: ProviderRuntime) =>
-    new LinkupProvider({
-      apiKey: creds.apiKey,
-      headers: creds.headers?.api,
-      proxy: runtime?.proxy,
-    }),
-};
+const LINKUP_PROVIDER_NAME = "linkup";
+const LINKUP_PROVIDER_LABEL = "Linkup";
 
 interface LinkupSearchRow {
   /** `text` for a page result, `image` for the extra rows an image search adds. */
@@ -48,73 +34,85 @@ interface LinkupFetchResponse {
   contentType?: string;
 }
 
-/**
- * Maps Linkup's rows onto the tool's shape, keeping only the page results the
- * search was asked for.
- *
- * @param rows - The response's `results`.
- * @returns The results the tool reports.
- */
-function normalizeLinkupResults(rows: LinkupSearchRow[]): SearchResult[] {
-  const pages = rows.filter((row) => row.type !== "image" && row.url);
-  return toSearchResults(pages, (row) => ({ title: row.name, url: row.url, snippet: row.content }));
-}
+export const LINKUP_PROVIDER_META = {
+  name: LINKUP_PROVIDER_NAME,
+  label: LINKUP_PROVIDER_LABEL,
+  connection: { apiKey: { required: true, env: [LINKUP_API_KEY_ENV_VAR] } },
+  headers: { api: true },
+  search: {
+    features: {
+      recency: true,
+      includeDomains: true,
+      excludeDomains: true,
+    },
+    async run(query: string, context: SearchCallContext): Promise<SearchResponse> {
+      const { maxResults, signal, recency, includeDomains, excludeDomains } = context;
+      const apiKey = providerApiKey(context);
+      const request = providerRequest(context);
+      const res = await request(`${LINKUP_API_URL}/search`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${apiKey}`,
+        },
+        body: JSON.stringify({
+          // The REST field is `q`; only the SDKs call it `query`.
+          q: query,
+          depth: "standard",
+          outputType: "searchResults",
+          maxResults,
+          ...(recency ? { fromDate: recencyStartDate(recency) } : {}),
+          ...(includeDomains?.length ? { includeDomains } : {}),
+          ...(excludeDomains?.length ? { excludeDomains } : {}),
+        }),
+        signal,
+      });
 
-export class LinkupProvider extends VendorBackedProvider implements FullProvider {
-  readonly name = LINKUP_PROVIDER_META.name;
-  readonly label = LINKUP_PROVIDER_META.label;
+      const raw = await readApiJson<LinkupSearchResponse>(res, LINKUP_PROVIDER_LABEL, "Search");
+      // Keep only the page results the search was asked for.
+      const pages = (raw.results ?? []).filter((row) => row.type !== "image" && row.url);
+      return {
+        results: toSearchResults(pages, (row) => ({
+          title: row.name,
+          url: row.url,
+          snippet: row.content,
+        })),
+      };
+    },
+  },
+  fetch: {
+    /**
+     * `raw` asks for the page's own content, which Linkup returns beside the
+     * media type it found; every other format takes its Markdown.
+     *
+     * @param url - The page to fetch.
+     * @param format - How the caller wants the body represented.
+     * @param context - The call context: credentials, runtime, options and cancellation.
+     * @returns The page body and the media type it arrived as.
+     */
+    async run(url: string, format: FetchFormat, context: FetchCallContext): Promise<FetchResponse> {
+      const apiKey = providerApiKey(context);
+      const request = providerRequest(context);
+      const wantsRaw = format === "raw";
+      const res = await request(`${LINKUP_API_URL}/fetch`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${apiKey}`,
+        },
+        body: JSON.stringify({ url, includeRawContent: wantsRaw }),
+        signal: context.signal,
+      });
 
-  async search(query: string, context: SearchContext): Promise<SearchResponse> {
-    const { maxResults, signal } = context;
-    const res = await this.request(`${LINKUP_API_URL}/search`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${this.apiKey}`,
-      },
-      body: JSON.stringify({
-        // The REST field is `q`; only the SDKs call it `query`.
-        q: query,
-        depth: "standard",
-        outputType: "searchResults",
-        maxResults,
-      }),
-      signal,
-    });
+      const raw = await readApiJson<LinkupFetchResponse>(res, LINKUP_PROVIDER_LABEL, "Fetch");
+      // The media type Linkup reports is short (`html`), not a MIME type, and only
+      // HTML is worth handing back unprocessed; anything else keeps its Markdown.
+      if (wantsRaw && raw.rawContent && raw.contentType === "html") {
+        return { text: raw.rawContent, contentType: "text/html" };
+      }
+      if (!raw.markdown) throw emptyContentError(LINKUP_PROVIDER_LABEL, url);
 
-    const raw = await readApiJson<LinkupSearchResponse>(res, this.label, "Search");
-    return { results: normalizeLinkupResults(raw.results ?? []) };
-  }
-
-  /**
-   * `raw` asks for the page's own content, which Linkup returns beside the
-   * media type it found; every other format takes its Markdown.
-   *
-   * @param url - The page to fetch.
-   * @param format - How the caller wants the body represented.
-   * @param context - The call's cancellation signal.
-   * @returns The page body and the media type it arrived as.
-   */
-  async fetch(url: string, format: FetchFormat, context: FetchContext): Promise<FetchResponse> {
-    const wantsRaw = format === "raw";
-    const res = await this.request(`${LINKUP_API_URL}/fetch`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${this.apiKey}`,
-      },
-      body: JSON.stringify({ url, includeRawContent: wantsRaw }),
-      signal: context.signal,
-    });
-
-    const raw = await readApiJson<LinkupFetchResponse>(res, this.label, "Fetch");
-    // The media type Linkup reports is short (`html`), not a MIME type, and only
-    // HTML is worth handing back unprocessed; anything else keeps its Markdown.
-    if (wantsRaw && raw.rawContent && raw.contentType === "html") {
-      return { text: raw.rawContent, contentType: "text/html" };
-    }
-    if (!raw.markdown) throw emptyContentError(this.label, url);
-
-    return { text: raw.markdown, contentType: "text/markdown" };
-  }
-}
+      return { text: raw.markdown, contentType: "text/markdown" };
+    },
+  },
+} as const satisfies ProviderDefinition;

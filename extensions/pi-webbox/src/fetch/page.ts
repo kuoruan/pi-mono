@@ -5,15 +5,14 @@
  * `fetchPage`.
  *
  * The network is a real seam: `createPageFetcher(ports)` builds a fetcher over
- * any transport and resolver, and `systemPageFetcher` is the one bound to the
- * real ones. Tests therefore substitute ports instead of replacing modules.
+ * any transport and resolver, and `createSystemPageFetcher` is the one bound
+ * to the real ones. Tests therefore substitute ports instead of replacing
+ * modules.
  *
  * The order is the contract: validate the URL, then each redirect hop, before
  * its request; connect only to the addresses that validation returned; release
  * every abandoned hop. Extraction happens after the body is in hand.
  */
-
-import type * as UnpdfModule from "unpdf";
 
 import type {
   FetchFormat,
@@ -21,9 +20,17 @@ import type {
   PageFetcher,
   PageRequestOptions,
 } from "#src/catalog/types.ts";
-import { MAX_REDIRECTS, REDIRECT_STATUSES, USER_AGENT } from "#src/constants.ts";
+import {
+  DEFAULT_MAX_DOWNLOAD_SIZE,
+  MAX_REDIRECTS,
+  REDIRECT_STATUSES,
+  USER_AGENT,
+} from "#src/constants.ts";
+import { resolveByteSize } from "#src/support/bytes.ts";
 import { classifyHttpStatus, errorMessage, FetchError, isAbortError } from "#src/support/errors.ts";
 import { mergeHeaders } from "#src/support/headers.ts";
+import { capErrorBody, readErrorText } from "#src/support/http.ts";
+import { extractPdfText } from "#src/support/pdf.ts";
 import { routeFor, type ProxyRoute, type ProxySetting } from "#src/support/proxy.ts";
 
 import { classify, type ContentKind } from "./content-type.ts";
@@ -64,9 +71,9 @@ interface ExtractedBody {
  * unknown, and always untrusted size), so the count is taken while reading.
  */
 const MAX_BODY_BYTES = 4 * 1024 * 1024;
-const MAX_PDF_BYTES = 20 * 1024 * 1024;
-const PDF_SIGNATURE = "%PDF-";
 const BODY_TRUNCATION_NOTE = `[Body truncated at ${MAX_BODY_BYTES / (1024 * 1024)}MB while downloading]`;
+/** A stalled error body must not delay the HTTP error indefinitely. */
+const ERROR_BODY_TIMEOUT_MS = 1000;
 const REQUEST_HEADERS: Record<string, string> = {
   "User-Agent": USER_AGENT,
   Accept: FETCH_ACCEPT_HEADER,
@@ -88,13 +95,92 @@ async function releaseHop(hop: TransportResponse): Promise<void> {
 }
 
 /**
+ * Summarizes a non-2xx response for the error message: its content type,
+ * retry hint and, for text-like bodies, a short whitespace-normalized snippet.
+ * Reading the body is best-effort and bounded, so a broken stream never masks
+ * the HTTP status itself.
+ *
+ * @param response - The failed response whose headers and body to inspect.
+ * @returns A suffix to append to the HTTP status line, or `""` when nothing
+ * useful is present.
+ */
+async function httpErrorDetails(response: Response): Promise<string> {
+  const parts: string[] = [];
+  const contentType = response.headers.get("content-type")?.trim();
+  if (contentType) parts.push(`Content-Type: ${contentType}`);
+  const retryAfter = response.headers.get("retry-after")?.trim();
+  if (retryAfter) parts.push(`Retry-After: ${retryAfter}`);
+  const kind = classify(contentType ?? "").kind;
+  if (kind === "html" || kind === "text") {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), ERROR_BODY_TIMEOUT_MS);
+    try {
+      const body = (await readErrorText(response, controller.signal)).replace(/\s+/g, " ").trim();
+      const snippet = capErrorBody(body);
+      if (snippet) parts.push(`Response: ${snippet}`);
+    } catch {
+      // A failed or stalled diagnostic read must not replace the HTTP status error.
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  return parts.length > 0 ? ` (${parts.join("; ")})` : "";
+}
+
+/**
+ * Formats a byte limit for error messages, keeping whole MiB readable.
+ *
+ * @param limit - The limit in bytes.
+ * @returns The formatted limit.
+ */
+function formatByteLimit(limit: number): string {
+  if (limit >= 1024 * 1024 && limit % (1024 * 1024) === 0) return `${limit / (1024 * 1024)}MB`;
+  if (limit >= 1024 && limit % 1024 === 0) return `${limit / 1024}KB`;
+  return `${limit} bytes`;
+}
+
+/**
+ * Parses a response's Content-Length header.
+ *
+ * @param response - The response whose header to read.
+ * @returns The declared length, or undefined when absent or invalid.
+ */
+function contentLengthOf(response: Response): number | undefined {
+  const raw = response.headers.get("content-length");
+  if (!raw) return undefined;
+  const parsed = Number(raw);
+  return Number.isFinite(parsed) && parsed >= 0 ? parsed : undefined;
+}
+
+/**
+ * Checks the declared size before any body bytes are read.
+ *
+ * @param response - The response whose header to inspect.
+ * @param limit - The maximum allowed bytes.
+ * @param subject - What the error message calls the body.
+ */
+function assertContentLengthWithinLimit(response: Response, limit: number, subject: string): void {
+  const contentLength = contentLengthOf(response);
+  if (contentLength === undefined || contentLength <= limit) return;
+  throw new FetchError(
+    "unsupported-content",
+    `${subject} exceeds the ${formatByteLimit(limit)} size limit (Content-Length: ${contentLength} bytes)`,
+  );
+}
+
+/**
  * Reads the body as bytes, refusing more than `limit` bytes.
  *
  * @param res - The response whose body to read.
  * @param limit - Maximum bytes to keep.
+ * @param subject - What the limit error calls the body.
  * @returns The body bytes.
  */
-async function readBodyBytesWithLimit(res: Response, limit: number): Promise<Uint8Array> {
+async function readBodyBytesWithLimit(
+  res: Response,
+  limit: number,
+  subject: string,
+): Promise<Uint8Array> {
   if (!res.body) return new Uint8Array();
   const reader = res.body.getReader();
   const chunks: Uint8Array[] = [];
@@ -108,7 +194,7 @@ async function readBodyBytesWithLimit(res: Response, limit: number): Promise<Uin
         await reader.cancel();
         throw new FetchError(
           "unsupported-content",
-          `PDF exceeds the ${Math.floor(limit / (1024 * 1024))}MB size limit`,
+          `${subject} exceeds the ${formatByteLimit(limit)} size limit`,
         );
       }
       chunks.push(value);
@@ -125,101 +211,36 @@ async function readBodyBytesWithLimit(res: Response, limit: number): Promise<Uin
   return out;
 }
 
-/**
- * Extracts per-page text from PDF bytes through the local parser.
- *
- * @param bytes - The downloaded PDF bytes.
- * @param url - The requested URL, for error messages.
- * @param finalUrl - The URL after redirects.
- * @returns The rendered page-marked text and page count.
- */
-async function extractPdfBody(
-  bytes: Uint8Array,
-  url: string,
-  finalUrl: string,
-): Promise<{ text: string; pageCount: number }> {
-  const signature = new TextDecoder("latin1").decode(bytes.subarray(0, PDF_SIGNATURE.length));
-  if (signature !== PDF_SIGNATURE) {
-    throw new FetchError(
-      "unsupported-content",
-      `Invalid PDF from ${url}: missing ${PDF_SIGNATURE} signature`,
-    );
-  }
-  let unpdf: typeof UnpdfModule;
-  try {
-    unpdf = await import("unpdf");
-  } catch (error) {
-    throw new FetchError("provider-error", `PDF support is unavailable: ${errorMessage(error)}`, {
-      cause: error,
-    });
-  }
-  let pdf: Awaited<ReturnType<typeof unpdf.getDocumentProxy>> | undefined;
-  try {
-    pdf = await unpdf.getDocumentProxy(bytes, {
-      verbosity: 0,
-      maxImageSize: 16_777_216,
-      isOffscreenCanvasSupported: false,
-      isImageDecoderSupported: false,
-    } as never);
-    const extracted = await unpdf.extractText(pdf, { mergePages: false });
-    const pages = Array.isArray(extracted.text) ? extracted.text : [String(extracted.text)];
-    const pageCount = extracted.totalPages || pages.length;
-    if (pages.every((page) => page.trim() === "")) {
-      throw new FetchError(
-        "content-quality",
-        `PDF from ${finalUrl || url} has no extractable text (scanned or image-only PDFs are not supported; OCR is not performed)`,
-      );
-    }
-    const text = pages
-      .map((page, index) => `## Page ${index + 1}\n\n${page.trim()}`)
-      .join("\n\n")
-      .trim();
-    return { text, pageCount };
-  } catch (error) {
-    if (error instanceof FetchError) throw error;
-    if (isAbortError(error)) throw error;
-    const name = error instanceof Error ? error.name : "";
-    const message = errorMessage(error);
-    if (name === "PasswordException" || /password/i.test(message)) {
-      throw new FetchError(
-        "unsupported-content",
-        `PDF from ${finalUrl || url} is encrypted or password-protected`,
-        { cause: error },
-      );
-    }
-    throw new FetchError(
-      "unsupported-content",
-      `Failed to read PDF from ${finalUrl || url}: ${message}`,
-      { cause: error },
-    );
-  } finally {
-    try {
-      await pdf?.loadingTask?.destroy?.();
-    } catch {
-      // Cleanup cannot mask the extraction result.
-    }
-  }
-}
-
-async function readBodyWithLimit(res: Response): Promise<ReadBodyResult> {
+async function readBodyWithLimit(res: Response, maxDownloadSize: number): Promise<ReadBodyResult> {
   if (!res.body) return { text: "", truncated: false };
   const reader = res.body.getReader();
   const decoder = new TextDecoder();
   let text = "";
   let read = 0;
+  // When the configured download limit is below the text truncation cap it is
+  // a hard cap; at or above it, the existing truncation behavior applies.
+  const hardLimit = maxDownloadSize < MAX_BODY_BYTES;
+  const limit = hardLimit ? maxDownloadSize : MAX_BODY_BYTES;
   try {
     for (;;) {
       const { done, value } = await reader.read();
       if (done) return { text: text + decoder.decode(), truncated: false };
-      read += value.byteLength;
-      if (read > MAX_BODY_BYTES) {
+      const next = read + value.byteLength;
+      if (next > limit) {
+        await reader.cancel();
+        if (hardLimit) {
+          throw new FetchError(
+            "unsupported-content",
+            `Response exceeds the ${formatByteLimit(maxDownloadSize)} size limit`,
+          );
+        }
         // Decoding the whole chunk here would make the cap advisory: keep only
         // the bytes that fit, so the text is at most `MAX_BODY_BYTES` long.
-        const fits = Math.max(MAX_BODY_BYTES - (read - value.byteLength), 0);
+        const fits = Math.max(limit - read, 0);
         text += decoder.decode(value.subarray(0, fits), { stream: true });
-        await reader.cancel();
         return { text: text + decoder.decode(), truncated: true };
       }
+      read = next;
       text += decoder.decode(value, { stream: true });
     }
   } finally {
@@ -235,19 +256,19 @@ async function readBodyWithLimit(res: Response): Promise<ReadBodyResult> {
  * one way or the other. A body that is not HTML is already text, so every format
  * passes it through unchanged.
  *
- * @param res - The response whose body to read.
- * @param kind - What the response's content type is, from `classify`.
- * @param format - How the caller wants the body represented.
- * @param url - The URL the body came from, for resolving relative links.
+ * @param params - The response, its classified content kind, the requested
+ *   format, source URL and configured download limit.
  * @returns The text and whether the size cap truncated it.
  */
-async function extractBodyAsText(
-  res: Response,
-  kind: ContentKind,
-  format: FetchFormat,
-  url: string,
-): Promise<ExtractedBody> {
-  const { text: body, truncated } = await readBodyWithLimit(res);
+async function extractBodyAsText(params: {
+  res: Response;
+  kind: ContentKind;
+  format: FetchFormat;
+  url: string;
+  maxDownloadSize: number;
+}): Promise<ExtractedBody> {
+  const { res, kind, format, url, maxDownloadSize } = params;
+  const { text: body, truncated } = await readBodyWithLimit(res, maxDownloadSize);
   // The note leads, not trails: callers truncate the head of this text, so a
   // trailing note on a 4MB body would be the first thing cut.
   const notice = truncated ? `${BODY_TRUNCATION_NOTE}\n\n` : "";
@@ -270,6 +291,175 @@ export interface PageNetworkPorts {
    * resolves the name and pinning the socket would no longer mean anything.
    */
   proxy?: ProxySetting;
+  /** Maximum bytes one download may read. Defaults to 20 MiB. */
+  maxDownloadSize?: number;
+}
+
+/** What one validated hop needs to send its request. */
+interface HopTarget {
+  url: URL;
+  addresses: string[] | undefined;
+  proxy: string | undefined;
+}
+
+/** What turning a response into a `FetchResponse` needs. */
+interface FetchResponseParams {
+  url: string;
+  format: FetchFormat;
+  finalUrl: string;
+  maxDownloadSize: number;
+}
+
+/** Facts read from the response headers once, for every content kind. */
+interface ResponseMeta {
+  contentType: string;
+  contentLength: number | undefined;
+}
+
+async function resolveHopTarget(current: string, ports: PageNetworkPorts): Promise<HopTarget> {
+  // A proxied hop is checked statically only: the proxy resolves the name,
+  // so the address guard's answer would describe a request nobody made.
+  if (ports.proxy) {
+    const route: ProxyRoute = routeFor(ports.proxy, new URL(current));
+    if (route.kind === "proxy") {
+      return { url: parseAndAssertHttpUrl(current), addresses: undefined, proxy: route.url };
+    }
+  }
+  const checked = await assertFetchableUrl(current, ports.resolveHost);
+  return { url: checked.url, addresses: checked.addresses, proxy: undefined };
+}
+
+async function requestHop(params: {
+  ports: PageNetworkPorts;
+  target: HopTarget;
+  options: PageRequestOptions | undefined;
+  signal: AbortSignal | undefined;
+}): Promise<TransportResponse> {
+  const { ports, target, options, signal } = params;
+  // Configured headers are resolved per hop: a redirect can only receive
+  // what was configured for the host it lands on.
+  try {
+    return await ports.request(target.url, {
+      signal,
+      headers: mergeHeaders(REQUEST_HEADERS, options?.headersFor?.(target.url.origin)),
+      addresses: target.addresses,
+      proxy: target.proxy,
+    });
+  } catch (error) {
+    if (isAbortError(error) || error instanceof FetchError) throw error;
+    throw new FetchError("retryable-network", errorMessage(error), { cause: error });
+  }
+}
+
+function redirectLocation(hop: TransportResponse): string | undefined {
+  if (!REDIRECT_STATUSES.has(hop.response.status)) return undefined;
+  const location = hop.response.headers.get("location");
+  return location || undefined;
+}
+
+function contentSubject(kind: ContentKind): string {
+  if (kind === "pdf") return "PDF";
+  if (kind === "binary") return "Binary response";
+  return "Response";
+}
+
+async function readPdfResponse(
+  response: Response,
+  params: FetchResponseParams,
+  meta: ResponseMeta,
+): Promise<FetchResponse> {
+  const bytes = await readBodyBytesWithLimit(
+    response,
+    params.maxDownloadSize,
+    contentSubject("pdf"),
+  );
+  const { text, pageCount } = await extractPdfText(bytes, params.url, params.finalUrl);
+  return {
+    text,
+    contentType: meta.contentType || undefined,
+    contentLength: meta.contentLength,
+    originalContentType: meta.contentType || undefined,
+    pageCount,
+    finalUrl: params.finalUrl,
+  };
+}
+
+async function readBinaryResponse(
+  response: Response,
+  params: FetchResponseParams,
+  meta: ResponseMeta,
+  extension: string,
+): Promise<FetchResponse> {
+  const bytes = await readBodyBytesWithLimit(
+    response,
+    params.maxDownloadSize,
+    contentSubject("binary"),
+  );
+  return {
+    text: "",
+    contentType: meta.contentType || undefined,
+    contentLength: meta.contentLength,
+    finalUrl: params.finalUrl,
+    binary: { bytes, extension },
+  };
+}
+
+async function readTextResponse(
+  response: Response,
+  params: FetchResponseParams,
+  kind: ContentKind,
+  meta: ResponseMeta,
+): Promise<FetchResponse> {
+  const { text, title } = await extractBodyAsText({
+    res: response,
+    kind,
+    format: params.format,
+    url: params.url,
+    maxDownloadSize: params.maxDownloadSize,
+  });
+  // `contentLength` stays what the header said, compressed bytes included:
+  // it is a reported fact about the transfer, not the amount extracted.
+  return {
+    text,
+    title,
+    contentType: meta.contentType || undefined,
+    contentLength: meta.contentLength,
+  };
+}
+
+async function buildPageResponse(
+  served: TransportResponse,
+  params: FetchResponseParams,
+): Promise<FetchResponse> {
+  const { response } = served;
+  // The refusal echoes the header as received: the model sees what the
+  // server actually sent, parameters and casing included.
+  const contentType = response.headers.get("content-type") ?? "";
+  const verdict = classify(contentType);
+  if (verdict.kind === "unsupported") {
+    throw new FetchError(
+      "unsupported-content",
+      `Unsupported content type: ${contentType}. web_fetch supports text, PDF and recognized binary types.`,
+    );
+  }
+  const kind = verdict.kind;
+  const contentLength = contentLengthOf(response);
+  if (kind === "pdf" && params.format === "raw") {
+    throw new FetchError(
+      "unsupported-content",
+      `Cannot fetch PDF from ${params.finalUrl || params.url} with format "raw": PDF content is extracted as text`,
+    );
+  }
+  // The header is advisory, but checking it first avoids reading a body
+  // the server already told us is too large; the streaming cap below
+  // still enforces the same limit for a missing or lying header.
+  assertContentLengthWithinLimit(response, params.maxDownloadSize, contentSubject(verdict.kind));
+  const meta: ResponseMeta = { contentType, contentLength };
+  if (verdict.kind === "pdf") return readPdfResponse(response, params, meta);
+  if (verdict.kind === "binary") {
+    return readBinaryResponse(response, params, meta, verdict.extension);
+  }
+  return readTextResponse(response, params, verdict.kind, meta);
 }
 
 /**
@@ -279,6 +469,7 @@ export interface PageNetworkPorts {
  * @returns A fetcher whose every request goes through the host guard.
  */
 export function createPageFetcher(ports: PageNetworkPorts): PageFetcher {
+  const maxDownloadSize = resolveByteSize(ports.maxDownloadSize, DEFAULT_MAX_DOWNLOAD_SIZE);
   /**
    * Fetches `url`, following up to `MAX_REDIRECTS` hops manually.
    *
@@ -304,36 +495,13 @@ export function createPageFetcher(ports: PageNetworkPorts): PageFetcher {
       // Cancellation stops the chain here, before the next resolution: an aborted
       // call must not keep resolving names or opening sockets out of politeness.
       signal?.throwIfAborted();
-      // A proxied hop is checked statically only: the proxy resolves the name,
-      // so the address guard's answer would describe a request nobody made.
-      const route: ProxyRoute = ports.proxy
-        ? routeFor(ports.proxy, new URL(current))
-        : { kind: "direct" };
-      const target =
-        route.kind === "proxy"
-          ? { url: parseAndAssertHttpUrl(current), addresses: undefined, proxy: route.url }
-          : { ...(await assertFetchableUrl(current, ports.resolveHost)), proxy: undefined };
+      const target = await resolveHopTarget(current, ports);
       // Resolution can take a while; a cancel that arrived during it must stop
       // the request before it goes out, not after.
       signal?.throwIfAborted();
-      // Configured headers are resolved per hop: a redirect can only receive
-      // what was configured for the host it lands on.
-      let hop: TransportResponse;
-      try {
-        hop = await ports.request(target.url, {
-          signal,
-          headers: mergeHeaders(REQUEST_HEADERS, options?.headersFor?.(target.url.origin)),
-          addresses: target.addresses,
-          proxy: target.proxy,
-        });
-      } catch (error) {
-        if (isAbortError(error) || error instanceof FetchError) throw error;
-        throw new FetchError("retryable-network", errorMessage(error), { cause: error });
-      }
-      const { response } = hop;
-      if (!REDIRECT_STATUSES.has(response.status)) return { hop, finalUrl: target.url.toString() };
-      const location = response.headers.get("location");
-      if (!location) return { hop, finalUrl: target.url.toString() };
+      const hop = await requestHop({ ports, target, options, signal });
+      const location = redirectLocation(hop);
+      if (location === undefined) return { hop, finalUrl: target.url.toString() };
       // This hop is finished either way: drop its body and its agent before the
       // next one, so no unvalidated bank of connections accumulates.
       await releaseHop(hop);
@@ -346,7 +514,7 @@ export function createPageFetcher(ports: PageNetworkPorts): PageFetcher {
   }
 
   /**
-   * Validates then requests `url`, normalising a transport failure into the
+   * Validates then requests `url`, normalizing a transport failure into the
    * message the model sees.
    *
    * @param url - The URL to fetch.
@@ -360,13 +528,18 @@ export function createPageFetcher(ports: PageNetworkPorts): PageFetcher {
   ): Promise<{ hop: TransportResponse; finalUrl: string }> {
     const result = await fetchFollowingRedirects(url, options);
     if (!result.hop.response.ok) {
-      await releaseHop(result.hop);
+      const { status, statusText } = result.hop.response;
+      let details = "";
+      try {
+        details = await httpErrorDetails(result.hop.response);
+      } finally {
+        await releaseHop(result.hop);
+      }
       // HTTP/2 has no reason phrase: the space before a missing one would read
       // as a typo in the one line that says what went wrong.
-      const { status, statusText } = result.hop.response;
       throw new FetchError(
         classifyHttpStatus(status),
-        `HTTP ${status}${statusText ? ` ${statusText}` : ""} for ${url}`,
+        `HTTP ${status}${statusText ? ` ${statusText}` : ""} for ${url}${details}`,
         { status },
       );
     }
@@ -380,46 +553,8 @@ export function createPageFetcher(ports: PageNetworkPorts): PageFetcher {
       options?: PageRequestOptions,
     ): Promise<FetchResponse> {
       const { hop: served, finalUrl } = await fetchUrlOrThrow(url, options);
-      const { response } = served;
       try {
-        // The refusal echoes the header as received: the model sees what the
-        // server actually sent, parameters and casing included.
-        const contentType = response.headers.get("content-type") ?? "";
-        const kind = classify(contentType);
-        if (kind === "unsupported") {
-          throw new FetchError(
-            "unsupported-content",
-            `Unsupported content type: ${contentType}. web_fetch supports text pages only.`,
-          );
-        }
-        const contentLengthHeader = response.headers.get("content-length");
-        if (kind === "pdf") {
-          if (format === "raw") {
-            throw new FetchError(
-              "unsupported-content",
-              `Cannot fetch PDF from ${finalUrl || url} with format "raw": PDF content is extracted as text`,
-            );
-          }
-          const bytes = await readBodyBytesWithLimit(response, MAX_PDF_BYTES);
-          const { text, pageCount } = await extractPdfBody(bytes, url, finalUrl);
-          return {
-            text,
-            contentType: contentType || undefined,
-            contentLength: contentLengthHeader ? Number(contentLengthHeader) : undefined,
-            originalContentType: contentType || undefined,
-            pageCount,
-            finalUrl,
-          };
-        }
-        const { text, title } = await extractBodyAsText(response, kind, format, url);
-        // `contentLength` stays what the header said, compressed bytes included:
-        // it is a reported fact about the transfer, not the amount extracted.
-        return {
-          text,
-          title,
-          contentType: contentType || undefined,
-          contentLength: contentLengthHeader ? Number(contentLengthHeader) : undefined,
-        };
+        return await buildPageResponse(served, { url, format, finalUrl, maxDownloadSize });
       } catch (error) {
         // A refused media type and a failed read abandon an unread body.
         await releaseHop(served);
@@ -438,11 +573,19 @@ export function createPageFetcher(ports: PageNetworkPorts): PageFetcher {
  * The fetcher a load uses for the page path.
  *
  * @param proxy - The `proxy.fetch` setting; `direct` (the default) keeps the guard.
+ * @param maxDownloadSize - Maximum bytes one download may read.
  * @returns A fetcher over the real transport and resolver.
  */
-export function createSystemPageFetcher(proxy: ProxySetting = { kind: "direct" }): PageFetcher {
-  return createPageFetcher({ request: requestTransport, resolveHost: systemResolveHost, proxy });
+export function createSystemPageFetcher(
+  proxy: ProxySetting = { kind: "direct" },
+  maxDownloadSize: number = DEFAULT_MAX_DOWNLOAD_SIZE,
+): PageFetcher {
+  return createPageFetcher({
+    request: requestTransport,
+    resolveHost: systemResolveHost,
+    proxy,
+    maxDownloadSize,
+  });
 }
 
 /** The direct fetcher: no proxy, so every hop is bound to a validated address. */
-export const systemPageFetcher: PageFetcher = createSystemPageFetcher();

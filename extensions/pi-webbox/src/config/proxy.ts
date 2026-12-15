@@ -7,6 +7,7 @@
  */
 
 import { parseProxySetting, type ProxySetting } from "#src/support/proxy.ts";
+import { isRecord } from "#src/support/values.ts";
 
 import type { WebToolsConfig } from "./schema.ts";
 
@@ -26,7 +27,7 @@ export interface ProxySettings {
  */
 export function proxySettingsFor(config: WebToolsConfig): ProxySettings {
   const raw: unknown = config.proxy;
-  if (typeof raw === "object" && raw !== null && !Array.isArray(raw)) {
+  if (isRecord(raw)) {
     // An unknown key is a typo, and a typo means the request must fail rather
     // than quietly go direct: `fetxh` cannot be read as "no proxy configured".
     const unknown = Object.keys(raw).filter((key) => key !== "api" && key !== "fetch");
@@ -37,8 +38,7 @@ export function proxySettingsFor(config: WebToolsConfig): ProxySettings {
       };
       return { api: invalid, fetch: invalid };
     }
-    const entry = raw as { api?: unknown; fetch?: unknown };
-    return { api: parseProxySetting(entry.api), fetch: parseProxySetting(entry.fetch) };
+    return { api: parseProxySetting(raw.api), fetch: parseProxySetting(raw.fetch) };
   }
   const shared = parseProxySetting(raw);
   return { api: shared, fetch: shared };

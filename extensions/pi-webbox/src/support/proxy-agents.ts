@@ -8,7 +8,7 @@
  * nothing of its own to release.
  */
 
-import { Agent, fetch as undiciFetch, ProxyAgent, type Dispatcher } from "undici";
+import { Agent, fetch, ProxyAgent, type Dispatcher } from "undici";
 
 import type { ProxyRoute } from "./proxy.ts";
 
@@ -18,7 +18,7 @@ export interface ProxyRequestInit {
   headers?: Record<string, string> | Headers;
   /** Passed through as the caller built it; the call below is the one type cast. */
   body?: unknown;
-  signal?: AbortSignal;
+  signal?: AbortSignal | null;
   redirect?: "manual" | "follow" | "error";
 }
 
@@ -31,7 +31,7 @@ let directAgent: Agent | undefined;
  * @param url - The proxy URL.
  * @returns The cached agent for it, created on first use.
  */
-export function proxyDispatcher(url: string): ProxyAgent {
+function proxyDispatcher(url: string): ProxyAgent {
   const existing = proxyAgents.get(url);
   if (existing) return existing;
   const agent = new ProxyAgent(url);
@@ -47,7 +47,7 @@ export function proxyDispatcher(url: string): ProxyAgent {
  *
  * @returns The shared plain agent.
  */
-export function directDispatcher(): Agent {
+function directDispatcher(): Agent {
   directAgent ??= new Agent();
   return directAgent;
 }
@@ -58,7 +58,7 @@ export function directDispatcher(): Agent {
  * @param route - Where the request goes.
  * @returns The proxy agent or the plain one.
  */
-export function dispatcherFor(route: ProxyRoute): Dispatcher {
+function dispatcherFor(route: ProxyRoute): Dispatcher {
   return route.kind === "proxy" ? proxyDispatcher(route.url) : directDispatcher();
 }
 
@@ -76,10 +76,10 @@ export function fetchViaRoute(
   target: string,
   init: ProxyRequestInit,
 ): Promise<Response> {
-  return undiciFetch(target, {
+  return fetch(target, {
     ...init,
     dispatcher: dispatcherFor(route),
-  } as Parameters<typeof undiciFetch>[1]) as Promise<Response>;
+  } as Parameters<typeof fetch>[1]) as Promise<Response>;
 }
 
 /**

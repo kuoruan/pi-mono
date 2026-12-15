@@ -1,13 +1,10 @@
-import type {
-  ProviderCredentials,
-  ProviderMeta,
-  ProviderRuntime,
-  SearchContext,
-  SearchProvider,
-  SearchResponse,
-  SearchResult,
-} from "#src/catalog/types.ts";
-import { BaseUrlProvider, toSearchResults } from "#src/providers/vendor.ts";
+import type { ProviderDefinition, SearchCallContext, SearchResponse } from "#src/catalog/types.ts";
+import {
+  providerApiKey,
+  providerBaseUrl,
+  providerRequest,
+  toSearchResults,
+} from "#src/providers/vendor.ts";
 import { readApiJson } from "#src/support/http.ts";
 
 // Regional hosts serve the same path: `.io` is the default, `.com` the
@@ -19,25 +16,10 @@ const MINIMAX_API_PATH = "/v1/coding_plan/search";
 // second, as a fallback after the Token Plan key.
 const MINIMAX_KEY_ENV_VARS = ["MINIMAX_CODE_PLAN_KEY", "MINIMAX_API_KEY"] as const;
 const MINIMAX_URL_ENV_VAR = "MINIMAX_BASE_URL";
+const MINIMAX_PROVIDER_NAME = "minimax";
+const MINIMAX_PROVIDER_LABEL = "MiniMax";
 // `count` is 1–10; the list is trimmed to the caller's size afterwards.
 const MINIMAX_MAX_RESULTS = 10;
-
-export const MINIMAX_PROVIDER_META: ProviderMeta = {
-  name: "minimax",
-  label: "MiniMax",
-  capabilities: { search: true, fetch: false },
-  connection: {
-    apiKey: { required: true, env: MINIMAX_KEY_ENV_VARS },
-    baseUrl: { required: true, env: [MINIMAX_URL_ENV_VAR], default: MINIMAX_DEFAULT_URL },
-  },
-  create: (creds: ProviderCredentials, runtime?: ProviderRuntime) =>
-    new MinimaxProvider({
-      apiKey: creds.apiKey,
-      baseUrl: creds.baseUrl,
-      headers: creds.headers?.api,
-      proxy: runtime?.proxy,
-    }),
-};
 
 interface MinimaxRow {
   title?: string;
@@ -49,45 +31,46 @@ interface MinimaxSearchResponse {
   organic?: MinimaxRow[];
 }
 
-/**
- * Maps the vendor's rows onto the tool's shape.
- *
- * @param rows - The rows the vendor returned.
- * @returns One result per row, in order.
- */
-function normalizeMinimaxResults(rows: MinimaxRow[]): SearchResult[] {
-  return toSearchResults(rows, (row) => ({
-    title: row.title,
-    url: row.link,
-    snippet: row.snippet,
-  }));
-}
-
 /** MiniMax's web search: one JSON endpoint, results under `organic`. */
-export class MinimaxProvider extends BaseUrlProvider implements SearchProvider {
-  readonly name = MINIMAX_PROVIDER_META.name;
-  readonly label = MINIMAX_PROVIDER_META.label;
+export const MINIMAX_PROVIDER_META = {
+  name: MINIMAX_PROVIDER_NAME,
+  label: MINIMAX_PROVIDER_LABEL,
+  connection: {
+    apiKey: { required: true, env: MINIMAX_KEY_ENV_VARS },
+    baseUrl: { required: true, env: [MINIMAX_URL_ENV_VAR], default: MINIMAX_DEFAULT_URL },
+  },
+  headers: { api: true },
+  search: {
+    /**
+     * @param query - The search query.
+     * @param context - The search options, credentials and cancellation.
+     * @returns The results the tool reports.
+     */
+    async run(query: string, context: SearchCallContext): Promise<SearchResponse> {
+      const { maxResults, signal } = context;
+      const baseUrl = providerBaseUrl(context);
+      const apiKey = providerApiKey(context);
+      const request = providerRequest(context);
+      const res = await request(`${baseUrl}${MINIMAX_API_PATH}`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${apiKey}`,
+        },
+        body: JSON.stringify({ query, count: Math.min(maxResults, MINIMAX_MAX_RESULTS) }),
+        signal,
+      });
 
-  /**
-   * @param query - The search query.
-   * @param context - The requested result count and cancellation.
-   * @returns The results the tool reports.
-   */
-  async search(query: string, context: SearchContext): Promise<SearchResponse> {
-    const { maxResults, signal } = context;
-    const res = await this.request(`${this.baseUrl}${MINIMAX_API_PATH}`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${this.apiKey}`,
-      },
-      body: JSON.stringify({ query, count: Math.min(maxResults, MINIMAX_MAX_RESULTS) }),
-      signal,
-    });
-
-    const raw = await readApiJson<MinimaxSearchResponse>(res, this.label, "Search");
-    // The API answers with more rows than `count` when it has them; the
-    // caller's size is the contract.
-    return { results: normalizeMinimaxResults(raw.organic ?? []).slice(0, maxResults) };
-  }
-}
+      const raw = await readApiJson<MinimaxSearchResponse>(res, MINIMAX_PROVIDER_LABEL, "Search");
+      // The API answers with more rows than `count` when it has them; the
+      // caller's size is the contract.
+      return {
+        results: toSearchResults(raw.organic ?? [], (row) => ({
+          title: row.title,
+          url: row.link,
+          snippet: row.snippet,
+        })).slice(0, maxResults),
+      };
+    },
+  },
+} as const satisfies ProviderDefinition;

@@ -12,6 +12,8 @@
  * returns text itself needs no conversion.
  */
 
+import { decodeHTML } from "entities";
+
 const SCRIPT_BLOCK_REGEX = /<script[\s\S]*?<\/script>/gi;
 const STYLE_BLOCK_REGEX = /<style[\s\S]*?<\/style>/gi;
 const NOSCRIPT_BLOCK_REGEX = /<noscript[\s\S]*?<\/noscript>/gi;
@@ -20,16 +22,7 @@ const BLOCK_CLOSER_REGEX =
 const SELF_CLOSING_BR_REGEX = /<br\s*\/?>/gi;
 const ANY_REMAINING_TAG_REGEX = /<[^>]+>/g;
 const TITLE_TAG_REGEX = /<title[^>]*>([\s\S]*?)<\/title>/i;
-const HTML_ENTITY_REGEX = /&(?:#(\d+)|#x([0-9a-f]+)|(amp|lt|gt|quot|apos|nbsp));/gi;
-const NAMED_ENTITIES: Record<string, string> = {
-  amp: "&",
-  lt: "<",
-  gt: ">",
-  quot: '"',
-  apos: "'",
-  nbsp: " ",
-};
-const HORIZONTAL_WHITESPACE_RUN = /[ \t]+/g;
+const HORIZONTAL_WHITESPACE_RUN = /[ \t\u00a0]+/g;
 const BLANK_LINE_RUN = /\n{3,}/g;
 
 function stripNonContentBlocks(html: string): string {
@@ -47,23 +40,6 @@ function stripRemainingTags(text: string): string {
   return text.replace(ANY_REMAINING_TAG_REGEX, " ");
 }
 
-/**
- * Decodes the entities that appear in page text, in one pass. An escaped entity
- * (`&amp;lt;`) stays literal: decoding it twice would turn text into markup.
- *
- * @param text - The text with entities still encoded.
- * @returns The decoded text.
- */
-function decodeHtmlEntities(text: string): string {
-  return text.replace(HTML_ENTITY_REGEX, (match, decimal, hex, named) => {
-    if (named) return NAMED_ENTITIES[String(named).toLowerCase()] ?? match;
-    const codePoint = decimal ? Number(decimal) : Number.parseInt(String(hex), 16);
-    if (!Number.isInteger(codePoint) || codePoint < 0 || codePoint > 0x10_ffff) return match;
-    if (codePoint >= 0xd800 && codePoint <= 0xdfff) return match;
-    return String.fromCodePoint(codePoint);
-  });
-}
-
 function collapseWhitespace(text: string): string {
   return text.replace(HORIZONTAL_WHITESPACE_RUN, " ").replace(BLANK_LINE_RUN, "\n\n");
 }
@@ -78,7 +54,8 @@ export function htmlToText(html: string): string {
   let text = stripNonContentBlocks(html);
   text = convertBlockTagsToNewlines(text);
   text = stripRemainingTags(text);
-  text = decodeHtmlEntities(text);
+  // Decode once after stripping tags so escaped markup stays text.
+  text = decodeHTML(text);
   text = collapseWhitespace(text);
   return text.trim();
 }
@@ -92,5 +69,6 @@ export function htmlToText(html: string): string {
 export function extractTitle(html: string): string | undefined {
   const match = html.match(TITLE_TAG_REGEX);
   if (!match) return undefined;
-  return match[1].replace(ANY_REMAINING_TAG_REGEX, "").trim() || undefined;
+  const text = decodeHTML(match[1].replace(ANY_REMAINING_TAG_REGEX, "")).trim();
+  return text || undefined;
 }

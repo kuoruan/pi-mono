@@ -8,13 +8,17 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { ContentCache, resolveCacheSettings } from "#src/cache/content-cache.ts";
 import { readConfig } from "#src/config/config.ts";
 import type { FetchDetails } from "#src/fetch/content.ts";
+import { formatDuration, parseDuration } from "#src/support/duration.ts";
+
+import { writeConfig } from "./support/config.ts";
+import { answerSelects, createMockCtx, runWebboxCommand } from "./support/pi.ts";
+import { registerAndCapture } from "./support/register.ts";
+import { resultText } from "./support/tool-result.ts";
+import { respondWith, transportCalls } from "./support/transport.ts";
 
 function detailsOf<T>(result: AgentToolResult<unknown> | null | undefined): T {
   return (result as { details: T }).details;
 }
-
-import { createMockCtx, registerAndCapture, resultText, writeConfig } from "./support/index.ts";
-import { resetTransport, respondWith, transportCalls } from "./support/transport.ts";
 
 function pageReply() {
   return new Response(`<p>${"alpha beta gamma ".repeat(40)}needle here</p>`, {
@@ -26,7 +30,6 @@ function pageReply() {
 let cacheRoot: string;
 
 beforeEach(() => {
-  resetTransport();
   rmSync(resolveCacheSettings({}).dir, { recursive: true, force: true });
   cacheRoot = mkdtempSync(join(tmpdir(), "pi-webbox-cache-test-"));
 });
@@ -38,7 +41,7 @@ describe("ContentCache", () => {
       dir: cacheRoot,
       ttlMs: 60_000,
       maxEntries: 10,
-      maxBytes: 10_000,
+      maxSize: 10_000,
       now: () => now,
     });
     const meta = await cache.put({
@@ -79,7 +82,7 @@ describe("ContentCache", () => {
       dir: cacheRoot,
       ttlMs: 60_000,
       maxEntries: 10,
-      maxBytes: 10_000,
+      maxSize: 10_000,
     });
     const meta = await cache.put({
       url: "https://example.com/perms",
@@ -99,7 +102,7 @@ describe("ContentCache", () => {
       dir: cacheRoot,
       ttlMs: 100_000,
       maxEntries: 2,
-      maxBytes: 12,
+      maxSize: 12,
       now: () => now,
     });
     const first = await cache.put({
@@ -130,12 +133,12 @@ describe("ContentCache", () => {
     expect(await cache.getById(third!.contentId)).toBeDefined();
   });
 
-  it("does not write an entry whose content exceeds maxBytes", async () => {
+  it("does not write an entry whose content exceeds maxSize", async () => {
     const cache = new ContentCache({
       dir: cacheRoot,
       ttlMs: 60_000,
       maxEntries: 10,
-      maxBytes: 5,
+      maxSize: 5,
     });
     const meta = await cache.put({
       url: "https://example.com/large",
@@ -152,7 +155,7 @@ describe("ContentCache", () => {
       dir: cacheRoot,
       ttlMs: 60_000,
       maxEntries: 10,
-      maxBytes: 10_000,
+      maxSize: 10_000,
     });
     const meta = await cache.put({
       url: "https://example.com/a",
@@ -165,25 +168,64 @@ describe("ContentCache", () => {
     expect(await cache.getById("../../etc/passwd")).toBeUndefined();
     expect(existsSync(join(cacheRoot, meta!.contentId))).toBe(false);
   });
+
+  it("treats metadata that fails the schema as a miss", async () => {
+    const cache = new ContentCache({
+      dir: cacheRoot,
+      ttlMs: 60_000,
+      maxEntries: 10,
+      maxSize: 10_000,
+    });
+    const meta = await cache.put({
+      url: "https://example.com/schema",
+      format: "text",
+      backend: "http",
+      text: "body",
+    });
+    writeFileSync(
+      join(cacheRoot, meta!.contentId, "meta.json"),
+      JSON.stringify({ ...meta, format: "pdf", contentLength: "many" }),
+    );
+    expect(await cache.getById(meta!.contentId)).toBeUndefined();
+    expect(existsSync(join(cacheRoot, meta!.contentId))).toBe(false);
+  });
 });
 
-describe("web_fetch + get_web_content cache integration", () => {
-  it("is disabled by default and registers no get_web_content", () => {
-    const { captured } = registerAndCapture();
-    expect(captured.tools.has("get_web_content")).toBe(false);
+describe("web_fetch + web_cached_content cache integration", () => {
+  it("is disabled by default and registers no web_cached_content", async () => {
+    const { captured } = await registerAndCapture();
+    expect(captured.tools.has("web_cached_content")).toBe(false);
+  });
+
+  it("does not rebuild web_cached_content on a same-set save", async () => {
+    writeConfig({ fetch: { cache: { enabled: true } } });
+    const { pi, captured } = await registerAndCapture();
+    expect([...captured.tools.keys()]).toEqual(["web_search", "web_fetch", "web_cached_content"]);
+    const registerTool = pi.registerTool as unknown as {
+      mock: { calls: Array<[{ name: string }]> };
+    };
+    const before = registerTool.mock.calls.length;
+    const ctx = createMockCtx({ hasUI: true });
+    answerSelects(ctx, "Brave", "Built-in HTTP", "None (disables web_answer)");
+    ctx.ui.input.mockResolvedValueOnce("brave-key");
+    await runWebboxCommand(captured, "config", ctx);
+
+    const rebuilt = registerTool.mock.calls.slice(before).map((call) => call[0].name);
+    expect(rebuilt).toEqual(["web_search", "web_fetch"]);
+    expect(captured.tools.has("web_cached_content")).toBe(true);
   });
 
   it("caches fetch results, serves hits, supports fresh, paging and findText", async () => {
-    writeConfig({ cache: { enabled: true } });
-    const { captured } = registerAndCapture();
-    expect(captured.tools.has("get_web_content")).toBe(true);
+    writeConfig({ fetch: { cache: { enabled: true } } });
+    const { captured } = await registerAndCapture();
+    expect(captured.tools.has("web_cached_content")).toBe(true);
     respondWith(pageReply(), pageReply());
     const fetchTool = captured.tools.get("web_fetch");
     const first = await fetchTool?.execute?.(
       "tc",
       { url: "https://cache.example/page" },
-      undefined as never,
-      undefined as never,
+      undefined,
+      undefined,
       createMockCtx(),
     );
     const firstDetails = detailsOf<FetchDetails>(first);
@@ -195,8 +237,8 @@ describe("web_fetch + get_web_content cache integration", () => {
     const second = await fetchTool?.execute?.(
       "tc",
       { url: "https://cache.example/page" },
-      undefined as never,
-      undefined as never,
+      undefined,
+      undefined,
       createMockCtx(),
     );
     const secondDetails = detailsOf<FetchDetails>(second);
@@ -204,12 +246,12 @@ describe("web_fetch + get_web_content cache integration", () => {
     expect(secondDetails.cached).toBe(true);
     expect(transportCalls).toHaveLength(1);
 
-    const contentTool = captured.tools.get("get_web_content");
+    const contentTool = captured.tools.get("web_cached_content");
     const page = await contentTool?.execute?.(
       "tc",
       { contentId, offset: 5, limit: 20 },
-      undefined as never,
-      undefined as never,
+      undefined,
+      undefined,
       createMockCtx(),
     );
     expect(resultText(page)).toContain("**Cached content:** https://cache.example/page");
@@ -218,19 +260,22 @@ describe("web_fetch + get_web_content cache integration", () => {
     const found = await contentTool?.execute?.(
       "tc",
       { contentId, findText: "NEEDLE" },
-      undefined as never,
-      undefined as never,
+      undefined,
+      undefined,
       createMockCtx(),
     );
     expect(resultText(found)).toContain("needle");
-    expect(detailsOf<{ matchCount: number }>(found).matchCount).toBe(1);
+    expect(detailsOf<{ matchCount: number; matchesTruncated?: boolean }>(found)).toMatchObject({
+      matchCount: 1,
+    });
+    expect(detailsOf<{ matchesTruncated?: boolean }>(found).matchesTruncated).toBeUndefined();
 
     await expect(
       contentTool?.execute?.(
         "tc",
         { contentId, findText: "needle", offset: 0 },
-        undefined as never,
-        undefined as never,
+        undefined,
+        undefined,
         createMockCtx(),
       ),
     ).rejects.toThrow(/cannot be combined/);
@@ -238,8 +283,8 @@ describe("web_fetch + get_web_content cache integration", () => {
       contentTool?.execute?.(
         "tc",
         { contentId: "00000000-0000-0000-0000-000000000000" },
-        undefined as never,
-        undefined as never,
+        undefined,
+        undefined,
         createMockCtx(),
       ),
     ).rejects.toThrow(/not found or expired/);
@@ -247,8 +292,8 @@ describe("web_fetch + get_web_content cache integration", () => {
     const fresh = await fetchTool?.execute?.(
       "tc",
       { url: "https://cache.example/page", fresh: true },
-      undefined as never,
-      undefined as never,
+      undefined,
+      undefined,
       createMockCtx(),
     );
     const freshDetails = detailsOf<FetchDetails>(fresh);
@@ -257,17 +302,104 @@ describe("web_fetch + get_web_content cache integration", () => {
     expect(transportCalls).toHaveLength(2);
   });
 
+  it("caps findText matches and reports when more exist", async () => {
+    writeConfig({ fetch: { cache: { enabled: true } } });
+    const { captured } = await registerAndCapture();
+    respondWith(
+      new Response(Array.from({ length: 25 }, (_, i) => `needle ${i}`).join("\n"), {
+        status: 200,
+        headers: { "content-type": "text/plain" },
+      }),
+    );
+    const fetched = await captured.tools
+      .get("web_fetch")
+      ?.execute?.(
+        "tc",
+        { url: "https://cache.example/many" },
+        undefined,
+        undefined,
+        createMockCtx(),
+      );
+    const contentId = detailsOf<FetchDetails>(fetched).contentId;
+    const found = await captured.tools
+      .get("web_cached_content")
+      ?.execute?.("tc", { contentId, findText: "needle" }, undefined, undefined, createMockCtx());
+    expect(resultText(found)).toContain("Showing the first 20 matches; more matches exist.");
+    expect(detailsOf<{ matchCount: number; matchesTruncated?: boolean }>(found)).toMatchObject({
+      matchCount: 20,
+      matchesTruncated: true,
+    });
+  });
+
+  it("reports match lines across lines and handles offsets past the end", async () => {
+    writeConfig({ fetch: { cache: { enabled: true } } });
+    const { captured } = await registerAndCapture();
+    respondWith(
+      new Response("first needle\nsecond line\nthird needle", {
+        status: 200,
+        headers: { "content-type": "text/plain" },
+      }),
+    );
+    const fetched = await captured.tools
+      .get("web_fetch")
+      ?.execute?.(
+        "tc",
+        { url: "https://cache.example/lines" },
+        undefined,
+        undefined,
+        createMockCtx(),
+      );
+    const contentId = detailsOf<FetchDetails>(fetched).contentId;
+    const contentTool = captured.tools.get("web_cached_content");
+
+    const found = await contentTool?.execute?.(
+      "tc",
+      { contentId, findText: "needle" },
+      undefined,
+      undefined,
+      createMockCtx(),
+    );
+    expect(
+      detailsOf<{
+        totalLines: number;
+        matchCount: number;
+        matches: Array<{ line: number; offset: number }>;
+      }>(found),
+    ).toMatchObject({
+      totalLines: 3,
+      matchCount: 2,
+      matches: [
+        { line: 1, offset: 6 },
+        { line: 3, offset: 31 },
+      ],
+    });
+
+    const pastEnd = await contentTool?.execute?.(
+      "tc",
+      { contentId, offset: 9999 },
+      undefined,
+      undefined,
+      createMockCtx(),
+    );
+    expect(resultText(pastEnd)).toContain(
+      "[Offset 9999 is past the end of this content (37 characters).]",
+    );
+    expect(
+      detailsOf<{ offset: number; returnedChars: number; totalLines: number }>(pastEnd),
+    ).toMatchObject({ offset: 9999, returnedChars: 0, totalLines: 3 });
+  });
+
   it("omits contentId when the entry is too large for the configured cache", async () => {
-    writeConfig({ cache: { enabled: true, maxBytes: 1 } });
-    const { captured } = registerAndCapture();
+    writeConfig({ fetch: { cache: { enabled: true, maxSize: 1 } } });
+    const { captured } = await registerAndCapture();
     respondWith(pageReply());
     const result = await captured.tools
       .get("web_fetch")
       ?.execute?.(
         "tc",
         { url: "https://cache.example/too-large" },
-        undefined as never,
-        undefined as never,
+        undefined,
+        undefined,
         createMockCtx(),
       );
     expect(detailsOf<FetchDetails>(result).contentId).toBeUndefined();
@@ -276,10 +408,10 @@ describe("web_fetch + get_web_content cache integration", () => {
 
   it("does not cache fetches that use provider target headers", async () => {
     writeConfig({
-      cache: { enabled: true },
+      fetch: { cache: { enabled: true } },
       headers: { http: { target: { "*": { "X-Token": "secret" } } } },
     });
-    const { captured } = registerAndCapture();
+    const { captured } = await registerAndCapture();
     respondWith(
       new Response("<p>private enough</p>", {
         status: 200,
@@ -291,8 +423,8 @@ describe("web_fetch + get_web_content cache integration", () => {
       ?.execute?.(
         "tc",
         { url: "https://cache.example/private" },
-        undefined as never,
-        undefined as never,
+        undefined,
+        undefined,
         createMockCtx(),
       );
     expect(detailsOf<FetchDetails>(first).contentId).toBeUndefined();
@@ -303,14 +435,49 @@ describe("web_fetch + get_web_content cache integration", () => {
     expect(defaults.enabled).toBe(false);
     expect(defaults.ttlMs).toBe(60 * 60 * 1000);
     expect(defaults.maxEntries).toBe(128);
-    expect(defaults.maxBytes).toBe(128 * 1024 * 1024);
-    writeConfig({ cache: { enabled: true, ttlMinutes: 5, maxEntries: 3, maxBytes: 99 } });
+    expect(defaults.maxSize).toBe(128 * 1024 * 1024);
+    writeConfig({
+      fetch: { cache: { enabled: true, ttl: 5, maxEntries: 3, maxSize: 99 } },
+    });
     const configured = resolveCacheSettings(readConfig());
     expect(configured).toMatchObject({
       enabled: true,
       ttlMs: 5 * 60 * 1000,
       maxEntries: 3,
-      maxBytes: 99,
+      maxSize: 99,
     });
+  });
+
+  it("parses duration units and rejects invalid values", () => {
+    expect(parseDuration("500ms")).toBe(500);
+    expect(parseDuration("90s")).toBe(90_000);
+    expect(parseDuration("2m")).toBe(120_000);
+    expect(parseDuration("1.5h")).toBe(5_400_000);
+    expect(parseDuration("2d")).toBe(172_800_000);
+    expect(parseDuration("1H")).toBe(3_600_000);
+    expect(parseDuration("60")).toBeUndefined();
+    expect(parseDuration("0m")).toBeUndefined();
+    expect(parseDuration("1w")).toBeUndefined();
+    expect(formatDuration(30_000)).toBe("30s");
+    expect(formatDuration(90_000)).toBe("90s");
+    expect(formatDuration(1500)).toBe("1500ms");
+  });
+
+  it("parses a human-readable cache ttl to milliseconds", () => {
+    writeConfig({
+      fetch: { cache: { enabled: true, ttl: "1.5h" } },
+    });
+    expect(resolveCacheSettings(readConfig()).ttlMs).toBe(90 * 60 * 1000);
+    writeConfig({
+      fetch: { cache: { enabled: true, ttl: "30m" } },
+    });
+    expect(resolveCacheSettings(readConfig()).ttlMs).toBe(30 * 60 * 1000);
+  });
+
+  it("parses a human-readable cache maxSize to bytes", () => {
+    writeConfig({
+      fetch: { cache: { enabled: true, maxSize: "2 KiB" } },
+    });
+    expect(resolveCacheSettings(readConfig()).maxSize).toBe(2 * 1024);
   });
 });

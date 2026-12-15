@@ -2,24 +2,24 @@
  * `web_answer` — a grounded answer from a provider that searches for you.
  *
  * Separate from `web_search` on purpose: the provider returns synthesized text
- * with citations, not result rows, and a call spends a model call at the vendor.
- * The tool is registered only when the `answer` slot names a provider, so a
- * config written before this existed never starts paying for one.
+ * with citations, not result rows, and each call spends one model call at the
+ * vendor. The tool is registered only when the `answer` slot names a provider,
+ * so a configuration without one never starts paying for it.
  */
 
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { defineTool } from "@earendil-works/pi-coding-agent";
 import { Text } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
 
+import { createAnswerCallContext } from "#src/catalog/context.ts";
 import type { AnswerCitation, AnswerResponse } from "#src/catalog/types.ts";
-import { readConfig } from "#src/config/config.ts";
-import { getVisibleProviderNames, instantiateProvider } from "#src/config/instantiate.ts";
-import type { WebboxSession } from "#src/session.ts";
+import { validateAnswerResponse } from "#src/catalog/validate.ts";
+import type { ProviderCaller } from "#src/runtime/prepare.ts";
+import { isRecord } from "#src/support/values.ts";
 
 import { DEFAULT_WEB_ANSWER_GUIDELINES, DEFAULT_WEB_ANSWER_SNIPPET } from "./defaults.ts";
 import { providerParameter } from "./provider-param.ts";
 import { renderCallLine, renderErrorLine, renderPartialLine, withBackend } from "./render.ts";
-import type { TextToolResult } from "./result.ts";
 
 /** What a `web_answer` call reports to a renderer or a caller. */
 export interface AnswerDetails {
@@ -29,10 +29,14 @@ export interface AnswerDetails {
   citations?: AnswerCitation[];
 }
 
+function isAnswerDetails(value: unknown): value is AnswerDetails {
+  return isRecord(value) && typeof value.query === "string" && typeof value.backend === "string";
+}
+
 /**
  * The model-facing body: the answer, then the sources it cites. The closing line
- * is the trust marker — the text is vendor synthesis over web pages, so it is
- * input to check, not a verified fact.
+ * is the trust marker: the text is provider-synthesized from web pages, so it
+ * is input to check, not a verified fact.
  *
  * @param response - What the provider returned.
  * @param label - The provider's display name, for the closing line.
@@ -57,70 +61,68 @@ function formatAnswerBody(response: AnswerResponse, label: string): string {
 }
 
 /**
- * Registers `web_answer`, bound to the provider the session holds for the
- * `answer` slot. No binding registers no tool.
+ * Builds the `web_answer` definition bound to the provider the session holds
+ * for the `answer` slot.
  *
- * @param pi - The host API to register into.
- * @param session - This load's session: the catalog and the binding.
+ * @param caller - The load's live provider caller.
+ * @returns The `web_answer` tool definition.
  */
-export function registerWebAnswerTool(pi: ExtensionAPI, session: WebboxSession): void {
-  if (!session.providers.answer) return;
+export function createWebAnswerTool(caller: ProviderCaller) {
+  const active = caller.bound("answer");
+  if (!active) throw new Error("web_answer requires an answer provider binding.");
+  const visibleProviders = caller.visibleProviders("answer", active);
 
-  const config = readConfig();
-  const visibleProviders = getVisibleProviderNames(
-    session.catalog,
-    config,
-    session.providers.answer,
-    "answer",
-  );
-
-  pi.registerTool({
+  return defineTool({
     name: "web_answer",
     label: "Web Answer",
     description:
       "Ask a question and get an answer synthesized from live web results, with the sources it cites. " +
-      "Costs one model call at the vendor. Prefer web_search when you need to read the sources yourself.",
+      "Each call spends one model call at the vendor. Use web_search when you need the sources themselves or want to compare pages.",
     promptSnippet: DEFAULT_WEB_ANSWER_SNIPPET,
     promptGuidelines: DEFAULT_WEB_ANSWER_GUIDELINES,
     parameters: Type.Object({
       query: Type.String({
         description: "The question to answer. Be specific and self-contained.",
+        minLength: 1,
       }),
       ...providerParameter(visibleProviders, "web_answer"),
     }),
 
     async execute(_toolCallId, params, signal, onUpdate) {
-      const callConfig = readConfig();
+      const query = params.query.trim();
+      if (query === "") throw new Error("query must not be empty.");
       // The parameter is absent when no answer provider is usable, so the static
       // parameter type cannot promise a string here.
       const override = typeof params.provider === "string" ? params.provider : undefined;
-      const { providerName, provider } = instantiateProvider(session.catalog, callConfig, {
-        tool: "answer",
-        bound: session.providers.answer?.name,
-        override,
-      });
+      const prepared = caller.prepareAnswer({ override });
+      const { providerName, definition, operation, creds, runtime, options } = prepared;
 
       onUpdate?.({
-        content: [{ type: "text", text: `Asking ${provider.label}...` }],
-        details: { query: params.query, backend: providerName, citationCount: 0 },
+        content: [{ type: "text", text: `Asking ${definition.label}...` }],
+        details: { query, backend: providerName, citationCount: 0 },
       });
 
-      const response = await provider.answer(params.query, { signal });
+      const response = validateAnswerResponse(
+        providerName,
+        await operation.run(
+          query,
+          createAnswerCallContext({ creds, runtime, optionsValues: options, signal }),
+        ),
+      );
 
       // A refusal or an empty answer is a result, not an error — and not a
       // verified result either: the report says the provider returned nothing.
       if (!response.answer.trim()) {
-        const empty: TextToolResult<AnswerDetails> = {
-          content: [{ type: "text", text: `No answer returned for "${params.query}".` }],
-          details: { query: params.query, backend: providerName, citationCount: 0 },
+        return {
+          content: [{ type: "text", text: `No answer returned for "${query}".` }],
+          details: { query, backend: providerName, citationCount: 0 },
         };
-        return empty;
       }
 
       return {
-        content: [{ type: "text", text: formatAnswerBody(response, provider.label) }],
+        content: [{ type: "text", text: formatAnswerBody(response, definition.label) }],
         details: {
-          query: params.query,
+          query,
           backend: providerName,
           citationCount: response.citations.length,
           citations: response.citations,
@@ -132,7 +134,7 @@ export function registerWebAnswerTool(pi: ExtensionAPI, session: WebboxSession):
       return renderCallLine(
         theme,
         "WebAnswer",
-        `"${args.query}"`,
+        `"${typeof args.query === "string" ? args.query : ""}"`,
         args.provider ? ` via ${args.provider}` : "",
       );
     },
@@ -140,7 +142,7 @@ export function registerWebAnswerTool(pi: ExtensionAPI, session: WebboxSession):
     renderResult(result, { isPartial }, theme, context) {
       if (isPartial) return renderPartialLine(theme, "Asking...");
       if (context.isError) return renderErrorLine(result, theme);
-      const details = result.details as AnswerDetails | undefined;
+      const details = isAnswerDetails(result.details) ? result.details : undefined;
       const count = details?.citationCount ?? 0;
       const text = withBackend(theme, theme.fg("success", "✓ Answered"), details?.backend);
       return new Text(

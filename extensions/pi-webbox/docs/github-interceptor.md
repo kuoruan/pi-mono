@@ -1,6 +1,6 @@
 # GitHub URL interceptor
 
-An opt-in URL interceptor that makes `web_fetch` return real repository content for github.com URLs — a file tree, a directory listing, a file's text, or an issue/pull request overview — via `gh` or `git`, instead of the rendered HTML page.
+An opt-in URL interceptor that makes `web_fetch` return repository content for github.com URLs — a file tree, a directory listing, a file's text, or an issue/pull request overview — through `gh` or `git` instead of the rendered HTML page.
 
 It is off by default: nothing below happens until you enable it.
 
@@ -17,16 +17,16 @@ The opt-in resolves in tiers: the user config file always wins over the programm
 // or per-consumer at registration time (user config still wins)
 import { registerWebTools } from "pi-webbox";
 
-registerWebTools(pi, { interceptors: { github: true } });
+await registerWebTools(pi, { interceptors: { github: true } });
 ```
 
 Resolution, in order:
 
 1. `interceptors.github` in the config file — `false` turns it off, `true` turns it on, an object turns it on unless it contains `"enabled": false`.
-2. `registerWebTools(pi, { interceptors: { github: true } })`, for an embedder that cannot write the file.
+2. `await registerWebTools(pi, { interceptors: { github: true } })`, for an embedder that cannot write the file.
 3. Otherwise off.
 
-`/webbox status` prints the current state under `URL interceptors:` — either `github: disabled` with the config snippets that toggle it, or `github: enabled` with the masked `GITHUB_TOKEN`, `maxRepoSizeMB`, and `clonePath`.
+`/webbox status` prints the current state under `URL interceptors:` — either `github: disabled` with the config snippets that toggle it, or `github: enabled` with the masked `GITHUB_TOKEN`, `maxRepoSize`, `cloneTimeout`, and `clonePath`.
 
 ## Options
 
@@ -36,24 +36,26 @@ Replace the boolean shorthand with an object to tune the defaults. The object fo
 {
   "interceptors": {
     "github": {
-      "maxRepoSizeMB": 1000,
-      "cloneTimeoutSeconds": 90,
+      "maxRepoSize": "1000MB",
+      "cloneTimeout": "90s",
       "clonePath": "/Users/me/.cache/pi-github-repos"
     }
   }
 }
 ```
 
-| Field                 | Default                                                         | Purpose                                                                                                                                         |
-| --------------------- | --------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
-| `enabled`             | `false` at the top level, `true` implied inside the object form | Master switch                                                                                                                                   |
-| `maxRepoSizeMB`       | `350`                                                           | Repos larger than this skip the clone and use the API view                                                                                      |
-| `cloneTimeoutSeconds` | `30`                                                            | Kill the clone process after this many seconds                                                                                                  |
-| `clonePath`           | `$TMPDIR/pi-github-repos`                                       | Where shallow clones land. Each clone gets its own opaque work directory (`clone-*`); only directories the interceptor created are ever removed |
+| Field          | Default                                                         | Purpose                                                                                                                                         |
+| -------------- | --------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| `enabled`      | `false` at the top level, `true` implied inside the object form | Master switch                                                                                                                                   |
+| `maxRepoSize`  | `350MB`                                                         | Repos larger than this skip the clone and use the API view. Must include a unit such as `350MB`; bare numbers are rejected                      |
+| `cloneTimeout` | `30s`                                                           | Kill the clone process after this duration. Must include a unit such as `30s`                                                                   |
+| `clonePath`    | `$TMPDIR/pi-github-repos`                                       | Where shallow clones land. Each clone gets its own opaque work directory (`clone-*`); only directories the interceptor created are ever removed |
+
+The older `maxRepoSizeMB` and `cloneTimeoutSeconds` keys are no longer read: they are ignored and the defaults apply.
 
 ## Which URLs it handles
 
-Only `github.com` and `www.github.com` hosts, and only code-shaped paths:
+Only `github.com` and `www.github.com` hosts, and only these URL paths:
 
 | URL shape                       | Type  | What `web_fetch` returns                              |
 | ------------------------------- | ----- | ----------------------------------------------------- |
@@ -73,7 +75,7 @@ Binary files are reported by extension and size rather than dumped, and a path t
 
 1. **Cache hit** — a repo already cloned this session is reused. The cache key is `owner/repo@ref`, or bare `owner/repo` when the URL pins no ref. A clone that failed is evicted from the cache rather than remembered.
 2. **SHA-pinned URLs** — a 40-hex ref skips cloning and uses the `gh api` view, with a note explaining why.
-3. **Oversized repos** — when `gh` can report the repo size and it exceeds `maxRepoSizeMB`, the API view is used instead, with a note stating the repo size and the threshold. Raise `maxRepoSizeMB` if you want the clone.
+3. **Oversized repos** — when `gh` can report the repo size and it exceeds `maxRepoSize`, the API view is used instead, with a note stating the repo size and the threshold. Raise `maxRepoSize` if you want the clone.
 4. **Shallow clone** — otherwise `--depth 1 --single-branch` into `clonePath`. A failed clone falls back to the API view.
 
 ## `gh` and `git`
@@ -92,4 +94,4 @@ This is the only part of the package that shells out to an external binary.
 
 ## Security
 
-The `web_fetch` host guard still runs **first**, so a URL with a private or loopback host cannot bypass it by wearing a github.com-shaped path. See [tool internals](dev/tool-internals.md#host-guard).
+The `web_fetch` host guard still runs **first**, so a URL with a private or loopback host cannot bypass it with a github.com-shaped path. See [tool internals](dev/tool-internals.md#host-guard).
