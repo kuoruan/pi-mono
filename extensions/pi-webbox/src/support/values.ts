@@ -1,6 +1,6 @@
 /**
  * Values the user supplies from outside the code: an environment variable, an
- * entry in the config file. Both are read with the same suspicion — a blank
+ * entry in the config file. Each is read with the same suspicion — a blank
  * value is not set, and a map is read only through its own keys, so a provider
  * may be named `constructor` without picking up something inherited from
  * `Object.prototype`.

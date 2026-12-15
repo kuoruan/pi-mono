@@ -31,7 +31,8 @@ interface HeaderEntries {
 }
 
 /**
- * Turns a config's `headers.<provider>` into the two maps a provider uses.
+ * Turns a config's `headers.<provider>` into the `api` and `target` maps a
+ * provider uses.
  *
  * @param config - The parsed config.
  * @param providerName - The provider whose entry to read.
@@ -57,7 +58,7 @@ export function resolveProviderHeaders(
     }
     const entries = splitEntries(values);
     invalid += entries.invalid;
-    // Two spellings of one origin are one entry: keep both sets of headers.
+    // Spellings of one origin are one entry: keep every set of headers.
     if (entries.kept.length > 0)
       target[origin] = { ...target[origin], ...Object.fromEntries(entries.kept) };
   }
@@ -67,7 +68,7 @@ export function resolveProviderHeaders(
 
 /**
  * Whether anything usable was configured, so a caller can leave the field off
- * instead of handing out two empty maps.
+ * instead of handing out empty maps.
  *
  * @param headers - The provider's resolved headers.
  * @returns Whether either map has an entry.

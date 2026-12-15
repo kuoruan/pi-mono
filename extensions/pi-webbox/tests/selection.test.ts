@@ -847,7 +847,7 @@ describe("instantiateProvider", () => {
 
   it("rejects a bogus bound name when the tool resolves", () => {
     expect(() => instantiateProvider(catalog, {}, { tool: "search", bound: "bogus" })).toThrow(
-      /Unknown search provider: "bogus"/,
+      /Unknown provider: "bogus"/,
     );
   });
 
@@ -1064,7 +1064,7 @@ describe("providerStatus", () => {
     expect(providers.find((row) => row.name === "ollama")?.baseUrls).toEqual([
       { value: { value: "http://ollama.test", source: "env", envVar: "OLLAMA_HOST" } },
     ]);
-    // Jina splits its URLs, so its one declared URL names the capability.
+    // Jina splits its URLs by capability, so each baseUrl entry names the capability it serves.
     expect(providers.find((row) => row.name === "jina")?.baseUrls).toEqual([
       { tool: "search", value: { value: JINA_DEFAULT_SEARCH_URL, source: "default" } },
       { tool: "fetch", value: { value: JINA_DEFAULT_READER_URL, source: "default" } },

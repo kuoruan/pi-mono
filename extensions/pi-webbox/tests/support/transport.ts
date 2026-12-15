@@ -1,5 +1,5 @@
 /**
- * The two network ports, stubbed for suites that test how fetches are sequenced
+ * The network ports, stubbed for suites that test how fetches are sequenced
  * (interceptors, dispatch, redirects, rendering) rather than the socket itself.
  *
  * A suite builds the fetcher it needs and hands it in — no module mocking:

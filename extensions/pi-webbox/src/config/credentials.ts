@@ -119,7 +119,7 @@ export interface ResolvedConnection {
 }
 
 /**
- * Resolves both declared fields for one provider and one scope, once.
+ * Resolves every declared field for one provider and one scope, once.
  * Every consumer that needs more than one of them — the adapter, readiness,
  * `/webbox status` — reads this snapshot instead of re-resolving, so they cannot
  * disagree.

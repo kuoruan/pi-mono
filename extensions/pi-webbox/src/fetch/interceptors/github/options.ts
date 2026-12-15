@@ -1,5 +1,5 @@
 /**
- * GitHub interceptor options: the defaults, the two-tier opt-in resolution, and
+ * GitHub interceptor options: the defaults, the tiered opt-in resolution, and
  * the read of the user's stanza from the canonical pi-webbox config.
  */
 
@@ -30,7 +30,7 @@ export const DEFAULTS: ResolvedGitHubOptions = {
 };
 
 /**
- * Resolves the interceptor's options from the two opt-in tiers.
+ * Resolves the interceptor's options from the opt-in tiers.
  *
  * User config wins over the consumer's programmatic default. Object form
  * implies opt-in; `enabled: false` inside an object is redundant but accepted.

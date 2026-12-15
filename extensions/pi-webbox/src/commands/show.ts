@@ -60,7 +60,7 @@ function describeValue(resolved: ResolvedValue, mask: boolean): string {
 
 /**
  * Describes a provider's configured request headers by count, never by value:
- * a header is often a credential, and `/webbox status` is the unsafe place to
+ * a header is often a credential, and `/webbox status` is not the place to
  * learn one.
  *
  * @param config - The config as loaded from disk.
@@ -83,8 +83,8 @@ function describeHeaders(config: WebToolsConfig, providerName: string): string |
 }
 
 /**
- * Says when one half of the configured headers will never be sent: both are
- * accepted for every provider, so the report says which half that provider's
+ * Says when one half of the configured headers will never be sent: either map
+ * is accepted for every provider, so the report says which half that provider's
  * requests can carry. A built-in's `api` requests reach its own endpoint, except
  * for `http`, which has none. Page fetches go through the page pipeline, which
  * only `http` uses — every other built-in fetches through its own API.

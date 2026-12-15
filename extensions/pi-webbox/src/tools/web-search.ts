@@ -65,8 +65,8 @@ function buildEmptyResultsEnvelope(
  * with no search binding — a disabled or invalid slot — registers no tool.
  *
  * The binding is read here, not taken as a parameter: the provider enum below is
- * baked into the registered schema, and the call reads the same field, so the
- * two cannot disagree however often a save moves it.
+ * baked into the registered schema, and the call reads the same field, so schema
+ * and call cannot disagree however often a save moves it.
  *
  * @param pi - The host API to register into.
  * @param session - This load's session: the catalog, the chain, the binding.
@@ -150,8 +150,8 @@ export function registerWebSearchTool(pi: ExtensionAPI, session: WebboxSession):
       if (context.isError) return renderErrorLine(result, theme);
       const details = result.details as SearchDetails | undefined;
       const count = details?.resultCount ?? 0;
-      // The provider that answered, which is only the requested one when the
-      // model named it — the result is the first place the real one is known.
+      // The provider that actually answered: the named per-call provider when
+      // the model passed one, otherwise the bound provider.
       let text = withBackend(
         theme,
         theme.fg("success", `✓ ${count} result${count !== 1 ? "s" : ""}`),
@@ -167,7 +167,7 @@ export function registerWebSearchTool(pi: ExtensionAPI, session: WebboxSession):
 
 function renderSearchResultsPreview(results: SearchResult[], theme: Theme): string {
   let text = "";
-  // Every result the provider returned, which `max_results` already caps at ten:
+  // Every result the provider returned, which `max_results` already caps:
   // a title alone cannot tell two same-named pages apart, so each row carries
   // its host too. Nothing here is an omission the model does not already have.
   for (const r of results) {

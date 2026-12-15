@@ -6,7 +6,7 @@ It is off by default: nothing below happens until you enable it.
 
 ## Enabling it
 
-Two tiers. The user config file always wins over the programmatic default, and a literal `false` at the config tier turns it off regardless of what a consumer passed.
+The opt-in resolves in tiers: the user config file always wins over the programmatic default, and a literal `false` at the config tier turns it off regardless of what a consumer passed.
 
 ```json
 // config file — end-user opt-in
@@ -26,7 +26,7 @@ Resolution, in order:
 2. `registerWebTools(pi, { interceptors: { github: true } })`, for an embedder that cannot write the file.
 3. Otherwise off.
 
-`/webbox status` prints the current state under `URL interceptors:` — either `github: disabled` with the two config snippets that toggle it, or `github: enabled` with the masked `GITHUB_TOKEN`, `maxRepoSizeMB`, and `clonePath`.
+`/webbox status` prints the current state under `URL interceptors:` — either `github: disabled` with the config snippets that toggle it, or `github: enabled` with the masked `GITHUB_TOKEN`, `maxRepoSizeMB`, and `clonePath`.
 
 ## Options
 

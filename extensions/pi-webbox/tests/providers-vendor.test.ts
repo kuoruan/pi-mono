@@ -1,6 +1,6 @@
 /**
  * The one rule every search adapter shares: a vendor row becomes a result whose
- * three fields are strings. The interesting cases are what a vendor omits or
+ * fields are strings. The interesting cases are what a vendor omits or
  * nulls — each becomes an empty string, never `undefined` or the literal
  * `"null"`.
  */

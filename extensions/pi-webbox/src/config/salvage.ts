@@ -31,7 +31,7 @@ function errorPathKeys(instancePath: string): string[] {
 /**
  * Deletes the value the keys name, and nothing more.
  *
- * Two shapes need care. A path that descends into an array widens to the array's
+ * Some shapes need care. A path that descends into an array widens to the array's
  * field, because deleting one element leaves a sparse hole that still fails
  * validation. And a key containing `/` arrives split (Typebox does not escape
  * it), so when the next single segment is absent the rest of the path is tried

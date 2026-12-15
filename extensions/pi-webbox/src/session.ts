@@ -6,7 +6,7 @@
  * set than the session has. The session records what was actually applied, and
  * the tools and their schema read the binding from here. A save that keeps the
  * tool set updates it in place; a save that changes the set does not, and
- * `/webbox status` prints both.
+ * `/webbox status` prints the applied and pending state.
  */
 
 import type { PageFetcher, ProviderCatalog, ProviderTool } from "#src/catalog/types.ts";
@@ -67,10 +67,10 @@ export interface SessionChange {
 }
 
 /**
- * Compares one load with the slots a config resolves to, keeping the two
- * changes apart: a save that only moves a binding applies now, and one that
- * changes the tool set does not. Both commands report from this, so the rule
- * lives in one place.
+ * Compares one load with the slots a config resolves to, keeping tool-set
+ * changes and binding changes apart: a save that only moves a binding applies now, and one that
+ * changes the tool set does not. The overview, `/webbox status` and the
+ * `/webbox` save path all report from this, so the rule lives in one place.
  *
  * @param session - The load in effect.
  * @param next - The slots the config on disk resolves to.

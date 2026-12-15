@@ -13,7 +13,7 @@ import type {
 import { BaseUrlProvider, toSearchResults } from "#src/providers/vendor.ts";
 import { emptyContentError, readApiJson } from "#src/support/http.ts";
 
-// The platform is served from two hosts with the same paths: `api.z.ai` is
+// The platform is served from regional hosts with the same paths: `api.z.ai` is
 // the default, `open.bigmodel.cn` serves the mainland.
 export const ZAI_DEFAULT_URL = "https://api.z.ai";
 const ZAI_API_PATH = "/api/paas/v4";
@@ -72,7 +72,7 @@ function normalizeZaiResults(rows: ZaiRow[]): SearchResult[] {
 }
 
 /**
- * Z.AI's Web Search for results and its Web Reader for one page's body. Both
+ * Z.AI's Web Search for results and its Web Reader for one page's body. Each
  * are plain JSON endpoints on the same host and key.
  */
 export class ZaiProvider extends BaseUrlProvider implements FullProvider {

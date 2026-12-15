@@ -1,5 +1,5 @@
 /**
- * `/webbox`: the interactive command, its two-slot picker and its `status`
+ * `/webbox`: the interactive command, its slot picker and its `status`
  * report.
  *
  * Registration and tool behaviour live in `index.test.ts`; search adapters in
@@ -148,7 +148,7 @@ describe("/webbox command", () => {
     expect(message).toContain("brave: search — missing API key (BRAVE_SEARCH_API_KEY)");
     expect(message).toContain("tavily: search, fetch");
     expect(message).toContain("http: fetch");
-    // Answer providers are listed on the same footing as the other two.
+    // Answer providers are listed on the same footing as the other slots.
     expect(message).toContain("grok: answer — missing API key (XAI_API_KEY)");
     expect(message).toContain("gemini: answer — missing API key (GEMINI_API_KEY)");
     // A list of names and requirements, never a credential.
@@ -201,7 +201,7 @@ describe("/webbox command", () => {
     expect(await items("status ")).toBeNull();
     expect(await items("status second")).toBeNull();
     expect((await items("status"))?.[0]?.description).toBe(
-      "full report: sources, credentials, modules, interceptors",
+      "full report: slots, credentials, proxy, modules, interceptors",
     );
   });
 
@@ -232,7 +232,7 @@ describe("/webbox command", () => {
   });
 
   it("asks one question per declared field, not per slot", async () => {
-    // Tavily declares only a key and can serve both slots, so two Tavily picks
+    // Tavily declares only a key and can serve search and fetch, so repeated Tavily picks
     // still ask once; Ollama declares a URL and a key and can serve both, so it
     // asks twice.
     for (const [provider, expected] of [
@@ -491,7 +491,7 @@ describe("/webbox command", () => {
     expect(labelsOf(ctx)).toContain("SearXNG (no valid base URL)");
   });
 
-  it("defaults to duckduckgo-first when no provider is configured", async () => {
+  it("puts DuckDuckGo first when no provider is configured", async () => {
     const { captured } = registerAndCapture();
     const ctx = createMockCtx({ hasUI: true });
     selectMock(ctx).mockResolvedValueOnce(undefined);
@@ -615,7 +615,7 @@ describe("/webbox command", () => {
 
     process.env.XAI_API_KEY = "xai-key";
     const ctx = createMockCtx({ hasUI: true });
-    // The two older slots keep their config; only the answer slot moves.
+    // The existing slots keep their config; only the answer slot moves.
     answerSelects(ctx, "Brave", "Built-in HTTP", "Grok");
     inputMock(ctx).mockResolvedValue("xai-key");
     await captured.commands.get("webbox")?.handler("config", ctx as never);
@@ -1292,7 +1292,7 @@ describe("/webbox command — user modules", () => {
     const { captured } = registerAndCapture();
     const ctx = createMockCtx({ hasUI: true });
     // Both halves are required with no default, and the module is used for both
-    // slots, so the report has two requirements to tell apart.
+    // slots, so the report has separate requirements to tell apart.
     answerSelects(ctx, "Local", "Local", "None (disables web_answer)");
     // Empty answers keep nothing, so both halves stay unset.
     inputMock(ctx).mockResolvedValue("");
@@ -1335,7 +1335,7 @@ describe("/webbox command — user modules", () => {
   it("does not prompt for a split provider's URL outside the chosen slot", async () => {
     const { captured } = registerAndCapture();
     const ctx = createMockCtx({ hasUI: true });
-    // Jina declares two URLs; the search slot is the only one choosing it, so
+    // Jina declares separate URLs; the search slot is the only one choosing it, so
     // the reader is never asked for.
     answerSelects(ctx, "Jina", "None (disables web_fetch)", "None (disables web_answer)");
     inputMock(ctx)

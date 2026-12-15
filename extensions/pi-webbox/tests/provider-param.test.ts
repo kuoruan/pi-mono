@@ -1,5 +1,5 @@
 /**
- * The `provider` parameter all three tools share: when it exists at all, what
+ * The `provider` parameter the tools share: when it exists at all, what
  * it offers, and what its description promises.
  */
 

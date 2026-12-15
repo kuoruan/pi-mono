@@ -29,8 +29,8 @@ export const MAX_INLINE_FILE_CHARS = 100_000;
 const MAX_README_CHARS = 8192;
 
 /**
- * A cap as a note spells it ("100K"), so a note cannot quote a limit the code
- * no longer applies.
+ * A cap as a note spells it ("100K"), rounded to the nearest thousand. The note
+ * is therefore an approximation, not an exact character count.
  *
  * @param chars - The cap in characters.
  * @returns The short form, rounded to the nearest thousand.
@@ -49,7 +49,7 @@ const EXPLORE_HINT = "Use `read` and `bash` tools at the path above to explore f
  * Keeps an inlined file to `MAX_INLINE_FILE_CHARS`, naming where the rest is
  * when the caller knows. One cap, one note: the clone route can point at the
  * file on disk, the API route has no path to offer, and that is the only
- * difference between the two messages.
+ * difference between the messages.
  *
  * @param content - The file text.
  * @param fullPath - The path a reader can open, when the route has one.
@@ -65,7 +65,7 @@ export function truncateInlineFile(content: string, fullPath?: string): string {
 
 /**
  * Keeps the first `limit` characters and appends a note saying what was cut —
- * the one rule behind both truncations here, so they cannot word "truncated"
+ * the one rule behind the truncations here, so they cannot word "truncated"
  * differently.
  *
  * @param content - The text to keep.

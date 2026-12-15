@@ -82,7 +82,7 @@ describe("registerWebTools — registration", () => {
 
   it("registers only the tools whose slots are enabled", () => {
     // Only an explicit `null` disables a slot; an omitted field takes its
-    // default, so these two configs still register both tools.
+    // default, so these configs still register the default tools.
     writeConfig({ provider: { fetch: "exa" } });
     expect([...registerAndCapture().captured.tools.keys()]).toEqual(["web_search", "web_fetch"]);
 
@@ -358,13 +358,14 @@ describe("web_fetch.execute — URL validation", () => {
       captured.tools
         .get("web_fetch")
         ?.execute?.("tc", { url }, undefined as never, undefined as never, createMockCtx()),
-    ).rejects.toThrow(/private\/loopback/);
+    ).rejects.toThrow(/non-public/);
   });
 
-  // The previous it.each runs against the default provider (duckduckgo). SearXNG is
-  // structurally interesting because its baseUrl is allowed to point at
-  // loopback (self-hosted) — that exemption must NOT leak to web_fetch, which
-  // retrieves arbitrary URLs returned by search. The guard sits in
+  // The previous it.each covers web_search, whose default provider is
+  // DuckDuckGo; this web_fetch guard runs before any provider is resolved.
+  // SearXNG is structurally interesting because its baseUrl is allowed to point
+  // at loopback (self-hosted) — that exemption must NOT leak to web_fetch,
+  // which retrieves arbitrary URLs returned by search. The guard sits in
   // parseAndAssertHttpUrl *before* the provider is consulted, so it should
   // still fire when the active provider is searxng.
   it("refuses private/loopback host when active provider is searxng", async () => {
@@ -380,7 +381,7 @@ describe("web_fetch.execute — URL validation", () => {
           undefined as never,
           createMockCtx(),
         ),
-    ).rejects.toThrow(/private\/loopback/);
+    ).rejects.toThrow(/non-public/);
   });
 });
 
@@ -592,9 +593,9 @@ describe("web_fetch.execute — happy path", () => {
 
 // Extraction providers — those with native fetch endpoints. Each entry drives
 // the per-provider error-path assertions below: no-key throw + labeled non-2xx.
-// Search-only providers (Brave, Serper, SearXNG) have no fetch() of their own
-// after the role split; their fallback path is asserted once in the
-// "search-only providers hand the URL to the http provider" block.
+// Search-only providers (Brave, DuckDuckGo, Perplexity, SearXNG, MiniMax) have
+// no fetch() of their own; their fallback path is asserted once in the
+// "$provider hands the URL to the page fetcher" block.
 const FETCH_ERROR_MATRIX: ReadonlyArray<{
   provider: string;
   envVar: string;
@@ -696,9 +697,8 @@ describe.each(FETCH_ERROR_MATRIX)(
   },
 );
 
-// Brave and Perplexity are SearchProvider-only after the role split (a longer
-// list lives with the matrix above): the orchestrator falls through to the page
-// fetcher. The dispatch is provider-agnostic — one assertion per behavior
+// Brave and Perplexity are search-only; the orchestrator falls through to the
+// page fetcher. The dispatch is provider-agnostic — one assertion per behavior
 // is enough.
 describe.each([
   { provider: "brave", envVar: "BRAVE_SEARCH_API_KEY" },
@@ -742,7 +742,7 @@ describe.each([
 });
 
 describe("web_fetch.execute — provider fetch", () => {
-  it("brave fetch strips HTML and extracts title", async () => {
+  it("brave falls back to the page fetcher and strips HTML / extracts title", async () => {
     process.env.BRAVE_SEARCH_API_KEY = "k";
     writeConfig({ provider: "brave" });
     respondWith(
@@ -765,7 +765,7 @@ describe("web_fetch.execute — provider fetch", () => {
     expect(r?.content[0]).toMatchObject({ text: expect.stringContaining("Hello") });
   });
 
-  it("brave fetch returns the HTML untouched in raw format", async () => {
+  it("brave fallback returns the HTML untouched in raw format", async () => {
     process.env.BRAVE_SEARCH_API_KEY = "k";
     writeConfig({ provider: "brave" });
     respondWith(
@@ -1256,11 +1256,11 @@ describe("web_fetch.execute — provider fetch", () => {
     });
   });
 
-  // Branch coverage for Brave/Serper fetch(): the ?? "" content-type fallback,
-  // the "" -> undefined contentType collapse, and the undefined contentLength
-  // path when the response omits the header.
+  // Header fallbacks on the built-in page fetcher after a search-only provider
+  // falls back: the ?? "" content-type fallback, the "" -> undefined contentType
+  // collapse, and the undefined contentLength path when the response omits the header.
   describe.each([{ provider: "brave", envVar: "BRAVE_SEARCH_API_KEY" }])(
-    "$provider fetch — header fallbacks",
+    "$provider falls back to the page fetcher — header fallbacks",
     ({ provider, envVar }) => {
       it("returns undefined contentType/contentLength when headers are absent", async () => {
         process.env[envVar] = "k";
@@ -1600,7 +1600,7 @@ describe("web_fetch.execute — github intercept", () => {
           undefined as never,
           createMockCtx(),
         ),
-    ).rejects.toThrow(/private|loopback/i);
+    ).rejects.toThrow(/non-public/i);
   });
 });
 
@@ -1652,11 +1652,11 @@ describe("web_fetch.execute — the fetch slot", () => {
   });
 });
 
-// The order of the three resolution steps inside web_fetch.execute is
+// The order of the resolution steps inside web_fetch.execute is
 // load-bearing and invisible from any single helper: URL guard first, then the
-// active provider is constructed eagerly, and only then does the interceptor
-// chain get a chance to answer. Pinned here so a later refactor cannot reorder
-// them silently.
+// interceptor chain gets a chance to answer, and only when it declines is the
+// active provider resolved and constructed. Pinned here so a later refactor
+// cannot reorder them silently.
 describe("web_fetch.execute — resolution order", () => {
   it("rejects a bad URL before the provider is constructed", async () => {
     // No key is set for the configured provider, so seeing the URL error first

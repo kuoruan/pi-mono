@@ -129,7 +129,7 @@ afterAll(() => {
 });
 
 /**
- * Writes two modules whose fetch output names them.
+ * Writes provider modules whose fetch output names them.
  *
  * @returns The directory they were written to.
  */
@@ -264,7 +264,7 @@ describe("loadProviderModules — jiti", () => {
   it("picks the row the label names when two providers share a display name", async () => {
     const dir = providerModulesDir();
     mkdirSync(dir, { recursive: true });
-    // Two modules with one display name make the rows indistinguishable by
+    // Modules sharing one display name make the rows indistinguishable by
     // label alone, so the picker has to disambiguate them.
     writeFileSync(
       join(dir, "alpha.ts"),

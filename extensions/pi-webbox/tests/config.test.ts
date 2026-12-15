@@ -120,7 +120,7 @@ describe("readConfig — per-field schema salvage", () => {
   it("drops the whole provider key when one slot is wrong-typed", () => {
     // A union with an invalid member makes `/provider` itself an error path, so
     // salvage removes the key rather than one field: a typo means "no scoping",
-    // which registers both tools, never a silently disabled tool.
+    // which registers the default tools, never a silently disabled tool.
     writeRaw(JSON.stringify({ provider: { search: 123, fetch: "exa" }, apiKeys: { exa: "k" } }));
     expect(readConfig()).toEqual({ apiKeys: { exa: "k" } });
   });

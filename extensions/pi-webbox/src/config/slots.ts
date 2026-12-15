@@ -56,7 +56,7 @@ export function isSlotEnabled(slot: SlotResolution): slot is ProviderSlot {
 /**
  * What the `provider` key says for one slot, before anything is resolved.
  *
- * The two shapes carry different promises (ADR 0002): a string is a shared
+ * The shared and per-slot shapes carry different promises (ADR 0002): a string is a shared
  * choice, which the fetch slot may fall back from, while an object answers for
  * exactly this slot. Naming that difference here is what keeps the rest of this
  * module — and every caller — from re-reading the shape itself.

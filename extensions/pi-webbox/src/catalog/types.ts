@@ -81,8 +81,8 @@ export interface ApiKeyDeclaration {
 }
 
 /**
- * The three capabilities a provider can serve. Each has its own slot, its own
- * tool, and its own scope for a declared base URL.
+ * The capabilities a provider can serve. Each has its own slot, its own tool,
+ * and its own scope for a declared base URL.
  */
 export type ProviderTool = "search" | "fetch" | "answer";
 
@@ -200,9 +200,9 @@ export interface AnswerProvider {
 
 export type FullProvider = SearchProvider & FetchProvider;
 
-// What `create` may hand back: a search-only or fetch-only adapter. The caller
-// narrows on the capability it needs (`"fetch" in provider`); a full provider
-// is a `SearchProvider` that also satisfies `FetchProvider`.
+// What `create` may hand back: a search-only, fetch-only or answer-only adapter.
+// The caller narrows on the capability it needs; a full provider is a
+// `SearchProvider` that also satisfies `FetchProvider`.
 export type ProviderAdapter = SearchProvider | FetchProvider | AnswerProvider;
 
 /**
@@ -313,10 +313,10 @@ export interface AnswerCapableProvider extends ProviderModuleMeta {
 }
 
 // The shape a module under `<agent-dir>/webbox/providers/` default-exports. It
-// implements capabilities, not roles: a union rather than one object with three
+// implements capabilities, not roles: a union rather than one object with
 // optional methods, so "at least one capability" is a type error to break, the
-// same rule `validateProviderModule` enforces for JavaScript modules. The other
-// two methods are optional on each variant, so one module can serve several.
+// same rule `validateProviderModule` enforces for JavaScript modules. Other
+// methods are optional on each variant, so one module can serve several.
 export type CustomProvider = SearchCapableProvider | FetchCapableProvider | AnswerCapableProvider;
 
 /**
@@ -370,7 +370,7 @@ export interface ProviderCatalog {
 /**
  * Which requests a provider can run. `answer` is optional because most providers
  * do not answer: absent means "no", so a provider that only searches keeps
- * declaring the same two fields.
+ * declaring the same fields.
  */
 export interface ProviderCapability {
   readonly search: boolean;
@@ -396,9 +396,9 @@ export interface ProviderMeta extends ProviderModuleMeta {
    * Builds the adapter for one call of one capability.
    *
    * `creds.baseUrl` is the endpoint of *that* capability, so the returned
-   * adapter is only ever called for it — a provider whose two capabilities use
-   * different hosts is built twice, once per tool. Nothing may cache one
-   * instance and call both methods on it.
+   * adapter is only ever called for it. A provider whose capabilities use
+   * different hosts is built once per capability used, and nothing may cache
+   * one instance and call another capability's method on it.
    *
    * @param creds - The API key and base URL resolved for this provider, for the
    *   capability being built.

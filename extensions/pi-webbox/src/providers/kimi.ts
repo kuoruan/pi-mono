@@ -13,7 +13,7 @@ import type {
 import { BaseUrlProvider, toSearchResults } from "#src/providers/vendor.ts";
 import { emptyContentError, readApiJson } from "#src/support/http.ts";
 
-// The platform is served from two regional hosts with identical endpoint
+// The platform is served from regional hosts with identical endpoint
 // paths: `.ai` is the default, `.cn` serves the mainland.
 export const KIMI_DEFAULT_URL = "https://api.moonshot.ai";
 const KIMI_API_KEY_ENV_VAR = "MOONSHOT_API_KEY";

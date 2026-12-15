@@ -1,11 +1,11 @@
 /**
  * Instantiating a provider: the adapter for the provider a call resolved to,
- * the per-call `provider` override `web_search` offers, and the readiness gate
- * that runs before the adapter does.
+ * the per-call `provider` parameter the tools offer, and the readiness
+ * gate that runs before the adapter does.
  *
  * The name a call uses comes from the caller's binding (see `#src/session.ts`),
- * never from re-reading the file; an override targets another provider for that
- * one call without touching persisted state.
+ * never from re-reading the file; a per-call provider targets another provider
+ * for that one call without touching persisted state.
  */
 
 import { buildProvider, findProvider, providerNamesFor } from "#src/catalog/registry.ts";
@@ -30,7 +30,7 @@ import {
 import type { WebToolsConfig } from "./schema.ts";
 import type { ActiveProvider } from "./slots.ts";
 
-/** The names advertised to the model, plus the provider `search` resolves to. */
+/** The names advertised to the model, plus the provider the tool resolves to. */
 export interface VisibleProviderNames {
   active: ActiveProvider;
   names: string[];
@@ -45,7 +45,7 @@ export interface VisibleProviderNames {
  * @param config - The parsed config.
  * @param active - The provider the calling tool is bound to in this session; the
  *   caller passes the binding, so the enum can never disagree with the call.
- * @param tool - The capability the override has to serve.
+ * @param tool - The capability the per-call provider has to serve.
  * @returns The active provider and the names to advertise.
  */
 export function getVisibleProviderNames(
@@ -103,7 +103,7 @@ export interface InstantiateOptions<T extends ProviderTool = ProviderTool> {
   tool: T;
   /** The provider this tool was registered with. */
   bound?: string;
-  /** The per-call `provider` override, on any of the three tools. */
+  /** The per-call `provider` parameter, on any tool. */
   override?: string;
   /** The page fetcher this load lends a provider that fetches pages. */
   pageFetcher?: PageFetcher;
@@ -111,8 +111,8 @@ export interface InstantiateOptions<T extends ProviderTool = ProviderTool> {
 
 /**
  * Builds the adapter for a tool, for the provider its caller bound to it.
- * `override` targets another provider for one search call without touching
- * persisted state.
+ * `override` targets another provider for one call without touching persisted
+ * state.
  *
  * Credentials are always read under the chosen name, a missing declared
  * requirement fails here (before the adapter runs, so the message names the
@@ -193,7 +193,8 @@ export function instantiateProvider(
     },
     {
       pageFetcher,
-      // The provider's own endpoint, not the pages it reads: the two paths can
+      // The provider's own endpoint, not the pages it reads: the `api` and
+      // `fetch` paths can
       // leave through different proxies.
       proxy: proxySettingsFor(config).api,
     },

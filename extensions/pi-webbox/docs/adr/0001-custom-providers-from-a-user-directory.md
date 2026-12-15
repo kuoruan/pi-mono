@@ -1,4 +1,4 @@
-# 1. User-authored providers load from a directory of modules
+# User-authored providers load from a directory of modules
 
 ## Status
 
@@ -33,8 +33,8 @@ A module whose `name` is already taken — by a built-in or by an earlier file �
 ## Consequences
 
 - Provider modules are trusted code with full Node privileges, in the user's own agent directory. The docs say so rather than sandboxing it; the directory sits outside Pi's extension-discovery scan, so nothing there runs except through this loader.
-- The module contract is public API: the package root exports `defineProvider` and the types a module is written in — `CustomProvider`, `CustomSearchContext`, `CustomFetchContext`, `CustomAnswerContext`, `SearchContext`, `FetchContext`, `SearchResponse`, `SearchResult`, `FetchResponse`, `FetchFormat`, `FetchPageOptions`, `AnswerCitation`, `AnswerResponse`, `AnswerContext`, `ProviderCredentials`, `ProviderHeaders` and `ProviderConnection`. The same entry exports what an embedder registers the package with (`registerWebTools`, `RegisterOptions`) and the transports those options accept; `tests/public-api.test.ts` pins both lists.
+- The module contract is public API: the package root exports `defineProvider` and the types a module is written in — `CustomProvider`, `CustomSearchContext`, `CustomFetchContext`, `CustomAnswerContext`, `SearchContext`, `FetchContext`, `SearchResponse`, `SearchResult`, `FetchResponse`, `FetchFormat`, `FetchPageOptions`, `AnswerCitation`, `AnswerResponse`, `AnswerContext`, `ProviderCredentials`, `ProviderHeaders` and `ProviderConnection`. The same entry exports what an embedder registers the package with (`registerWebTools`, `RegisterOptions`) and the transports those options accept; `tests/public-api.test.ts` pins these exports.
 - Edits take effect at the next load. The messages and docs promise a restart and nothing else.
-- The loader adds a second source of providers, so every selection surface merges both without a second precedence rule.
+- The loader adds another source of providers, so every selection surface merges the sources without another precedence rule.
 - A reserved name keeps the config file honest: `provider: "brave"` always means the built-in, so changing which implementation runs means writing a different name there.
-- The catalog is a value returned by the load, not module-level state: the extension factory builds one and passes it to the tools, the picker and `/webbox status`. Two loads in one process cannot read each other's providers, so a module edited between loads takes effect for the new one alone.
+- The catalog is a value returned by the load, not module-level state: the extension factory builds one and passes it to the tools, the picker and `/webbox status`. Loads in one process cannot read each other's providers, so a module edited between loads takes effect for the new load alone.

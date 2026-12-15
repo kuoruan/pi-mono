@@ -49,7 +49,7 @@ describe("the page path under a proxy", () => {
     });
 
     await expect(fetcher.fetch("http://127.0.0.1:9/", "text")).rejects.toThrow(
-      "Refusing to fetch private/loopback address: 127.0.0.1",
+      "Refusing to fetch non-public address: 127.0.0.1",
     );
     expect(proxy.seen).toEqual([]);
   });

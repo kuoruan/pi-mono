@@ -1,9 +1,9 @@
 /**
- * The parts of the three tool rows that are one rule rather than three: the call
- * header, the in-flight line, the failure line, and the backend suffix.
+ * The shared parts of the tool rows: the call header, the in-flight line, the
+ * failure line, and the backend suffix.
  *
  * Each tool keeps its own success line and its own expanded preview — that is
- * where the three genuinely differ — so nothing here tries to be a generic row
+ * where the tools genuinely differ — so nothing here tries to be a generic row
  * builder.
  */
 

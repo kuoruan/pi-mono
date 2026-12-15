@@ -1,10 +1,10 @@
 /**
  * The interceptor chain's one decision: which interceptors are active.
  *
- * `/webbox`-side opt-in is a two-tier resolution (user config beats the
+ * `/webbox`-side opt-in resolves in tiers (user config beats the
  * programmatic default), and the only honest way to test it is to ask the
  * builder what it produced — asserting "the provider answered" cannot tell an
- * enabled chain that fell through from a chain that was never built. The two
+ * enabled chain that fell through from a chain that was never built. The
  * tool-level tests at the bottom cover the one thing the builder cannot: that
  * the registered `web_fetch` actually uses whatever the builder returned.
  */

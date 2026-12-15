@@ -33,16 +33,16 @@ The default export is the provider; a CommonJS `module.exports = { … }` counts
 
 ## The contract
 
-| Field                         | Required       | Meaning                                                            |
-| ----------------------------- | -------------- | ------------------------------------------------------------------ |
-| `name`                        | yes            | The name config and the `web_search` `provider` parameter refer to |
-| `label`                       | yes            | What `/webbox` and `/webbox status` print                          |
-| `connection`                  | no             | What this provider needs, and where it may come from — see below   |
-| `search(query, context)`      | at least one   | Returns `{ results: [{ title, url, snippet }] }`                   |
-| `fetch(url, format, context)` | of these three | Returns `{ text, title?, contentType?, contentLength? }`           |
-| `answer(query, context)`      |                | Returns `{ answer, citations: [{ url, title? }] }`                 |
+| Field                         | Required   | Meaning                                                            |
+| ----------------------------- | ---------- | ------------------------------------------------------------------ |
+| `name`                        | yes        | The name config and the `web_search` `provider` parameter refer to |
+| `label`                       | yes        | What `/webbox` and `/webbox status` print                          |
+| `connection`                  | no         | What this provider needs, and where it may come from — see below   |
+| `search(query, context)`      | any method | Returns `{ results: [{ title, url, snippet }] }`                   |
+| `fetch(url, format, context)` | any method | Returns `{ text, title?, contentType?, contentLength? }`           |
+| `answer(query, context)`      | any method | Returns `{ answer, citations: [{ url, title? }] }`                 |
 
-Which slots your module can fill follows from which methods it implements: a `search` provider is offered for the search slot, a `fetch` provider for the fetch slot, an `answer` provider for the answer slot, and implementing several makes it a candidate for each.
+A module that implements none of the methods is rejected. Which slots your module can fill follows from which methods it implements: a `search` provider is offered for the search slot, a `fetch` provider for the fetch slot, an `answer` provider for the answer slot, and implementing several makes it a candidate for each.
 
 Each method takes the call's subject first — the query, or the URL and the `format` the model asked for — and one context object last:
 
@@ -52,7 +52,7 @@ fetch(url, format, { signal, creds, fetchPage }): Promise<FetchResponse>
 answer(query, { signal, creds }): Promise<AnswerResponse>
 ```
 
-`creds` is `{ apiKey?, baseUrl?, headers? }`, resolved for the capability being built: a call builds your adapter once, for one tool, so `baseUrl` is that tool's endpoint even when you declared a separate one for the other. Both are resolved for that call through the same rules the built-in providers use: the environment variables you declare, then `apiKeys.<name>` / `baseUrls.<name>` in the config file, then a declared default. Your module never reads the config file or the environment itself — that is how `/webbox status` and the tools stay in agreement.
+`creds` is `{ apiKey?, baseUrl?, headers? }`, resolved for the capability being built: a call builds your adapter once, for one tool, so `baseUrl` is that tool's endpoint even when you declared a separate one for the other. `apiKey` and `baseUrl` are resolved for that call through the same rules the built-in providers use: the environment variables you declare, then `apiKeys.<name>` / `baseUrls.<name>` in the config file, then a declared default. Your module never reads the config file or the environment itself — that is how `/webbox status` and the tools stay in agreement.
 
 ### Declaring a connection
 
@@ -76,7 +76,7 @@ connection?: {
 The single-object form is the shorthand and the usual one: an empty `creds.baseUrl` means the declaration gave no URL for the tool being built.
 
 - **Absent field means unsupported.** Without `connection.apiKey` your provider is never prompted for a key and never receives one; without `connection.baseUrl` it is never prompted for a URL and `creds.baseUrl` is `undefined`. The same holds per capability: a `baseUrl.fetch` entry leaves search with `undefined`, and it is never prompted for a search URL.
-- **The capability keys pick the form.** A `search`, `fetch` or `answer` key makes it a split declaration; without one it is the shared object, and a missing `required` is reported as exactly that. Declaring both is rejected: `connection.baseUrl must not mix a shared declaration with per-capability ones`.
+- **The capability keys pick the form.** A `search`, `fetch` or `answer` key makes it a split declaration; without one it is the shared object, and a missing `required` is reported as exactly that. Mixing the forms is rejected: `connection.baseUrl must not mix a shared declaration with per-capability ones`.
 - **Split the declaration only when the endpoints are different services.** The per-capability entries are prompted, stored (`baseUrls.<name>.answer`) and reported separately, which is noise for a provider whose endpoints are the same host. `/webbox config` asks for the capabilities the chosen slots use, while `/webbox status` reports every declared one.
 - **`env` is an ordered list.** The first variable holding a non-empty value wins, then the config file, then `default`. Declare several when a vendor renamed its variable; `env` is not a fallback chain in any other sense.
 - **`required: true` is checked before your provider is called**, so a missing key is reported as `Provider "<name>" needs an API key (set KEY_ENV). Run /webbox config to configure it.` instead of an opaque authentication failure.
@@ -106,9 +106,9 @@ async fetch(url, format, { signal, creds }) {
 
 The extension injects no HTTP client of its own: a wrapper would add no policy the module could not apply itself, and would owe a public contract in exchange. Your requests are yours — they are not the path `web_fetch` uses for the model's URLs.
 
-A user can configure request headers for your provider in `config.json`. They arrive as `creds.headers.api` (for your own API calls) and are applied for you to the pages `fetchPage()` fetches; the two sets are kept apart, so a credential of yours never travels to the page. Both are optional: `creds.headers` is absent when nothing is configured. See [configuration.md](../configuration.md#custom-request-headers).
+A user can configure request headers for your provider in `config.json`. The `api` map arrives as `creds.headers.api` for your own API calls, while the `target` map is applied for you to the pages `fetchPage()` fetches. `api` and `target` are kept apart, so a credential of yours never travels to the page. Each map is optional: `creds.headers` is absent when nothing is configured. See [configuration.md](../configuration.md#custom-request-headers).
 
-Two things to keep straight:
+Keep these points in mind:
 
 - The snippet above assumes a declared `connection.baseUrl` (and `apiKey`) that `/webbox` has configured; `creds` only ever carries values you declared.
 - `url` is request _data_ here — the model is asking your service to extract that page. To retrieve the page through this extension's guarded pipeline instead, use `fetchPage()` below.
@@ -145,7 +145,7 @@ Cancellation is always this call's `signal`, so a delegation cannot outlive the 
 
 The search result is checked when your method resolves, before it reaches the tool: `{ results: [...] }` with an array of `{ title, url, snippet }` strings. An empty array is a valid answer — it becomes "No results found". Anything else (a missing `results`, `null`, a wrong type) is a contract error naming your provider and the offending field; the payload is never echoed back. A rejected request is an execution failure and is reported as one — the module's own error message is what surfaces.
 
-Any one of the three methods alone is a legal provider: only `search` is a search provider, only `fetch` a fetch provider, only `answer` an answer provider, and a module may implement any combination. The config must name a provider that has the slot's capability: picking one that does not is a slot error reported by `/webbox status`, and that tool is not registered.
+Any single method alone is a legal provider: only `search` is a search provider, only `fetch` a fetch provider, only `answer` an answer provider, and a module may implement any combination. The config must name a provider that has the slot's capability: picking one that does not is a slot error reported by `/webbox status`, and that tool is not registered.
 
 `search` and `fetch` are called with your provider object as `this`, so a plain object can read its own fields, and a class instance's prototype methods — private fields included — work as written.
 

@@ -3,7 +3,7 @@
  * at all, and whether it is HTML that a `text` or `markdown` format must
  * convert.
  *
- * The page fetcher is the only caller, and both of its decisions read this one
+ * The page fetcher is the only caller, and its decisions read this one
  * result — the gate before a body is read and the dispatch after. A single
  * classifier is what keeps them from disagreeing: a body accepted as text must
  * not then be handed back as raw markup.

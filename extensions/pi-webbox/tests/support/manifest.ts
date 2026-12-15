@@ -43,7 +43,8 @@ export interface ShipManifestResult {
  * pass `import.meta.url` directly — the helper resolves it to the test file's
  * parent directory).
  *
- * Skips: dotfiles/dotdirs, `node_modules`, `docs`, `*.test.ts`, `test-fixtures.ts`.
+ * Skips: dotfiles/dotdirs, `node_modules`, `docs`, `tests`, `*.test.ts`,
+ * `test-fixtures.ts`, `vitest.config.ts`.
  * Does NOT check: asset directories (e.g. `locales/*.json`), `exports` map,
  * `main`/`module` fields.
  *

@@ -55,7 +55,7 @@ interface FastcrwSearchResponse {
   success?: boolean;
   /**
    * The hosted API puts the rows here directly; a self-hosted instance wraps
-   * them as `{ results }`. Both shapes are documented, so both are read.
+   * them as `{ results }`. Either documented result shape is read.
    */
   data?: FastcrwSearchRow[] | { results?: FastcrwSearchRow[] };
   error?: string;

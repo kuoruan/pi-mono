@@ -3,8 +3,8 @@
  * a renderer or a caller reads.
  *
  * The host already declares a tool result; this narrows it instead of restating
- * it, so the three tools cannot drift from what the host hands a renderer — and
- * cannot answer with content the model did not ask for.
+ * it, so the tools cannot drift from what the host hands a renderer and
+ * cannot return a non-text content block.
  */
 
 import type { AgentToolResult } from "@earendil-works/pi-coding-agent";

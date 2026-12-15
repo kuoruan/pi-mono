@@ -16,7 +16,7 @@ export interface Subcommand {
 
 /** In the order the overview lists them: read-only first, the one that writes last. */
 export const SUBCOMMANDS = [
-  { name: "status", description: "full report: sources, credentials, modules, interceptors" },
+  { name: "status", description: "full report: slots, credentials, proxy, modules, interceptors" },
   { name: "config", description: "pick a provider per tool and enter its fields" },
   { name: "providers", description: "every provider, its capabilities and what it needs" },
   { name: "help", description: "these commands, and when a saved change takes effect" },

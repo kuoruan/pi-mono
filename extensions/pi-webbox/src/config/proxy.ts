@@ -1,9 +1,9 @@
 /**
  * The config's `proxy` key, resolved into one setting per path.
  *
- * A string applies to both paths; an object decides them separately and an
- * omitted key means `direct`. Nothing is inherited between the two forms: a
- * missing key is the default, never an echo of the other path's choice.
+ * A string applies to every path; an object decides each path separately and an
+ * omitted key means `direct`. Nothing is inherited between the forms: a missing
+ * key is the default, never an echo of the other path's choice.
  */
 
 import { parseProxySetting, type ProxySetting } from "#src/support/proxy.ts";

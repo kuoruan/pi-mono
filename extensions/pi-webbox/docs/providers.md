@@ -1,6 +1,6 @@
 # Providers
 
-The twenty-four providers `pi-webbox` ships with, what each one needs, and how to choose one per tool.
+The providers `pi-webbox` ships with, what each one needs, and how to choose one per tool.
 
 ## The built-in providers
 
@@ -35,12 +35,26 @@ Each tool has its own provider, and configuring one slot never discards another 
 
 A few names behave differently from the rest:
 
-- **`duckduckgo`** takes no connection at all: it posts the query to DuckDuckGo's keyless HTML endpoint and parses the result rows. It is the default search provider. Because the endpoint is an HTML page rather than a documented API, it can rate-limit or change its markup.
+- **`duckduckgo`** takes no connection at all: it posts the query to DuckDuckGo's keyless HTML endpoint and parses the result rows. It is the default search provider. Because the endpoint is an HTML page rather than a documented API, it can rate-limit or change its markup. Use `headers.duckduckgo.api` to send a custom `User-Agent`, `Cookie` or other request header; those headers override the provider's defaults, while `headers.duckduckgo.target` is unused because this provider does not fetch pages:
+
+  ```json
+  {
+    "headers": {
+      "duckduckgo": {
+        "api": {
+          "User-Agent": "Mozilla/5.0 ...",
+          "Cookie": "session=…"
+        }
+      }
+    }
+  }
+  ```
+
 - **`http`** takes no connection at all: it is the built-in plain-HTTP fetch provider, the fetch slot's default, and what the shared string form falls back to when the shared provider cannot fetch. It is never offered for search.
-- **`grok` and `gemini`** answer; they return neither result rows nor page content. Both have fixed endpoints, so there is no base URL to configure. The answer slot is off unless the config names one of them, which is what registers `web_answer`.
+- **`grok` and `gemini`** answer; they return neither result rows nor page content. Their endpoints are fixed, so there is no base URL to configure. The answer slot is off unless the config names one of them, which is what registers `web_answer`.
 - **`baidu`** is 百度搜索 served through the Qianfan platform, so its provider name and its credential's variable name differ (`QIANFAN_API_KEY`).
 - **`minimax`** takes a Token Plan credential (`MINIMAX_CODE_PLAN_KEY`), not necessarily an ordinary model API key.
-- **`kimi`, `zai` and `minimax`** serve their tool endpoints from two regional hosts each; their variables default to the international one. **`jina`** declares one URL per capability, because its search and reader services are separate. Firecrawl, FastCRW, SearXNG and Ollama take a URL because they can run on your own machine. All of these are listed with their defaults in [configuration.md](configuration.md#environment-variables) and covered in [self-hosted.md](self-hosted.md).
+- **`kimi`, `zai` and `minimax`** serve their tool endpoints from regional hosts; their variables default to the international one. **`jina`** declares one URL per capability, because its search and reader services are separate. Firecrawl, FastCRW, SearXNG and Ollama take a URL because they can run on your own machine. All of these are listed with their defaults in [configuration.md](configuration.md#environment-variables) and covered in [self-hosted.md](self-hosted.md).
 
 DeepSeek, Kimi, Z.AI and Doubao each expose their own search product; Baidu's is served through Qianfan. The provider id and the credential's variable name do not have to match.
 
@@ -48,13 +62,13 @@ A provider can also send headers you configure — an `api` set for its own endp
 
 ## Choosing a provider
 
-`provider` in the config file has two shapes (see [ADR 0002](adr/0002-provider-selection-and-dispatch.md)):
+`provider` in the config file is either a shared string or a per-slot object (see [ADR 0002](adr/0002-provider-selection-and-dispatch.md)):
 
 ```jsonc
 { "provider": "exa" }                       // shared choice: Exa searches AND fetches (never answers)
 { "provider": { "search": "brave",
                 "fetch": "tavily",
-                "answer": "grok" } }     // per slot: exactly these three
+                "answer": "grok" } }     // per slot: one key per capability
 
 { "provider": { "search": "brave" } }       // fetch slot keeps its default (`http`)
 { "provider": { "search": "brave",
@@ -85,7 +99,7 @@ That is deliberate: an agent can detect the misconfiguration instead of silently
 
 ## Base URLs
 
-Only providers that declare one are ever asked for a URL — the self-hosted five, the three with regional hosts, and any module that declares one. Resolution is the variable (`SEARXNG_URL`, `JINA_READER_URL`, …), then `baseUrls.<provider>` in the config file, then the provider's declared default. A default counts as resolved, which is why SearXNG and Ollama work with no setup.
+Only providers that declare one are ever asked for a URL — the self-hosted providers, the providers with regional hosts, and any module that declares one. Resolution is the variable (`SEARXNG_URL`, `JINA_READER_URL`, …), then `baseUrls.<provider>` in the config file, then the provider's declared default. A default counts as resolved, which is why SearXNG and Ollama work with no setup.
 
 An unusable URL is never replaced by a lower tier: `/webbox` refuses to save one, `/webbox status` prints `base URL invalid (source: …)`, and the tool refuses to run that provider. The exact tier rules, including the per-capability form, are in [provider resolution](dev/provider-resolution.md#base-urls).
 

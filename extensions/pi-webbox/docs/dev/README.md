@@ -23,4 +23,4 @@ src/providers/    one adapter per built-in provider, plus the shared adapter hel
 src/support/      small shared pieces: HTTP, URLs, proxies, header merging, masking
 ```
 
-Each module has one owner, and a fact two layers need lives in the lower one: `src/support/` imports only other support modules plus the shared constants and catalog types, and `src/fetch/` never reaches into `src/tools/`.
+Each module has one owner, and a fact shared across layers lives in the lower one: `src/support/` imports only other support modules plus the shared constants and catalog types, and `src/fetch/` never reaches into `src/tools/`.

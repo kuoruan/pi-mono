@@ -110,7 +110,7 @@ describe("BUILTIN_PROVIDERS — the built-in catalog", () => {
     });
 
     expect(declared).toEqual([
-      // Registration order. Jina searches and reads through two services, so
+      // Registration order. Jina searches and reads through separate services, so
       // each half takes its own URL.
       ["jina", "search", ["JINA_SEARCH_URL"], JINA_DEFAULT_SEARCH_URL],
       ["jina", "fetch", ["JINA_READER_URL"], JINA_DEFAULT_READER_URL],
@@ -120,7 +120,7 @@ describe("BUILTIN_PROVIDERS — the built-in catalog", () => {
       ["fastcrw", null, ["FASTCRW_URL"], FASTCRW_DEFAULT_URL],
       ["searxng", null, ["SEARXNG_URL"], SEARXNG_DEFAULT_URL],
       ["ollama", null, ["OLLAMA_HOST"], OLLAMA_DEFAULT_URL],
-      // Kimi and Z.AI are each served from two hosts whose paths match; the
+      // Kimi and Z.AI are each served from regional hosts whose paths match; the
       // international one is the default.
       ["kimi", null, ["KIMI_BASE_URL"], KIMI_DEFAULT_URL],
       ["zai", null, ["ZAI_BASE_URL"], ZAI_DEFAULT_URL],
@@ -238,9 +238,7 @@ describe("buildProvider — the public construction seam", () => {
   );
 
   it("throws the same shape for an unknown name", () => {
-    expect(() => buildProvider(CATALOG, "bogus", CREDS)).toThrow(
-      'Unknown search provider: "bogus"',
-    );
+    expect(() => buildProvider(CATALOG, "bogus", CREDS)).toThrow('Unknown provider: "bogus"');
   });
 
   it("tolerates absent credentials (the adapter reports the missing key later)", () => {
@@ -294,7 +292,7 @@ describe("capability — declared metadata and the adapter agree", () => {
     const declared = BUILTIN_PROVIDERS.filter((meta) => meta.capabilities.search).map(
       (meta) => meta.name,
     );
-    // Every provider except the fetch-only one and the two answer-only ones.
+    // Every provider except the fetch-only and answer-only providers.
     expect(declared).toEqual(
       EXPECTED_ORDER.filter((name) => name !== "http" && !ANSWER_CAPABLE.includes(name)),
     );

@@ -1,12 +1,12 @@
 /**
  * The provider catalog: one list that is both the metadata table and the
  * construction table, because each {@link ProviderMeta} carries its own
- * `create`. Order is user-visible — the picker and the `web_search` enum follow
- * it.
+ * `create`. Order is user-visible — the picker, `/webbox providers`, and every
+ * tool's provider enum follow it.
  *
  * The catalog is a value, not a module-level singleton: the extension load
  * builds one and hands it to the tools, the picker and `/webbox status`. Nothing here
- * mutates, so two loads in one process cannot read each other's providers.
+ * mutates, so loads in one process cannot read each other's providers.
  */
 
 import type { ProviderTool } from "#src/catalog/types.ts";
@@ -84,11 +84,11 @@ export function findProvider(catalog: ProviderCatalog, name: string): ProviderMe
 }
 
 /**
- * The names a per-call override may take for one capability, so the error never
+ * The names a per-call provider may take for one capability, so the error never
  * offers a name that slot could not use.
  *
  * @param catalog - The providers this session loaded.
- * @param tool - The capability the override has to serve.
+ * @param tool - The capability the per-call provider has to serve.
  * @returns The names that declare it, in registration order.
  */
 export function providerNamesFor(catalog: ProviderCatalog, tool: ProviderTool): readonly string[] {
@@ -112,6 +112,6 @@ export function buildProvider(
   runtime?: ProviderRuntime,
 ): ProviderAdapter {
   const meta = findProvider(catalog, name);
-  if (!meta) throw new Error(`Unknown search provider: "${name}"`);
+  if (!meta) throw new Error(`Unknown provider: "${name}"`);
   return meta.create(creds, runtime);
 }

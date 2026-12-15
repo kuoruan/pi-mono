@@ -131,7 +131,7 @@ function persistConfig(
 ): void {
   if (!writeConfig(next)) {
     ctx.ui.notify(
-      `Failed to save web search config to ${CONFIG_PATH} — disk write failed`,
+      `Failed to save web tools config to ${CONFIG_PATH} — the file could not be written`,
       "error",
     );
     return;
@@ -143,10 +143,10 @@ function persistConfig(
   }
 
   // A save that keeps the tool set applies now: the tools read their binding
-  // from the session, so updating it is enough — except for `web_search`, whose
-  // provider enum is baked into the registered schema and has to be rebuilt
-  // (Pi replaces a re-registered definition). A save that changes the set
-  // leaves the session alone until the next load.
+  // from the session, so updating it is enough for the tool bindings. The
+  // `web_search` provider enum is baked into its registered schema, so its
+  // definition is rebuilt here (Pi replaces a re-registered definition). A save
+  // that changes the set leaves the session alone until the next load.
   bindSession(session, next);
   registerWebSearchTool(pi, session);
   ctx.ui.notify(savedMessage, "info");

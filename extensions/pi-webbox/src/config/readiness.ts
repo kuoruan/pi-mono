@@ -5,8 +5,8 @@
  * requirement, and a value that exists but is unusable blocks the provider
  * whether or not the field is required. Every surface that reports a provider —
  * `/webbox status`, `/webbox providers`, the picker, the pre-call check — asks
- * here, so none of them can drift. The two wording functions live beside it
- * because each phrase describes a requirement this module builds.
+ * here, so none of them can drift. The wording functions live beside it because
+ * each phrase describes a requirement this module builds.
  */
 
 import type { ProviderCatalog, ProviderMeta, ProviderTool } from "#src/catalog/types.ts";
@@ -94,7 +94,7 @@ export function missingRequirementsForScopes(
 
 /**
  * Whether a provider is ready for every capability it declares. `/webbox
- * providers` lists a provider once and `/webbox config` marks it once, so both
+ * providers` lists a provider once and `/webbox config` marks it once, so they
  * ask this instead of picking a capability at random.
  *
  * @param catalog - The providers this session loaded.

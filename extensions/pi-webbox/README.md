@@ -21,12 +21,12 @@ Restart the Pi session, then run `/webbox config` to pick a provider and paste i
 
 ## Configure
 
-The command is `/webbox` and the config file is `~/.pi/agent/webbox/config.json`. Provider selection is persisted there: `provider` names one backend for search and fetch or names each slot separately, and modules under `~/.pi/agent/webbox/providers/` add providers. A call to any of the three tools can name a different usable provider with its own `provider` parameter, which changes nothing on disk. Provider keys come from the provider's environment variable or from `/webbox config`.
+The command is `/webbox` and the config file is `~/.pi/agent/webbox/config.json`. Provider selection is persisted there: `provider` names one backend for search and fetch or names each slot separately, and modules under `~/.pi/agent/webbox/providers/` add providers. A call to `web_search`, `web_fetch` or `web_answer` can name a different usable provider with its own `provider` parameter, which changes nothing on disk. Provider keys come from the provider's environment variable or from `/webbox config`.
 
 ## Using it
 
 - [Tool reference](docs/tools.md) — what each tool returns, its parameters, cost and failure modes.
-- [Providers](docs/providers.md) — the twenty-four built-in providers, how to choose one, key and base-URL variables.
+- [Providers](docs/providers.md) — the built-in providers, how to choose one, key and base-URL variables.
 - [Configuration](docs/configuration.md) — every config key, custom request headers, proxies, `/webbox status`.
 - [GitHub URL interceptor](docs/github-interceptor.md) — opt-in: a `github.com` URL returns repository content instead of the rendered page.
 
@@ -42,7 +42,7 @@ The command is `/webbox` and the config file is `~/.pi/agent/webbox/config.json`
 ## Requirements
 
 - Node.js ≥ 22 and a running Pi Agent host.
-- Credentials for at least one search provider before `web_search` works; an unkeyed provider throws `Provider "…" needs an API key` rather than silently falling back.
+- No credentials are needed for the default DuckDuckGo search, SearXNG, or a local Ollama. A keyed provider with no key throws `Provider "…" needs an API key` rather than silently falling back.
 - `gh` or `git` only for the opt-in GitHub interceptor. Nothing else in the package shells out.
 
 ## Development

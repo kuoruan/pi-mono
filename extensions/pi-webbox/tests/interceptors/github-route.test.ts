@@ -5,7 +5,7 @@
  * The interceptor's own suite proves each route end to end, with subprocesses
  * and a filesystem. This one proves the decision itself, so the precedence
  * between its reasons is stated in one table instead of being inferred from
- * five different scenarios.
+ * different scenarios.
  */
 
 import { describe, expect, it } from "vitest";

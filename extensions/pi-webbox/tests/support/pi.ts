@@ -65,7 +65,7 @@ export interface MockCtx extends ExtensionToolContext {
 
 /**
  * A ctx satisfying both the tool `execute()` slot and the command handler: the
- * extension only reads `hasUI` and the three prompt surfaces, so the returned
+ * extension only reads `hasUI` and the prompt surfaces, so the returned
  * mocks are what the `/webbox` tests script with `mockResolvedValueOnce`.
  *
  * @param options - The `hasUI` flag the command flow branches on.

@@ -4,7 +4,7 @@ The exact order in which the provider for a slot, its API key and its base URL a
 
 ## Which provider runs
 
-Three tiers, first match wins:
+Tiers, first match wins:
 
 1. **The `provider` parameter on one call.** Validated against the names that can serve that tool; an unknown name throws. When present, the slot is not consulted at all.
 2. **The slot** — `search`, `fetch` or `answer`, which is what `/webbox config` writes.
@@ -14,13 +14,13 @@ The schema rule that decides whether the parameter is offered at all, and what t
 
 ## The string form and its fallback
 
-`"exa"` speaks for two slots, search and fetch. If the shared provider cannot fetch (Brave, DuckDuckGo, Perplexity, SearXNG), the fetch slot resolves to the built-in `http` provider — decided at selection time, before any request, and reported by `/webbox status` as `source: fallback`. Nothing else falls back:
+`"exa"` speaks for the search and fetch slots. If the shared provider cannot fetch (Brave, DuckDuckGo, Perplexity, SearXNG), the fetch slot resolves to the built-in `http` provider — decided at selection time, before any request, and reported by `/webbox status` as `source: fallback`. Nothing else falls back:
 
 - an unknown name is a slot error;
 - a shared provider that cannot search (the built-in `http`) is a search-slot error while the fetch slot still uses it;
 - a missing key, a provider failure, a cancellation or an invalid response are the provider's answer, never a reason to fetch the URL again.
 
-Explicitly naming a provider that lacks the slot's capability is never silently substituted: only the string form's shared choice does that, because the string cannot express two different answers.
+Explicitly naming a provider that lacks the slot's capability is never silently substituted: only the string form's shared choice does that, because the string cannot express different per-slot answers.
 
 ## Slot errors
 
@@ -40,9 +40,9 @@ A legal string the catalog cannot serve and a wrongly typed field fail at differ
 
 ## API keys
 
-Resolved per provider, under whichever provider name won above. Two tiers:
+Resolved per provider, under whichever provider name won above. Tiers:
 
-1. **The environment variables the provider declares**, in the order it declares them: `BRAVE_SEARCH_API_KEY`, `TAVILY_API_KEY`, `SERPER_API_KEY`, `EXA_API_KEY`, `YOUCOM_API_KEY` then `YDC_API_KEY`, `JINA_API_KEY`, `FIRECRAWL_API_KEY`, `FASTCRW_API_KEY` then `CRW_API_KEY`, `PERPLEXITY_API_KEY`, `KAGI_API_KEY`, `PARALLEL_API_KEY`, `LINKUP_API_KEY`, `OLLAMA_API_KEY`.
+1. **The environment variables the provider declares**, in the order it declares them. [configuration.md](../configuration.md#environment-variables) lists every variable and its provider.
 2. **`apiKeys.<provider>`** in the config file.
 
 Every environment value is trimmed, so an empty or whitespace-only variable is treated as unset and resolution falls through to the next tier.
@@ -60,12 +60,12 @@ That is deliberate — an agent can detect the misconfiguration instead of silen
 Only resolved for providers that declare one — and, for a provider that declares one per capability, only for the capability that declares it. Every other provider, and every capability without a declaration, gets no base URL at all.
 
 1. The environment variables the declaration names — [configuration.md](../configuration.md#environment-variables) lists each variable, the provider it belongs to and its default.
-2. `baseUrls.<provider>` in the config file: a string for a single-object declaration, or `{ search, fetch }` for a split one. A string answers every capability the declaration gives a URL to, so it is the form to use unless the two endpoints really are different instances — a per-capability object over a single-object declaration is not read.
+2. `baseUrls.<provider>` in the config file: a string for a single-object declaration, or `{ search, fetch }` for a split one. A string answers every capability the declaration gives a URL to, so it is the form to use unless the endpoints really are different instances — a per-capability object over a single-object declaration is not read.
 3. The provider's declared default, per capability where the declaration is split. A default counts as resolved: a provider with one is usable without any setup.
 
 The first non-empty value wins even when it is unusable, and that holds whether or not the field is required — `required` decides whether the field may be absent, not whether a broken value is acceptable. A value that is not an http(s) URL keeps its source and is reported as invalid: `/webbox` refuses to save one, the picker says `(no valid base URL)`, `/webbox status` prints `base URL invalid (source: …)`, and the tool refuses to run the provider. It does not fall through to the next tier: an endpoint typo must not silently activate a different server.
 
-## One declaration, five readers
+## One declaration, every reader
 
 What each provider needs is declared once, next to it, as a `connection`. The resolver, the `/webbox config` prompts, the picker's readiness markers, `/webbox status` and the pre-call check all read that declaration, so they cannot disagree. A provider that declares no API key never receives one, and a provider that declares no base URL is never asked for one.
 

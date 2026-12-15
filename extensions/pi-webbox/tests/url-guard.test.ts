@@ -140,8 +140,8 @@ describe("parseAndAssertHttpUrl", () => {
   it.each([
     ["ftp://example.com", /Unsupported URL protocol: ftp:/],
     ["not a url", /Invalid URL: not a url/],
-    ["http://[::ffff:169.254.169.254]/", /Refusing to fetch private\/loopback/],
-    ["http://[::ffff:7f00:1]/", /Refusing to fetch private\/loopback/],
+    ["http://[::ffff:169.254.169.254]/", /Refusing to fetch non-public/],
+    ["http://[::ffff:7f00:1]/", /Refusing to fetch non-public/],
     ["https://user:pass@example.com/", /Credentials in the URL are not supported/],
     ["https://user@example.com/", /Credentials in the URL are not supported/],
   ])("rejects %s", (url, message) => {
@@ -184,12 +184,12 @@ describe("assertFetchableUrl", () => {
   ])("refuses a name resolving to %s", async (...addresses) => {
     await expect(
       assertFetchableUrl("https://rebind.example/x", resolveTo(...addresses)),
-    ).rejects.toThrow(/resolves to a private address/);
+    ).rejects.toThrow(/resolves to a blocked address/);
   });
 
   it("refuses an empty resolution", async () => {
     await expect(assertFetchableUrl("https://nowhere.example/x", resolveTo())).rejects.toThrow(
-      /resolves to a private address/,
+      /resolves to a blocked address/,
     );
   });
 
@@ -209,7 +209,7 @@ describe("assertFetchableUrl", () => {
   it("rejects a private literal before any resolution", async () => {
     const resolver = vi.fn<() => Promise<string[]>>();
     await expect(assertFetchableUrl("http://[::ffff:169.254.169.254]/", resolver)).rejects.toThrow(
-      /Refusing to fetch private\/loopback/,
+      /Refusing to fetch non-public/,
     );
     expect(resolver).not.toHaveBeenCalled();
   });

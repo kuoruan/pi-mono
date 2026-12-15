@@ -49,7 +49,7 @@ export interface ProviderStatusRow extends ProviderReadiness {
  * @returns The scope and one row per provider that declares a connection.
  */
 export function providerStatus(catalog: ProviderCatalog, config: WebToolsConfig): ProviderStatus {
-  // One resolution per slot for both the scope and the rows: the report reads
+  // One resolution per slot for the scope and the rows: the report reads
   // what a load would, instead of asking the same question twice.
   const scope = resolveToolScope(catalog, config);
 

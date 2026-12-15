@@ -544,7 +544,7 @@ describe("a load builds its own catalog", () => {
   });
 
   it("builds a fresh catalog per call instead of installing one", () => {
-    // Two loads in one process must not read each other's providers.
+    // Loads in one process must not read each other's providers.
     writeModules(["one.ts"]);
     const first = loadProviderModules({
       builtin: [],

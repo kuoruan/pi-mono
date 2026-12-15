@@ -3,11 +3,10 @@
  * declares, and answer with what to save. One entry, `runProviderSetup`, so the
  * command module keeps the dispatch and this module keeps the questions.
  *
- * Which fields to ask for comes from the provider's `connection` declaration,
- * and persistence from the command module. A
- * field whose value comes from the environment is reported, not asked for: a
- * value typed here would be shadowed by the variable and would never take
- * effect.
+ * Which fields to ask for comes from the provider's `connection` declaration;
+ * the command module handles persistence. A field whose value comes from the
+ * environment is reported, not asked for: a value typed here would be shadowed
+ * by the variable and would never take effect.
  */
 
 import type { ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
@@ -208,8 +207,8 @@ async function chooseSlot(
 }
 
 /**
- * Renders each entry's label, appending the provider name when two labels
- * collide so the selected string maps back to exactly one row. A generated
+ * Renders each entry's label, appending the provider name when labels collide
+ * so the selected string maps back to exactly one row. A generated
  * label can itself collide with a literal one, so the suffix grows until the
  * label is unique.
  *
@@ -237,7 +236,8 @@ function disambiguate(entries: readonly SlotEntry[]): string[] {
 /**
  * The label shown for a provider in a slot prompt: set up, or what it still
  * needs. A provider that is not ready stays selectable — it can be configured
- * afterwards, and the tool reports the missing field before it runs.
+ * in the prompts that follow, and the tool reports the missing field before it
+ * runs.
  *
  * @param session - The session, for the catalog.
  * @param meta - The provider metadata.
@@ -481,8 +481,8 @@ function describeSelection(
   session: WebboxSession,
   picks: Record<ProviderTool, SlotChoice>,
 ): string {
-  // Three outcomes, not two: a kept error is neither a provider nor a disabled
-  // tool, and saying "disabled" here would contradict the file and `/webbox status`.
+  // A kept error is its own outcome: neither a provider nor a disabled tool,
+  // and saying "disabled" here would contradict the file and `/webbox status`.
   const label = (pick: SlotChoice): string => {
     if (pick.keep !== undefined) return `invalid (kept: ${pick.keep})`;
     if (pick.name === undefined) return "disabled";

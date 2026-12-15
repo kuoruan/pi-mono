@@ -1,12 +1,12 @@
 /**
- * The `provider` parameter all three tools share: which names one call may take,
+ * The `provider` parameter the tools share: which names one call may take,
  * and what choosing one changes.
  *
  * The enum is built from the config at registration time, so a save that keeps
- * the tool set re-registers the tool with the new list (Pi replaces a
- * re-registered definition). A tool whose capability nothing serves gets no
- * parameter at all — an empty literal union would be an argument the model must
- * not pass.
+ * the tool set must refresh the registered schema to give the model the new
+ * list (Pi replaces a re-registered definition). A tool whose capability
+ * nothing serves gets no parameter at all — an empty literal union would be an
+ * argument the model must not pass.
  */
 
 import { Type, type TSchema } from "typebox";
@@ -18,9 +18,9 @@ import type { VisibleProviderNames } from "#src/config/instantiate.ts";
 export type ProviderParamTool = `web_${ProviderTool}`;
 
 /**
- * What choosing a provider costs on the one tool whose default is free: the
- * built-in `http` provider keeps the local, guarded path, so an override here
- * can move a fetch onto a metered vendor.
+ * Why only `web_fetch` carries a cost note: its default, the built-in `http`
+ * provider, fetches locally under the host guard, so a per-call `provider` can
+ * move the call onto a metered vendor.
  */
 const TOOL_NOTES: Partial<Record<ProviderParamTool, string>> = {
   web_fetch:

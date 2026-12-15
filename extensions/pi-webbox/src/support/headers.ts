@@ -5,7 +5,7 @@
  * Validation happens where configured values enter, so an unusable header is
  * dropped before any request is built rather than failing at the socket. The
  * merge is case-insensitive because header names are: a configured
- * `authorization` replaces the adapter's `Authorization` instead of sending two.
+ * `authorization` replaces the adapter's `Authorization` instead of sending a duplicate.
  */
 
 import type { ProviderHeaders } from "#src/catalog/types.ts";
@@ -36,7 +36,7 @@ const HEADER_VALUE_REGEX = /^[\t\x20-\x7e\x80-\xff]+$/;
  *
  * @param name - The header name from the config file.
  * @param value - The header value from the config file.
- * @returns Whether both are usable.
+ * @returns Whether each half is usable.
  */
 export function isValidHeader(name: string, value: string): boolean {
   if (!HEADER_NAME_REGEX.test(name)) return false;

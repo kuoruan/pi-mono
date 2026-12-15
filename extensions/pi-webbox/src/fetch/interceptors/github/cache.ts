@@ -139,9 +139,9 @@ export interface CloneStore {
  * Creates the bookkeeping for one interceptor: the in-flight clones, the
  * directories it created, and the generation a waiter compares against.
  *
- * The two fields of a record are the contract: `retired` says this instance
- * wants the directory gone, `settled` says its subprocess has closed, and the
- * delete happens only when both hold. Nothing outside this store writes them.
+ * The fields of a record are the contract: `retired` says this instance wants
+ * the directory gone, `settled` says its subprocess has closed, and the delete
+ * happens only when every condition holds. Nothing outside this store writes them.
  *
  * @param clonePath - The configured cache root; resolved on each allocation, so
  *   loading the extension creates nothing.

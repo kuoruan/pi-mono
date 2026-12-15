@@ -1,6 +1,6 @@
 /**
  * URL values as config, vendors and modules write them: what one parses to,
- * which part of it a caller needs, and the two shapes an adapter relies on — an
+ * which part of it a caller needs, and the shapes an adapter relies on — an
  * http(s) URL it can call, and a base URL without a trailing slash.
  *
  * Parsing here never throws. A caller that needs a bad URL to *fail* asks
@@ -99,7 +99,7 @@ export function isHttpUrl(url: string): boolean {
 }
 
 /**
- * Whether a parsed URL's protocol is one of the two this package speaks. For
+ * Whether a parsed URL's protocol is one this package speaks. For
  * callers that already hold the `URL` and must not parse a second time.
  *
  * @param protocol - `URL.protocol`, such as `"https:"`.

@@ -1,6 +1,6 @@
 # pi-webbox
 
-Web search, fetch and answers for Pi: three tools (`web_search`, `web_fetch`, `web_answer`, the last one opt-in), one `/webbox` command, and a set of providers.
+Web search, fetch and answers for Pi: the tools `web_search`, `web_fetch` and the opt-in `web_answer`, the `/webbox` command, and a set of providers.
 
 ## Language
 
@@ -8,11 +8,11 @@ Web search, fetch and answers for Pi: three tools (`web_search`, `web_fetch`, `w
 
 **Provider**: Something that runs a search or a fetch request for one backend — a built-in adapter or a user-authored module. _Avoid_: backend, vendor, engine
 
-**Built-in provider**: One of the twenty-three adapters shipped in `src/providers/`, declared in the catalog by its metadata, its `capabilities` and its `create`. Twenty search, thirteen of those also fetch, `http` is fetch-only, and `grok` / `gemini` answer only. _Avoid_: bundled provider, internal provider
+**Built-in provider**: An adapter shipped in `src/providers/`, declared in the catalog by its metadata, its `capabilities` and its `create`. Search, fetch and answer providers declare the matching capabilities; a provider may declare more than one. _Avoid_: bundled provider, internal provider
 
 **Provider module**: A user-authored TypeScript or JavaScript file in `<agent-dir>/webbox/providers/`, default-exporting a provider. _Avoid_: custom provider (Pi uses that for model providers), plugin, loader file
 
-**Capability**: Which of the three requests a provider can run — `search`, `fetch`, `answer`, or any combination. Declared as `capabilities` next to the adapter, because choosing a provider must not depend on credentials resolving; tests pin the declaration to what the adapter implements. _Avoid_: role, type, kind
+**Capability**: Which request a provider can run — `search`, `fetch`, `answer`, or any combination. Declared as `capabilities` next to the adapter, because choosing a provider must not depend on credentials resolving; tests pin the declaration to what the adapter implements. _Avoid_: role, type, kind
 
 **Connection declaration**: A provider's `connection` field: which of `apiKey` / `baseUrl` it uses, whether each is required, the environment variables that may supply it, and a default. `baseUrl` is one declaration for every capability, or one per capability when the endpoints are separate services. Absent means unsupported. _Avoid_: credential metadata, env-var fields
 
@@ -22,7 +22,7 @@ Web search, fetch and answers for Pi: three tools (`web_search`, `web_fetch`, `w
 
 **Default fetch provider**: The built-in `http` provider, which serves the `fetch` slot when nothing else does — the fetch slot's default, a shared string's fallback when the shared provider cannot fetch, and what a module reaches through `CustomFetchContext.fetchPage()`.
 
-**Page fetcher**: The guarded HTTP → text/Markdown pipeline (`fetch/page.ts`), created over two injected network ports — the transport and the resolver. The `http` provider and `CustomFetchContext.fetchPage()` both call the same one; vendor adapters and a module's own API calls use `globalThis.fetch` instead. _Avoid_: HTTP client, fetcher (unqualified)
+**Page fetcher**: The guarded HTTP → text/Markdown pipeline (`fetch/page.ts`), created over injected network ports — the transport and the resolver. The `http` provider and `CustomFetchContext.fetchPage()` call the same one; vendor adapters and a module's own API calls use `globalThis.fetch` instead. _Avoid_: HTTP client, fetcher (unqualified)
 
 **Interceptor chain**: The URL specialists one load built, held as a value on the session rather than in module state. `web_fetch` consults it before any provider; `/webbox status` reports it. _Avoid_: interceptor registry, global chain
 
@@ -32,7 +32,7 @@ Web search, fetch and answers for Pi: three tools (`web_search`, `web_fetch`, `w
 
 ### Selection
 
-**Provider slot**: One of the three configured positions — `search`, `fetch` and `answer` — each holding a provider name or nothing. Only the first two have a default and take the shared string form. _Avoid_: channel, lane, tool provider
+**Provider slot**: A configured position — `search`, `fetch` or `answer` — each holding a provider name or nothing. Only `search` and `fetch` have a default and take the shared string form. _Avoid_: channel, lane, tool provider
 
 **Search provider**: The provider the `search` slot resolves to. _Avoid_: active provider, default provider
 

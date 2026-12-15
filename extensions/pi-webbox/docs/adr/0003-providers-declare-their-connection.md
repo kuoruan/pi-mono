@@ -1,4 +1,4 @@
-# 3. Providers declare their connection
+# Providers declare their connection
 
 ## Status
 
@@ -6,9 +6,9 @@ Accepted.
 
 ## Context
 
-Five consumers need the same answer about a provider's credentials: the resolver, the `/webbox` prompts, the picker's readiness markers, the `/webbox status` report and the pre-call check. When each derives it from separate flat metadata fields, nothing ties a field to the consumer that reads it, so the fields can disagree with each other and with the provider's own behaviour.
+The consumers that need the same answer about a provider's credentials include: the resolver, the `/webbox` prompts, the picker's readiness markers, the `/webbox status` report and the pre-call check. When each derives it from separate flat metadata fields, nothing ties a field to the consumer that reads it, so the fields can disagree with each other and with the provider's own behaviour.
 
-A user module cannot participate in `/webbox` at all without a declaration, and a provider that supplies its own endpoint needs the same three facts as a built-in: whether a key is required, whether a base URL is required, and where each may come from.
+A user module cannot participate in `/webbox` at all without a declaration, and a provider that supplies its own endpoint needs the same declaration as a built-in: whether a key is required, whether a base URL is required, and where each may come from.
 
 ## Decision
 
@@ -17,7 +17,13 @@ A user module cannot participate in `/webbox` at all without a declaration, and 
 ```ts
 connection?: {
   apiKey?: { required: boolean; env?: readonly string[] };
-  baseUrl?: { required: boolean; env?: readonly string[]; default?: string };
+  baseUrl?:
+    | { required: boolean; env?: readonly string[]; default?: string }
+    | {
+        search?: { required: boolean; env?: readonly string[]; default?: string };
+        fetch?: { required: boolean; env?: readonly string[]; default?: string };
+        answer?: { required: boolean; env?: readonly string[]; default?: string };
+      };
 }
 ```
 
@@ -31,7 +37,7 @@ Built-in providers and user modules use the same field, read by the same resolve
 
 An absent field means unsupported: no prompt, no injection, no readiness requirement.
 
-**A base URL can be declared per capability.** The declaration is either one object covering every capability, or `{ search?, fetch?, answer? }` for a provider whose endpoints are separate services. Jina is the case it exists for: it searches and reads through two services on two hosts, so one URL for the provider would be a lie about one of them. Everything that consumes a base URL takes the tool with it — resolution, readiness, `/webbox config`, `/webbox status` — and a capability with no declaration resolves to no URL rather than to the other capability's. The config file follows: `baseUrls.<name>` is a string for the shorthand, or an object naming each capability. The single-object form stays the default because splitting costs a prompt and a status line per URL, which is noise for a provider whose endpoints share one instance.
+**A base URL can be declared per capability.** The declaration is either one object covering every capability, or `{ search?, fetch?, answer? }` for a provider whose endpoints are separate services. Jina is the case it exists for: it searches and reads through separate services on separate hosts, so one URL for the provider would be wrong for one of them. Everything that consumes a base URL takes the tool with it — resolution, readiness, `/webbox config`, `/webbox status` — and a capability with no declaration resolves to no URL rather than to the other capability's. The config file follows: `baseUrls.<name>` is a string for the shorthand, or an object naming each capability. The single-object form stays the default because splitting costs a prompt and a status line per URL, which is noise for a provider whose endpoints share one instance.
 
 **An unusable value keeps its tier.** A base URL that is not http(s) is reported with the tier that supplied it — `/webbox` refuses to save one, readiness and the picker mark the provider, `/webbox status` says `invalid`, and the pre-call check refuses — instead of falling through to the next tier. The report and the prompts never echo a base URL at all: `/webbox status` prints `set`, `unset` or `invalid` with the source, and a prompt says whether a URL is stored.
 
@@ -46,12 +52,12 @@ An absent field means unsupported: no prompt, no injection, no readiness require
 ## Considered options
 
 - **Per-provider prompt callbacks**: let each provider run its own sequence, but make the prompts a property of the code rather than of a declaration, cannot be reused by the picker or `/webbox status`, and leave a module with no way in.
-- **Flat credential metadata** (`envVar`, `fallbackEnvVar`, `baseUrlEnvVar`, `defaultBaseUrl`): no nesting, but five consumers re-derive five independent facts and nothing keeps them consistent.
+- **Flat credential metadata** (`envVar`, `fallbackEnvVar`, `baseUrlEnvVar`, `defaultBaseUrl`): no nesting, but every consumer re-derives independent facts and nothing keeps them consistent.
 - **Silent tier fall-through for an unusable value**: one fewer error state, at the cost of a typo selecting a different endpoint without a word.
 
 ## Consequences
 
-- One field, five consumers, no drift: `/webbox`, `/webbox status` and the tools cannot disagree about what a provider needs.
+- One field, every consumer, no drift: `/webbox`, `/webbox status` and the tools cannot disagree about what a provider needs.
 - A custom module can be configured interactively without implementing anything beyond `connection`.
 - Reserved names make collisions visible instead of silent; a namespace is not a way to change a built-in's behaviour.
 - Providers that need something the declaration cannot express (a token exchanged for a session, a required second URL) ask for it inside their own method and report the failure themselves.

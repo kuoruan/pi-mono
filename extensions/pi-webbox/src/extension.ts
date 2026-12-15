@@ -26,10 +26,10 @@ import { registerWebSearchTool } from "#src/tools/web-search.ts";
 
 /**
  * What a caller may decide for one load instead of leaving to the defaults:
- * the interceptor opt-in, and the two transports it runs with.
+ * the interceptor opt-in, and the transports it runs with.
  *
  * Every field is optional and the production entry passes none of them, so the
- * defaults below are what Pi gets. The two dependencies exist so an embedder
+ * defaults below are what Pi gets. The injected dependencies exist so an embedder
  * can run this package without the real network and without the `gh`/`git`
  * subprocesses. The second is also how a caller that builds its own chain
  * keeps the handle needed to `reset()` it.
@@ -77,7 +77,7 @@ export function registerWebTools(pi: ExtensionAPI, opts?: RegisterOptions): void
   // One tool per resolved slot. A slot is enabled unless the config disables it
   // with an explicit `null` or names a provider that cannot serve it; the
   // defaults (`duckduckgo` for search, `http` for fetch) mean a config with no
-  // `provider` key registers both. The answer slot has no default, so
+  // `provider` key registers the search and fetch tools. The answer slot has no default, so
   // `web_answer` exists only when the config names a provider for it. `/webbox`
   // is registered in every configuration — including one with every slot off,
   // where it is the only way back.

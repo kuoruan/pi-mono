@@ -46,10 +46,10 @@ export type ModuleFetch = (
 export type ModuleAnswer = (query: string, context: CustomAnswerContext) => Promise<AnswerResponse>;
 
 /**
- * Which capabilities a snapshot has. Three optional callbacks rather than a
- * union of the seven combinations: `validateProviderModule` refuses a module
- * with none, and each capability is built independently, so an absent one means
- * only that the adapter will not carry it.
+ * Which capabilities a snapshot has. Optional callbacks rather than a union of
+ * every combination: `validateProviderModule` refuses a module with none, and
+ * each capability is built independently, so an absent one means only that the
+ * adapter will not carry it.
  */
 export interface LoadedCapabilities {
   search?: ModuleSearch;
@@ -183,8 +183,9 @@ function adaptProvider(
   // module with none, and every present one is wrapped here, so the object
   // matches whatever the module declared — the same load-time trust boundary the
   // response checks below sit on. The draft is typed so a wrapper that does not
-  // match its capability fails to compile; "at least one of the three" is the
-  // only rule left to load validation, which is what the final assertion states.
+  // match its capability fails to compile; the "at least one capability" rule is
+  // the only one left to load validation, which is what the final assertion
+  // states.
   const adapter: ProviderModuleMeta & Partial<SearchProvider & FetchProvider & AnswerProvider> = {
     ...base,
   };

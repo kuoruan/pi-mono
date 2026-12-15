@@ -1,5 +1,5 @@
 /**
- * `web_answer` and the two answer adapters it drives: Grok's `web_search` tool
+ * `web_answer` and the answer adapters it drives: Grok's `web_search` tool
  * and Gemini's Grounding with Google Search.
  *
  * Every contract here comes from the vendor's own API reference; no request
@@ -469,7 +469,7 @@ describe("/webbox with answers", () => {
 
   it("enables answers through /webbox config and saves the slot", async () => {
     process.env.XAI_API_KEY = "xai-key";
-    // Key-free providers for the two slots, so the only thing the save can add
+    // Key-free providers for the search and fetch slots, so the only thing the save can add
     // is the answer slot itself.
     writeConfig({ provider: { search: "searxng", fetch: "http" } });
     const { captured } = registerAndCapture();

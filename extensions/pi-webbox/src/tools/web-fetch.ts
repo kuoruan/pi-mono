@@ -119,8 +119,9 @@ export function registerWebFetchTool(pi: ExtensionAPI, session: WebboxSession): 
       if (isPartial) return renderPartialLine(theme, "Fetching...");
       if (context.isError) return renderErrorLine(result, theme);
       const details = result.details as FetchDetails | undefined;
-      // The provider that fetched it, which is the requested one only when the
-      // caller named it, or nothing when an interceptor answered.
+      // The provider that actually ran: the named per-call provider when the
+      // call passed one, otherwise the bound provider; absent when an
+      // interceptor answered.
       let text = withBackend(theme, theme.fg("success", "✓ Fetched"), details?.backend);
       if (details?.title) text += theme.fg("muted", `: ${details.title}`);
       if (details?.truncation?.truncated) text += theme.fg("warning", " (truncated)");
@@ -138,7 +139,7 @@ function renderFetchedContentPreview(details: FetchDetails | undefined, theme: T
   for (const line of preview.lines) {
     text += `\n  ${theme.fg("dim", line)}`;
   }
-  // Two different omissions, and each says what happened: the response was cut
+  // Different omissions, and each says what happened: the response was cut
   // short (a file holds the rest), or only the preview is short (the model
   // already has everything, so pointing at a file would lie).
   if (details?.fullOutputPath) {

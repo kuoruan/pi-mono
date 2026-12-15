@@ -2,9 +2,9 @@
  * The GitHub URL interceptor: claims `github.com` URLs and answers them from a
  * local clone when one is available, or from the GitHub API when it is not.
  *
- * A clone is a resource with a lifetime, so this class is where three things
- * meet: *when* to clone (opt-in, size threshold, cache), *what* a clone answers
- * (the `github/views` module), and *whether a directory may be deleted* (the
+ * A clone is a resource with a lifetime, so this class brings together *when* to
+ * clone (opt-in, size threshold, cache), *what* a clone answers (the
+ * `github/views` module), and *whether a directory may be deleted* (the
  * `github/cache` record: same root, same object identity, not a symlink).
  */
 
@@ -275,7 +275,7 @@ export class GitHubInterceptor implements UrlInterceptor {
    *
    * `execFile`'s callback and the child's `close` are separate events: the
    * callback can arrive while the process is still flushing, and deletion is only
-   * safe after `close`. Both must report before this resolves.
+   * safe after `close`. Every signal must report before this resolves.
    *
    * @param args - Argv, starting with the executable.
    * @param record - The directory the clone writes into.
@@ -309,7 +309,7 @@ export class GitHubInterceptor implements UrlInterceptor {
         settle();
       });
       // Only `close` proves the process is gone. A callback or an `error`
-      // event can arrive while it is still running, so both merely record the
+      // event can arrive while it is still running, so each merely records the
       // outcome; settlement waits for `close`.
       child.on("close", () => {
         closed = true;

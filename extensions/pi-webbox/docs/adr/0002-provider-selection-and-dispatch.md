@@ -1,4 +1,4 @@
-# 2. Slots choose what runs; providers declare what they can do
+# Slots choose what runs; providers declare what they can do
 
 ## Status
 
@@ -6,7 +6,7 @@ Accepted.
 
 ## Context
 
-One `provider` key has to answer two different questions: which backend serves a request, and whether a tool exists at all. A single shared answer makes a fetch-only backend unusable: it cannot become the fetch provider without also becoming the search provider, which it cannot be. It also forces both tools to exist for a user who wants one.
+One `provider` key has to answer distinct questions: which backend serves a request, and whether a tool exists at all. A single shared answer makes a fetch-only backend unusable: it cannot become the fetch provider without also becoming the search provider, which it cannot be. It also forces every tool to exist for a user who wants only one.
 
 The plain HTTP → text pipeline needs the same treatment. Left as a dispatch branch rather than a provider, it cannot be selected, reported or delegated to.
 
@@ -16,9 +16,9 @@ The plain HTTP → text pipeline needs the same treatment. Left as a dispatch br
 
 ### Slots
 
-`provider` accepts two shapes with distinct jobs:
+`provider` accepts a shared string or a per-slot object, with distinct jobs:
 
-- **A string is a shared choice** — "one provider for both tools". `"exa"` means Exa search and Exa fetch. When the shared provider has no `fetch` capability, the fetch slot resolves to the built-in `http` provider **at selection time, before any request**: `"brave"` is Brave search and `http` fetch.
+- **A string is a shared choice** — "one provider for search and fetch". `"exa"` means Exa search and Exa fetch. When the shared provider has no `fetch` capability, the fetch slot resolves to the built-in `http` provider **at selection time, before any request**: `"brave"` is Brave search and `http` fetch.
 - **An object is per-slot precision.** A slot may be:
   - **omitted** → that slot's default (`search` → `duckduckgo`, `fetch` → `http`);
   - **`null`** → that tool is not registered;
@@ -52,7 +52,7 @@ Cancellation stays the call's `signal`, so a delegation cannot outlive the tool 
 
 `globalThis.fetch` and `fetchPage()` are separate verbs: the former calls the module's own service (the model's `url` is then request data), the latter is the only way to retrieve a page through the guarded pipeline. Delegation is a request the module makes and may be the call's first request; there is no declaration flag and no failure-fallback option. Worked examples live in [custom-providers.md](../dev/custom-providers.md).
 
-The page fetcher (`PageFetcher`, `fetch/page.ts`) is what the `http` provider and this delegation both call. It is created over two injected network ports — the transport and the resolver — so it is the network boundary of the page path; it is not offered as a general request API. A load carries its own fetcher (`RegisterOptions.pageFetcher`), the fetch path hands it to the selected adapter, and a test submits its own ports rather than replacing modules.
+The page fetcher (`PageFetcher`, `fetch/page.ts`) is what the `http` provider and this delegation call. It is created over injected network ports — the transport and the resolver — so it is the network boundary of the page path; it is not offered as a general request API. A load carries its own fetcher (`RegisterOptions.pageFetcher`), the fetch path hands it to the selected adapter, and a test submits its own ports rather than replacing modules.
 
 ### Registration and the session binding
 
@@ -62,15 +62,15 @@ A tool registered at load keeps the provider bound to it in that load's session 
 
 ## Considered options
 
-- **Two keys** (`provider` + `fetchProvider`) and **renamed keys** (`searchProvider`/`fetchProvider`): both need a precedence rule between two sources, and neither buys anything the single key's two shapes do not.
+- **Separate keys** (`provider` + `fetchProvider`) and **renamed keys** (`searchProvider`/`fetchProvider`): they need a precedence rule between sources, and buy nothing the single key's shapes do not.
 - **Active-set toggling** (`setActiveTools()`, `defaultActive: false`, `exposure: "hidden"`): would make changes live, but writes to a list shared with the user's other tools and their own `--tools`/`defaultTools` choices, and `hidden` is not the same thing as unregistered.
 - **Refusing `{ "search": null, "fetch": null }`**: leaves no way to want neither tool without uninstalling the extension.
 - **A declaration flag for delegation** (a capability bit a provider sets to ask for the page pipeline): a second thing to keep true, where the only real question is which URL the module is asking about.
 
 ## Consequences
 
-- `web_fetch` and `web_search` registration are two independent decisions with three states each (provider / disabled / error), not one shared scope.
+- `web_fetch` and `web_search` registration are independent decisions with provider / disabled / error states, not one shared scope.
 - The `web_search` `provider` parameter offers only search-capable, satisfied providers; `http` never appears there.
 - `/webbox status` prints a `search provider:` and a `fetch provider:` line, and distinguishes what is applied in the current session from what the next load will register.
-- A wrongly typed field is not a slot error: the union schema fails, salvage drops the whole `provider` key, and both tools come back on their defaults rather than one tool being silently disabled. Only a legal string is resolved as a slot.
-- Strings keep their meaning: one that named a search-only provider for both tools fetches over `http`, and `/webbox status` says so.
+- A wrongly typed field is not a slot error: the union schema fails, salvage drops the whole `provider` key, and every tool comes back on its default rather than one being silently disabled. Only a legal string is resolved as a slot.
+- Strings keep their meaning: one that named a search-only provider for search and fetch fetches over `http`, and `/webbox status` says so.

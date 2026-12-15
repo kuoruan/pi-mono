@@ -24,7 +24,7 @@ export const JINA_PROVIDER_META = {
   connection: {
     apiKey: { required: true, env: [JINA_API_KEY_ENV_VAR] },
     // Searching and reading are separate services, so each takes its own URL:
-    // this is the per-capability form. Both default to the vendor's hosts.
+    // this is the per-capability form. These default to the vendor's hosts.
     baseUrl: {
       search: {
         required: true,
@@ -74,10 +74,10 @@ function normalizeJinaResults(results: JinaSearchResult[]): SearchResult[] {
 }
 
 /**
- * Jina's two services sit on separate hosts, so one instance is built per call
- * for the capability being called: `baseUrl` is the search host for a
- * `web_search` call and the reader host for a `web_fetch` one. One instance is
- * never reused across the two tools.
+ * Jina's search and reader services sit on separate hosts, so one instance is
+ * built per call for the capability being called: `baseUrl` is the search host
+ * for a `web_search` call and the reader host for a `web_fetch` one. One
+ * instance is never reused across tools.
  */
 export class JinaProvider extends BaseUrlProvider implements FullProvider {
   readonly name = JINA_PROVIDER_META.name;

@@ -90,8 +90,8 @@ afterEach(() => {
 });
 
 /**
- * The built-in plain-HTTP provider: tier 3 became a provider of its own, so
- * every test that exercises HTTP/HTML/truncation selects it explicitly.
+ * The built-in plain-HTTP provider (`http`): every test that exercises
+ * HTTP/HTML/truncation selects it explicitly.
  *
  * @returns A fresh adapter.
  */
@@ -214,7 +214,7 @@ describe("fetchUrlContent — truncation and spill", () => {
       expect(text).toContain("[Content truncated:");
       expect(text).toContain(`Full content saved to: ${fullPath}`);
     } finally {
-      // The spill directory is real state under /tmp; the test that made it removes it.
+      // The spill directory lives in the mocked filesystem; the test that created it removes it.
       rmSync(dirname(fullPath), { recursive: true, force: true });
     }
   });
@@ -287,11 +287,11 @@ describe("direct fetch — the connection is bound to the validated address", ()
     expect(transportCalls[0].addresses).toEqual(["93.184.216.34"]);
   });
 
-  it("does not connect when the name resolves to a private address", async () => {
+  it("does not connect when the name resolves to a blocked address", async () => {
     respondWith(html("<p>ok</p>"));
     resolutions.push(["10.0.0.5"]);
     await expect(fetchPage("https://internal.example/page")).rejects.toThrow(
-      /it resolves to a private address/,
+      /it resolves to a blocked address/,
     );
     expect(transportCalls).toHaveLength(0);
   });
@@ -300,7 +300,7 @@ describe("direct fetch — the connection is bound to the validated address", ()
     respondWith(html("<p>ok</p>"));
     resolutions.push(["not-an-address"]);
     await expect(fetchPage("https://odd.example/page")).rejects.toThrow(
-      /it resolves to a private address/,
+      /it resolves to a blocked address/,
     );
     expect(transportCalls).toHaveLength(0);
   });
@@ -330,7 +330,7 @@ describe("direct fetch — the connection is bound to the validated address", ()
       new Response(null, { status: 302, headers: { location: "http://169.254.169.254/" } }),
     );
     await expect(fetchPage("https://example.com/start")).rejects.toThrow(
-      /Refusing to fetch private\/loopback address/,
+      /Refusing to fetch non-public address/,
     );
     expect(transportCalls).toHaveLength(1);
   });

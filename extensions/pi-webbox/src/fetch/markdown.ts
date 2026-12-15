@@ -2,8 +2,8 @@
  * HTML → Markdown for `web_fetch`'s `markdown` format.
  *
  * The conversion is `@mdream/js`: GitHub-flavoured Markdown (tables, code
- * fences, lists) from an HTML string, no DOM required. Two transforms sit on
- * top of the raw conversion, both aimed at what a model reads: elements that
+ * fences, lists) from an HTML string, no DOM required. Transforms sit on top of
+ * the raw conversion, each aimed at what a model reads: elements that
  * carry navigation rather than content are dropped, and `clean()` strips
  * tracking parameters, fragment-only links and links with meaningless hrefs.
  *

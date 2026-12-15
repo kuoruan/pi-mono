@@ -15,7 +15,7 @@ import { normalizedBaseUrl } from "#src/support/url.ts";
 
 /** What every adapter is constructed with: the key, the headers, the proxy. */
 export interface VendorProviderOptions {
-  /** The key the vendor authenticates; absent when the provider declared none. */
+  /** The API key the vendor's API authenticates with; absent when the provider declares none. */
   apiKey?: string;
   /** The `api` headers configured for this provider. */
   headers?: Readonly<Record<string, string>>;
@@ -34,7 +34,7 @@ export interface BaseUrlProviderOptions extends VendorProviderOptions {
 }
 
 export abstract class VendorBackedProvider {
-  /** The key the vendor authenticates; empty when the provider declared none. */
+  /** The API key the vendor's API authenticates with; empty when the provider declares none. */
   protected readonly apiKey: string;
 
   /** The call to make instead of `fetch`. */
@@ -82,7 +82,7 @@ export function asRows<T>(value: readonly (T | null)[] | null | undefined): read
  * Maps vendor rows to search results, filling what the vendor omitted.
  *
  * @param rows - The rows the vendor returned.
- * @param pick - Reads the three fields off one row, in vendor vocabulary.
+ * @param pick - Reads the fields off one row, in vendor vocabulary.
  * @returns One result per row, in order.
  */
 export function toSearchResults<T>(

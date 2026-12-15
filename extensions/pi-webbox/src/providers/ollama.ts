@@ -33,7 +33,7 @@ const LOCAL_FETCH_PATH = "/api/experimental/web_fetch";
 // with nothing specific to say get no hint.
 const STATUS_HINTS: Partial<Record<number, string>> = {
   401: " (run `ollama signin` to authenticate)",
-  404: " (the Ollama instance may not support web search; ensure you are running a recent version)",
+  404: " (the Ollama instance may not support this web endpoint; ensure you are running a recent version)",
 };
 
 export const OLLAMA_PROVIDER_META: ProviderMeta = {

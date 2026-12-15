@@ -39,7 +39,7 @@ export const USER_AGENT = `Mozilla/5.0 (compatible; pi-webbox/${packageJson.vers
 
 /**
  * Which responses are redirects, and how many a single request follows. Shared
- * by both loops that follow them: the page fetcher (re-validating every hop)
+ * by the loops that follow them: the page fetcher (re-validating every hop)
  * and a vendor call carrying configured headers (rebuilding them at the origin
  * seam).
  */

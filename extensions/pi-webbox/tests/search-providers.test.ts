@@ -617,7 +617,7 @@ describe("web_search.execute — ollama", () => {
     ).rejects.toThrow(/ollama signin/);
   });
 
-  it("404 attaches the 'may not support web search' hint", async () => {
+  it("404 attaches the 'may not support this web endpoint' hint", async () => {
     writeConfig({ provider: "ollama" });
     stubProvider(
       () => true,
@@ -628,7 +628,7 @@ describe("web_search.execute — ollama", () => {
       captured.tools
         .get("web_search")
         ?.execute?.("tc", { query: "x" }, undefined as never, undefined as never, createMockCtx()),
-    ).rejects.toThrow(/may not support web search/);
+    ).rejects.toThrow(/may not support this web endpoint/);
   });
 
   it("normalizes missing fields on result rows to empty strings", async () => {
@@ -933,7 +933,7 @@ describe("web_search.execute — per-call provider override", () => {
     expect(sent[0].url).toContain("api.search.brave.com");
   });
 
-  it("schema exposes only configured providers and identifies the default", () => {
+  it("schema exposes configured and credential-free providers and names the active provider", () => {
     process.env.EXA_API_KEY = "exa-key";
     process.env.JINA_API_KEY = "jina-key";
     writeConfig({ provider: "exa" });

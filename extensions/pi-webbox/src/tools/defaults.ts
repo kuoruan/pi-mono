@@ -2,16 +2,17 @@
  * The executor guidance this extension ships when the user has not overridden it.
  *
  * `/webbox` never writes these; they are the floor each tool registration falls
- * back to — `registerWebSearchTool` and `registerWebFetchTool` when
- * `config.guidance.<slot>` yields nothing usable (see `GuidanceFieldsSchema`),
- * and `registerWebAnswerTool` always, since the answer slot has no guidance key.
+ * back to per field — `registerWebSearchTool` and `registerWebFetchTool` use a
+ * configured guidance field when it is usable (see `GuidanceFieldsSchema`) and
+ * keep the default for any field that is not, while `registerWebAnswerTool`
+ * always uses the defaults because the answer slot has no guidance key.
  */
 export const DEFAULT_WEB_SEARCH_SNIPPET = "Search the web for up-to-date information";
 export const DEFAULT_WEB_SEARCH_GUIDELINES: string[] = [
   "Use web_search for information beyond your training data — recent events, current library versions, live API documentation.",
   'Use the current year from "Current date:" in your context when searching for recent information or documentation.',
   'After answering using search results, include a "Sources:" section listing relevant URLs as markdown hyperlinks: [Title](URL). Never skip this.',
-  "If a call fails for a missing key, ask the user to run /webbox config before proceeding.",
+  "If a call fails for missing configuration, tell the user what the error names and that /webbox config fixes it before proceeding.",
 ];
 
 export const DEFAULT_WEB_FETCH_SNIPPET = "Fetch and read content from a specific URL";

@@ -1,12 +1,10 @@
 /**
  * The `web_fetch` outbound target guard.
  *
- * One boundary, three layers: the URL (scheme + literal-address class), the
- * name it resolves to (every answer must be a public address), and every
- * redirect hop (a host that passed may not bounce the request to one that
- * would not). Separate them and the holes come back — a private literal
- * behind a mapped IPv6 address, a public name pointing at 169.254.169.254, or
- * a 302 to loopback.
+ * The guard covers the URL (scheme + literal-address class), the name it resolves to (every answer
+ * must be a public address), and every redirect hop (a host that passed may not bounce the request
+ * to one that would not). Separate them and the holes come back — a private literal behind a mapped
+ * IPv6 address, a public name pointing at 169.254.169.254, or a 302 to loopback.
  *
  * The guard's answers are binding only together with `transport.ts`:
  * each request gets its own undici agent whose `connect.lookup` can answer
@@ -38,10 +36,10 @@ function parseIpv4(hostname: string): [number, number, number, number] | null {
  *
  * Spelled out as ranges rather than `node:net`'s `BlockList` on purpose: the
  * list would need the same number of `addSubnet` calls, and it disagrees with
- * this code where the two boundaries actually matter — it reads `010.0.0.1` as
+ * this code where the boundaries actually matter — it reads `010.0.0.1` as
  * "not an address" (so the name would go to DNS and be accepted) and does not
- * classify IPv4-compatible `::10.0.0.1`, only mapped `::ffff:10.0.0.1`. Both
- * are pinned in `tests/url-guard.test.ts`.
+ * classify IPv4-compatible `::10.0.0.1`, only mapped `::ffff:10.0.0.1`. Those
+ * cases are pinned in `tests/url-guard.test.ts`.
  *
  * @param octets - The four octets.
  * @returns Whether the address is loopback, private, link-local, reserved or
@@ -147,7 +145,7 @@ export function isIpLiteral(hostname: string): boolean {
 }
 /**
  * Validates a `web_fetch` URL statically: parseable, http(s), credential-free,
- * and not a private/loopback literal or name.
+ * and not a non-public literal or name.
  *
  * Runs before the provider is resolved, so a bad URL never depends on (or leaks
  * through) provider configuration.
@@ -170,7 +168,7 @@ export function parseAndAssertHttpUrl(raw: string): URL {
     throw new Error(`Credentials in the URL are not supported: ${parsed.host}`);
   }
   if (isBlockedHost(parsed.hostname)) {
-    throw new Error(`Refusing to fetch private/loopback address: ${parsed.hostname}`);
+    throw new Error(`Refusing to fetch non-public address: ${parsed.hostname}`);
   }
   return parsed;
 }
@@ -228,7 +226,7 @@ export async function assertFetchableUrl(
     addresses.length === 0 ||
     addresses.some((address) => isIP(address) === 0 || isBlockedHost(address))
   ) {
-    throw new Error(`Refusing to fetch ${parsed.hostname}: it resolves to a private address`);
+    throw new Error(`Refusing to fetch ${parsed.hostname}: it resolves to a blocked address`);
   }
   return { url: parsed, addresses };
 }

@@ -1,6 +1,6 @@
 # Self-hosted backends
 
-Five of the built-in providers can talk to an instance you run yourself, so nothing has to leave your network: **Firecrawl**, **Jina** (both its endpoints), **SearXNG**, **Ollama** and **FastCRW**. Each declares a base URL, and `/webbox` asks for exactly the fields the declaration names — URL first, then the key. No provider supplies its own flow.
+Built-in providers that can talk to an instance you run yourself include **Firecrawl**, **Jina** (its search and reader endpoints), **SearXNG**, **Ollama** and **FastCRW**, so nothing has to leave your network. Each declares a base URL, and `/webbox` asks for exactly the fields the declaration names — URL first, then the key. No provider supplies its own flow.
 
 ## SearXNG
 
@@ -111,7 +111,7 @@ Base-URL resolution: `FASTCRW_URL` → `baseUrls.fastcrw` in the config file →
 
 ## Jina
 
-Both halves take their own URL, since searching and reading are separate services.
+`web_search` and `web_fetch` take their own URL, since searching and reading are separate services.
 
 The reader has an open-source server ([`ghcr.io/jina-ai/reader:oss`](https://github.com/jina-ai/reader)), which takes the target URL as its path — the same shape as `r.jina.ai`:
 
@@ -124,8 +124,8 @@ export JINA_SEARCH_URL=https://search.example.com
 
 The image listens on `8080` (h2c, what Cloud Run talks to) and `8081` (HTTP/1.1, for anything that does not speak h2c); mapping `8081` is the documented quick-try path. Upstream documents the read route this way; it documents no local search route, so `JINA_SEARCH_URL` only helps when you have a search endpoint of your own that answers `GET /<query>` the way `s.jina.ai` does.
 
-Base-URL resolution: `JINA_SEARCH_URL` → `baseUrls.jina.search` → the declared search default for `web_search`, and `JINA_READER_URL` → `baseUrls.jina.fetch` → the declared reader default for `web_fetch`, both listed in [configuration.md](configuration.md#environment-variables). A string at `baseUrls.jina` answers both. The key is still required either way, and `/webbox config` asks for the URL before the key, only for the capabilities the chosen slots use.
+Base-URL resolution: `JINA_SEARCH_URL` → `baseUrls.jina.search` → the declared search default for `web_search`, and `JINA_READER_URL` → `baseUrls.jina.fetch` → the declared reader default for `web_fetch`, each listed in [configuration.md](configuration.md#environment-variables). A string at `baseUrls.jina` answers every capability. The key is still required either way, and `/webbox config` asks for the URL before the key, only for the capabilities the chosen slots use.
 
 ## Note on the host guard
 
-A `FIRECRAWL_API_URL`, `JINA_SEARCH_URL`, `JINA_READER_URL`, `SEARXNG_URL`, `OLLAMA_HOST` or `FASTCRW_URL` pointing at `http://localhost` is intentionally reachable: `web_fetch`'s guard covers the URLs it fetches on the model's behalf, not provider endpoints. See [tool internals](dev/tool-internals.md#host-guard).
+A provider URL pointing at `http://localhost` is intentionally reachable: `FIRECRAWL_API_URL`, `FASTCRW_URL`, `JINA_SEARCH_URL`, `JINA_READER_URL`, `SEARXNG_URL` and `OLLAMA_HOST` are provider endpoints, not pages fetched on the model's behalf, so `web_fetch`'s host guard does not apply to them. See [tool internals](dev/tool-internals.md#host-guard).

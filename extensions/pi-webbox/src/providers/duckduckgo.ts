@@ -109,7 +109,7 @@ function parseDuckduckgoRows(document: HtmlDocument): SearchResult[] {
 
 function challengeError(matched: string): Error {
   return new Error(
-    `DuckDuckGo Search failed: DuckDuckGo returned a challenge page instead of results (matched "${matched}")`,
+    `DuckDuckGo Search failed: challenge page instead of results (matched "${matched}")`,
   );
 }
 
@@ -147,7 +147,7 @@ function parseDuckduckgoResults(html: string, maxResults: number, query: string)
     if (challenge) throw challenge;
     if (!isNoResultsPage(document, visibleText)) {
       throw new Error(
-        "DuckDuckGo Search failed: unexpected HTML response without results or a no-results page",
+        "DuckDuckGo Search failed: unexpected HTML response with neither results nor a no-results marker",
       );
     }
   }

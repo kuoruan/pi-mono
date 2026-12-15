@@ -1,6 +1,7 @@
 /**
- * Unit tests for src/fetch/interceptors/github.ts: the pure logic and the
- * null-return paths that need no real `gh`/`git` call.
+ * Unit tests for src/fetch/interceptors/github.ts and its github/ helpers: URL
+ * parsing, option resolution, mocked gh/git API and clone paths, and path
+ * containment.
  *
  * `execFile` is mocked, so no request leaves for GitHub and no CLI runs.
  */
@@ -355,7 +356,7 @@ describe("reset()", () => {
     makeGhAvailableApisFail();
     expect(await i.checkGhAvailable()).toBe(true);
 
-    // Two probes, not one: the cached verdict really was dropped.
+    // More than one probe: the cached verdict really was dropped.
     expect(versionProbes()).toBe(2);
   });
 });
@@ -1261,7 +1262,7 @@ describe("clone target containment", () => {
     });
 
     const i = make({ clonePath: root });
-    // Two callers share the one in-flight clone.
+    // Callers share the one in-flight clone.
     const firstWaiter = i.intercept("https://github.com/o/r", { format: "text" });
     const secondWaiter = i.intercept("https://github.com/o/r", { format: "text" });
     await vi.waitFor(() => {

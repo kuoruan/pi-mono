@@ -86,7 +86,7 @@ describe("guidance overrides read from a config file", () => {
 
   it("passes unknown sibling keys through, out of reach of the prompt surface", () => {
     // The config file is the user's: keys this extension does not understand are
-    // preserved verbatim. The prompt reads three named fields and nothing else,
+    // preserved verbatim. The prompt reads the named fields and nothing else,
     // so they cannot reach it.
     writeConfig({ guidance: { search: { promptSnippet: "kept", extra: 1 } } });
     const stanza = readConfig().guidance?.search;

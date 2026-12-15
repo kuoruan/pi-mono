@@ -10,12 +10,13 @@ import type {
 import { BaseUrlProvider, toSearchResults } from "#src/providers/vendor.ts";
 import { readApiJson } from "#src/support/http.ts";
 
-// Two regional hosts serve the same path: `.io` is the default, `.com` the
+// Regional hosts serve the same path: `.io` is the default, `.com` the
 // mainland one.
 export const MINIMAX_DEFAULT_URL = "https://api.minimax.io";
 const MINIMAX_API_PATH = "/v1/coding_plan/search";
 // The search endpoint takes the Token Plan credential; an ordinary model key
-// may be refused. `MINIMAX_API_KEY` is the vendor's own name, kept second.
+// may be refused. `MINIMAX_API_KEY` is the vendor's general name and is read
+// second, as a fallback after the Token Plan key.
 const MINIMAX_KEY_ENV_VARS = ["MINIMAX_CODE_PLAN_KEY", "MINIMAX_API_KEY"] as const;
 const MINIMAX_URL_ENV_VAR = "MINIMAX_BASE_URL";
 // `count` is 1–10; the list is trimmed to the caller's size afterwards.

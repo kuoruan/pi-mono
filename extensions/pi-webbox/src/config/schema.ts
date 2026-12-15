@@ -69,7 +69,7 @@ const InterceptorsConfigSchema = Type.Object(
   { additionalProperties: true },
 );
 
-// One key, two shapes with different jobs (ADR 0002): a string is a shared
+// One key with shared and per-slot shapes (ADR 0002): a string is a shared
 // choice for search and fetch; an object chooses per slot, where an omitted field
 // takes that slot's default and an explicit `null` disables the tool. Typed via
 // `Value.Errors`'s paths, so a wrongly typed field loses the whole `provider`

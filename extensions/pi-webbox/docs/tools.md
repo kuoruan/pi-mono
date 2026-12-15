@@ -1,6 +1,6 @@
 # Tools
 
-`pi-webbox` registers two tools and, when you enable it, a third. Pick by what you need back:
+`pi-webbox` registers `web_search` and `web_fetch`, and registers `web_answer` only when you enable it. Pick by what you need back:
 
 | Tool         | Returns                                     | Use it for                                    |
 | ------------ | ------------------------------------------- | --------------------------------------------- |

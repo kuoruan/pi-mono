@@ -194,12 +194,12 @@ function readConnection(value: unknown): Read<ProviderConnection | undefined> {
       return { ok: false, reason: "connection.baseUrl must be an object when set" };
     }
     const spec = baseUrl as Record<string, unknown>;
-    // The capability keys tell the two forms apart: one declaration covering
-    // every capability, or one per capability. Keying on them rather than on
+    // The capability keys tell the shared and per-capability forms apart: one
+    // declaration covering every capability, or one per capability. Keying on them rather than on
     // `required` keeps a missing `required` reported as exactly that.
     const perCapability = PROVIDER_TOOLS.flatMap((tool) => {
       // Read once: a module object may define a getter, and validating one value
-      // while reading another is how a declaration becomes two.
+      // while reading another is how a declaration ends up split.
       const entry = spec[tool];
       return entry === undefined ? [] : [{ tool, entry }];
     });

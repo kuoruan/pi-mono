@@ -93,7 +93,7 @@ export function configuredBaseUrlEntry(
  * Reads the base URL a provider's config entry gives one scope. A string is the
  * shorthand: it answers for whichever capability asks. A per-capability object
  * is read only for a split declaration — the form is written for one, so
- * honouring it for the other would make two surfaces disagree about one file.
+ * honouring it for the other would make the surfaces disagree about one file.
  *
  * @param config - The parsed config.
  * @param name - The provider name.

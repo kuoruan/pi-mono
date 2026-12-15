@@ -10,7 +10,7 @@ Where the config file lives, every key it accepts, how malformed values are hand
 
 The path is derived from Pi's agent directory, so `PI_CODING_AGENT_DIR` (or `pi --agent-dir <dir>`) moves it along with the rest of Pi's state: the file becomes `<agent-dir>/webbox/config.json`.
 
-Two deliberate limits:
+Deliberate limits:
 
 - **Global only.** There is no project-level layer. The file holds provider API keys, and a `<project>/.pi/` layer is a directory people commit. Set the provider's key environment variable instead when a per-project key is needed — environment variables already win over this file.
 - **Not inside `extensions/`.** `<agent-dir>/extensions/` is Pi's extension discovery directory; a module dropped there can be executed by Pi itself. `webbox/` is not scanned, so nothing in it runs unless this extension loads it — which it does for `providers/`, on purpose. See [custom-providers.md](dev/custom-providers.md).
@@ -20,7 +20,7 @@ Adding `"$schema": "https://raw.githubusercontent.com/kuoruan/pi-mono/master/ext
 The file is written with mode `0o600` (user read/write only). The chmod is best-effort: some filesystems ignore it, and it never gates whether the save succeeded. When the write itself fails, `/webbox` says so explicitly rather than claiming a save:
 
 ```
-Failed to save web search config to ~/.pi/agent/webbox/config.json — disk write failed
+Failed to save web tools config to ~/.pi/agent/webbox/config.json — the file could not be written
 ```
 
 ## Keys
@@ -36,7 +36,7 @@ Failed to save web search config to ~/.pi/agent/webbox/config.json — disk writ
 | `guidance.fetch.promptSnippet`                               | string                                                   | `"Fetch and read content from a specific URL"`             | One-line description the model sees for `web_fetch`                                                                                                                                                                                                                                                         |
 | `guidance.fetch.promptGuidelines`                            | string[]                                                 | 4 built-in lines                                           | Usage rules the model sees for `web_fetch`                                                                                                                                                                                                                                                                  |
 | `guidance.search.description` / `guidance.fetch.description` | string                                                   | one built-in line per tool                                 | The tool's `description` — the paragraph the model reads before the parameters                                                                                                                                                                                                                              |
-| `proxy`                                                      | `string \| { api?, fetch? }`                             | `"direct"` for both paths                                  | Where outbound requests go: `"direct"`, `"env"` for the standard proxy variables, or a proxy URL — see [Network and proxies](#network-and-proxies)                                                                                                                                                          |
+| `proxy`                                                      | `string \| { api?, fetch? }`                             | `"direct"` for every path                                  | Where outbound requests go: `"direct"`, `"env"` for the standard proxy variables, or a proxy URL — see [Network and proxies](#network-and-proxies)                                                                                                                                                          |
 | `interceptors.github`                                        | `boolean \| object`                                      | absent → disabled                                          | GitHub URL interceptor opt-in — see [github-interceptor.md](github-interceptor.md)                                                                                                                                                                                                                          |
 
 Every key is optional, and unknown keys round-trip untouched — the file is never rewritten to drop fields it does not recognise.
@@ -66,24 +66,24 @@ Each provider can send extra headers, configured per provider and split by the r
 
 The provider named for `target` is the one that fetches the page, which is not always the provider that searches: a shared `provider: "brave"` cannot fetch, so the fetch slot falls back to `http` and reads `headers.http.target` — `headers.brave.target` is accepted and reported, but never sent. A page answered by an interceptor (a GitHub URL) never enters the HTTP pipeline, so no `target` header is sent either.
 
-A provider that never fetches a page has no use for one of the two: `http` has no endpoint of its own, so `headers.http.api` is read and validated but unused, and a vendor that never delegates has no use for `target`. Both are accepted rather than refused, since the same provider entry is also what a user module reads; `/webbox status` marks the half a built-in provider's requests cannot carry with `(not used by this provider)`.
+A provider that never fetches a page has no use for one map: `http` has no endpoint of its own, so `headers.http.api` is read and validated but unused, and a vendor that never delegates has no use for `target`. Either map is accepted rather than refused, since the same provider entry is also what a user module reads; `/webbox status` marks the half a built-in provider's requests cannot carry with `(not used by this provider)`.
 
 The split keeps a credential where it belongs: an `api` header never reaches a page, and a `target` header never reaches a vendor's API. `"*"` is an explicit opt-in to send those headers to any URL the model asks for.
 
 Headers are merged over what the client builds for itself, matching names case-insensitively — a configured `authorization` replaces the adapter's `Authorization` rather than adding a second value. A configured header that replaces an authentication header does **not** satisfy a declared `connection.apiKey`: the provider still reports the key as missing until it is set.
 
-An entry that cannot be sent is dropped when it is read, and the rest still apply: the name must be an RFC 9110 field name and not one the transport owns (`host`, `content-length`, `connection`, `transfer-encoding`); the value may not contain CR or LF; both must be Latin-1; and one name may not appear twice in different case. `/webbox status` reports how many entries are in effect and how many were dropped — counts, never a name or a value.
+An entry that cannot be sent is dropped when it is read, and the rest still apply: the name must be an RFC 9110 field name and not one the transport owns (`host`, `content-length`, `connection`, `transfer-encoding`); the value may not contain CR or LF; each must be Latin-1; and one name may not appear twice in different case. `/webbox status` reports how many entries are in effect and how many were dropped — counts, never a name or a value.
 
 Headers stop at an origin boundary: an `api` set stops applying at the first redirect hop that leaves the endpoint's origin, and a `target` set is re-resolved per hop, so a redirect only receives what is configured for the origin it lands on.
 
 ## Network and proxies
 
-`proxy` decides where each path's requests go. The two paths are configured separately:
+`proxy` decides where each path's requests go. `api` and `fetch` are configured separately:
 
 - `api` — a provider's own endpoint: the request that searches or scrapes.
 - `fetch` — the built-in page pipeline: `web_fetch` through the `http` provider, and whatever `fetchPage()` a provider module calls.
 
-Each takes one of three values:
+Allowed values:
 
 | Value                 | Meaning                                                                                                                                                                      |
 | --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -91,7 +91,7 @@ Each takes one of three values:
 | `"env"`               | The standard variables: `HTTPS_PROXY`/`https_proxy`, `HTTP_PROXY`/`http_proxy` and `NO_PROXY`/`no_proxy`. An HTTPS request uses `HTTPS_PROXY`, falling back to `HTTP_PROXY`. |
 | `"http://proxy:8080"` | That proxy, with credentials in the URL's userinfo. `https://` is accepted too.                                                                                              |
 
-A string applies to both paths:
+A string applies to every path:
 
 ```json
 { "proxy": "env" }
@@ -103,7 +103,7 @@ An object decides them separately, where an omitted field is `direct` and never 
 { "proxy": { "api": "direct", "fetch": "http://proxy.corp:8080" } }
 ```
 
-`NO_PROXY` applies in both proxying modes: an entry (`*`, a host, a `.suffix` or `*.suffix`, each optionally with a port) sends that request direct. A trailing dot is the same host, and an IPv6 literal goes in brackets (`[::1]`, `[::1]:8080`). CIDR entries and entries carrying a scheme (`http://example.com`) are not supported. Routing is decided per request and per redirect hop, so a redirect to an exempted host is fetched directly.
+`NO_PROXY` applies whether the proxy comes from the environment or from config: an entry (`*`, a host, a `.suffix` or `*.suffix`, each optionally with a port) sends that request direct. A trailing dot is the same host, and an IPv6 literal goes in brackets (`[::1]`, `[::1]:8080`). CIDR entries and entries carrying a scheme (`http://example.com`) are not supported. Routing is decided per request and per redirect hop, so a redirect to an exempted host is fetched directly.
 
 **What a proxied fetch gives up.** The page pipeline resolves a URL's addresses and pins the socket to the ones it validated. Through a proxy the proxy resolves the name, so that check would describe a request nobody makes: a proxied hop is still checked for protocol, credentials and private _literals_, but a name that resolves to a private address reaches whatever the proxy can reach. `/webbox status` reports this, and `fetch` stays `direct` unless you configure otherwise.
 
@@ -131,7 +131,7 @@ Guidance validation is independently fail-soft: an empty string, a wrong type, o
 
 ## Executor guidance overrides
 
-`promptSnippet` and `promptGuidelines` control what the model is told about each tool. Only two slots take overrides: `guidance.search` and `guidance.fetch`. `web_answer` always ships its built-in snippet, guidelines and description — a `guidance.answer` key is not read.
+`promptSnippet` and `promptGuidelines` control what the model is told about each tool. Overrides are read from `guidance.search` and `guidance.fetch`. `web_answer` always ships its built-in snippet, guidelines and description — a `guidance.answer` key is not read.
 
 ```json
 {
@@ -170,15 +170,15 @@ Each field is independent: omit one and its built-in default is kept.
 | `/webbox providers` | Every provider this load can offer: its capabilities, and what its connection still needs |
 | `/webbox help`      | The command list and when a save takes effect                                             |
 
-Only `config` ever changes anything; the other four read and report. `config` is also the only one that needs a dialog, so without one it says so. Their output travels through the command notification channel, which non-interactive sessions have nowhere to show. An unknown subcommand, or an argument a subcommand does not take, prints the usage line and stops there — a typo never starts a configuration flow.
+Only `config` ever changes anything; the other subcommands read and report. `config` is also the only one that needs a dialog, so without one it says so. Their output travels through the command notification channel, which non-interactive sessions have nowhere to show. An unknown subcommand, or an argument a subcommand does not take, prints the usage line and stops there — a typo never starts a configuration flow.
 
 ### `/webbox config`
 
 Asks for a provider per tool — search, then fetch, then answer. Each prompt lists the slot's current provider first, then the row that turns it off (`None (disables web_search)`, `None (disables web_fetch)` or `None (disables web_answer)`), then the rest, and lists only providers that can serve that slot (so the built-in `http` provider is what "fetch" offers for plain HTTP). A provider is marked `(configured)` when its declaration is satisfied, or with what it still needs (`(no API key)`, `(no base URL)`) otherwise; pressing Enter keeps the current value. Picking the same provider for several slots asks for its fields once.
 
-What it then asks for comes from the provider's declaration, in this order: base URL, then API key. Three answers are distinct — **empty** keeps the stored value, **a single `-`** clears it, and **cancelling** (Esc) abandons the save; each prompt's title states what leaving it empty does. A field whose value comes from an environment variable is reported instead of asked for, because a value typed here would be shadowed by that variable. A provider whose required field is still missing is saved anyway with an error line naming it; the tool reports the same gap before it calls the provider.
+What it then asks for comes from the provider's declaration, in this order: base URL, then API key. The possible answers are distinct — **empty** keeps the stored value, **a single `-`** clears it, and **cancelling** (Esc) abandons the save; each prompt's title states what leaving it empty does. A field whose value comes from an environment variable is reported instead of asked for, because a value typed here would be shadowed by that variable. A provider whose required field is still missing is saved anyway with an error line naming it; the tool reports the same gap before it calls the provider.
 
-Disabling every slot is allowed: the save writes `{"search": null, "fetch": null, "answer": null}`, no tool is registered on the next load, and `/webbox config` is the only way back. Only an explicit `null` disables a slot; an omitted field means "default" (and the answer slot's default is off), which is why `/webbox config` always writes all three.
+Disabling every slot is allowed: the save writes `{"search": null, "fetch": null, "answer": null}`, no tool is registered on the next load, and `/webbox config` is the only way back. Only an explicit `null` disables a slot; an omitted field means "default" (and the answer slot's default is off), which is why `/webbox config` always writes every slot.
 
 A save that would change the registered tool set cannot unregister anything, so `/webbox` says so instead of pretending:
 
@@ -196,25 +196,61 @@ Prints the resolved configuration without changing anything:
 - one line per tool: its provider and the tier that decided it — `config`, `default`, or `fallback` with the name it fell back from — or `disabled (set to null)` / `disabled (no default)` / `invalid (<reason>)` when no provider serves it. `set to null` is a `null` in the file; `no default` is a slot nothing named and no default fills, which is only the answer slot
 - `in effect now:` and `on next load:` lines when the file and this session disagree — a save that changes which tools exist, or an edit made outside `/webbox`, only lands on the next load. Each line reads `search = <provider>, fetch = <provider>, answer = <provider>`, with `(not registered)` for a tool this session does not have
 - which provider modules were skipped, and why
-- one line per provider that declares a connection: its API key and base URL as resolved, each with the tier that supplied it (`env`, `config`, `default` or `unset`), plus the fields it is still missing. A key is shown as its first four characters, `...`, last four; 12 characters or fewer are masked whole as `***`. A base URL is reported as a state — `set`, `unset` or `invalid` — never as the value, which can carry credentials in its userinfo or query string
+- one line per provider that declares a connection: its API key and base URL as resolved, each with the tier that supplied it (`env`, `config`, `default` or `unset`), plus the fields it is still missing. A key is abbreviated to a short prefix and suffix separated by `...`; keys too short to abbreviate safely are masked whole as `***`. A base URL is reported as a state — `set`, `unset` or `invalid` — never as the value, which can carry credentials in its userinfo or query string
 - for a provider with configured [custom request headers](#custom-request-headers): `headers <n> api, <n> target origin(s)`, plus `<n> dropped` for entries that failed validation — counts only, never a name or a value. A provider that declares no connection still gets this line when it has headers, so `headers.http.target` is visible
 - a `URL interceptors:` block reporting the GitHub interceptor's state
 - a `network:` block giving each path's proxy setting: the source it came from (`direct`, the environment variable names, or `config`) and, for a path that can proxy, that proxied hops skip the address checks. A proxy URL is never printed — it can carry credentials
 
 ## Environment variables
 
-| Variable                                                                                                                                                                                                                                                                                                                                                                                                                                                             | Default                     | Effect                                                                                    |
-| -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------- | ----------------------------------------------------------------------------------------- |
-| `BRAVE_SEARCH_API_KEY`, `TAVILY_API_KEY`, `SERPER_API_KEY`, `EXA_API_KEY`, `YOUCOM_API_KEY` (or `YDC_API_KEY`), `JINA_API_KEY`, `FIRECRAWL_API_KEY`, `PERPLEXITY_API_KEY`, `KAGI_API_KEY`, `PARALLEL_API_KEY`, `LINKUP_API_KEY`, `OLLAMA_API_KEY`, `FASTCRW_API_KEY` (or `CRW_API_KEY`), `DEEPSEEK_API_KEY`, `MOONSHOT_API_KEY`, `ZAI_API_KEY`, `QIANFAN_API_KEY`, `DOUBAO_API_KEY`, `MINIMAX_CODE_PLAN_KEY` (or `MINIMAX_API_KEY`), `XAI_API_KEY`, `GEMINI_API_KEY` | —                           | Per-provider keys; win over `apiKeys.<provider>`                                          |
-| `SEARXNG_URL`                                                                                                                                                                                                                                                                                                                                                                                                                                                        | `http://localhost:8080`     | SearXNG's base URL; wins over `baseUrls.searxng`                                          |
-| `OLLAMA_HOST`                                                                                                                                                                                                                                                                                                                                                                                                                                                        | `http://localhost:11434`    | Ollama's base URL; wins over `baseUrls.ollama`                                            |
-| `JINA_SEARCH_URL`                                                                                                                                                                                                                                                                                                                                                                                                                                                    | `https://s.jina.ai`         | Jina's `web_search` half; wins over `baseUrls.jina.search`                                |
-| `JINA_READER_URL`                                                                                                                                                                                                                                                                                                                                                                                                                                                    | `https://r.jina.ai`         | Jina's `web_fetch` half; wins over `baseUrls.jina.fetch`                                  |
-| `FASTCRW_URL`                                                                                                                                                                                                                                                                                                                                                                                                                                                        | `https://api.fastcrw.com`   | FastCRW's base URL; wins over `baseUrls.fastcrw`                                          |
-| `FIRECRAWL_API_URL`                                                                                                                                                                                                                                                                                                                                                                                                                                                  | `https://api.firecrawl.dev` | Firecrawl's base URL; wins over `baseUrls.firecrawl`                                      |
-| `KIMI_BASE_URL`                                                                                                                                                                                                                                                                                                                                                                                                                                                      | `https://api.moonshot.ai`   | Kimi's regional host (`.ai` or `.cn`); wins over `baseUrls.kimi`                          |
-| `ZAI_BASE_URL`                                                                                                                                                                                                                                                                                                                                                                                                                                                       | `https://api.z.ai`          | Z.AI's regional host (`api.z.ai` or `open.bigmodel.cn`); wins over `baseUrls.zai`         |
-| `MINIMAX_BASE_URL`                                                                                                                                                                                                                                                                                                                                                                                                                                                   | `https://api.minimax.io`    | MiniMax's regional host (`.io` or `.com`); wins over `baseUrls.minimax`                   |
-| `GITHUB_TOKEN`                                                                                                                                                                                                                                                                                                                                                                                                                                                       | —                           | Read only to display it masked in `/webbox status`; GitHub auth itself flows through `gh` |
+All values are trimmed, so an empty or whitespace-only variable counts as unset. A provider's environment variable wins over its config-file entry. The `Default` column applies when neither the variable nor the config file supplies a value; the tier order and what an unusable value does are in [provider resolution](dev/provider-resolution.md).
 
-All values are trimmed, so an empty or whitespace-only variable counts as unset. A `Default` applies when neither the variable nor `baseUrls.<provider>` supplies a value. The tier order behind these, and what an unusable value does, is in [provider resolution](dev/provider-resolution.md).
+### Provider API keys
+
+These variables win over `apiKeys.<provider>`. DuckDuckGo, SearXNG and the built-in `http` provider require no API key.
+
+| Provider        | Key variable(s)                                |
+| --------------- | ---------------------------------------------- |
+| Brave           | `BRAVE_SEARCH_API_KEY`                         |
+| Tavily          | `TAVILY_API_KEY`                               |
+| Serper          | `SERPER_API_KEY`                               |
+| Exa             | `EXA_API_KEY`                                  |
+| You.com         | `YOUCOM_API_KEY` (or `YDC_API_KEY`)            |
+| Jina            | `JINA_API_KEY`                                 |
+| Firecrawl       | `FIRECRAWL_API_KEY`                            |
+| FastCRW         | `FASTCRW_API_KEY` (or `CRW_API_KEY`)           |
+| Perplexity      | `PERPLEXITY_API_KEY`                           |
+| Kagi            | `KAGI_API_KEY`                                 |
+| Parallel        | `PARALLEL_API_KEY`                             |
+| Linkup          | `LINKUP_API_KEY`                               |
+| Ollama          | `OLLAMA_API_KEY`                               |
+| DeepSeek        | `DEEPSEEK_API_KEY`                             |
+| Kimi            | `MOONSHOT_API_KEY`                             |
+| Z.AI            | `ZAI_API_KEY`                                  |
+| Baidu (Qianfan) | `QIANFAN_API_KEY`                              |
+| Doubao          | `DOUBAO_API_KEY`                               |
+| MiniMax         | `MINIMAX_CODE_PLAN_KEY` (or `MINIMAX_API_KEY`) |
+| Grok            | `XAI_API_KEY`                                  |
+| Gemini          | `GEMINI_API_KEY`                               |
+
+### Provider base URLs
+
+These variables win over `baseUrls.<provider>`, or over the matching capability entry for Jina.
+
+| Provider      | Variable            | Default                     | Notes                                            |
+| ------------- | ------------------- | --------------------------- | ------------------------------------------------ |
+| SearXNG       | `SEARXNG_URL`       | `http://localhost:8080`     |                                                  |
+| Ollama        | `OLLAMA_HOST`       | `http://localhost:11434`    |                                                  |
+| Jina (search) | `JINA_SEARCH_URL`   | `https://s.jina.ai`         | Wins over `baseUrls.jina.search`                 |
+| Jina (fetch)  | `JINA_READER_URL`   | `https://r.jina.ai`         | Wins over `baseUrls.jina.fetch`                  |
+| FastCRW       | `FASTCRW_URL`       | `https://api.fastcrw.com`   |                                                  |
+| Firecrawl     | `FIRECRAWL_API_URL` | `https://api.firecrawl.dev` |                                                  |
+| Kimi          | `KIMI_BASE_URL`     | `https://api.moonshot.ai`   | Regional host (`.ai` or `.cn`)                   |
+| Z.AI          | `ZAI_BASE_URL`      | `https://api.z.ai`          | Regional host (`api.z.ai` or `open.bigmodel.cn`) |
+| MiniMax       | `MINIMAX_BASE_URL`  | `https://api.minimax.io`    | Regional host (`.io` or `.com`)                  |
+
+### Other variables
+
+| Variable       | Effect                                                                                     |
+| -------------- | ------------------------------------------------------------------------------------------ |
+| `GITHUB_TOKEN` | Read only to display it masked in `/webbox status`; GitHub auth itself flows through `gh`. |

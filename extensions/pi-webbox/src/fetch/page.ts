@@ -145,7 +145,7 @@ async function extractBodyAsText(
   return { text: notice + body };
 }
 
-/** The two things a fetch needs from the outside world. */
+/** What a fetch needs from the outside world. */
 export interface PageNetworkPorts {
   /** One HTTP request, connecting only to the addresses the caller approved. */
   request: (target: URL, init: FetchTransportInit) => Promise<TransportResponse>;
@@ -276,7 +276,7 @@ export function createPageFetcher(ports: PageNetworkPorts): PageFetcher {
           contentLength: contentLengthHeader ? Number(contentLengthHeader) : undefined,
         };
       } catch (error) {
-        // A refused media type and a failed read both abandon an unread body.
+        // A refused media type and a failed read abandon an unread body.
         await releaseHop(served);
         throw error;
       } finally {
