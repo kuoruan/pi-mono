@@ -10,7 +10,7 @@
       "description": "Editor schema association, pointing at this file's $id — ignored at load."
     },
     "provider": {
-      "description": "Backend per tool. A string is one shared choice for search and fetch, and never enables answer; an object names each slot, where an omitted field takes that slot's default (search: brave, fetch: http, answer: off) and null turns that tool off.",
+      "description": "Backend per tool. A string is one shared choice for search and fetch, and never enables answer; an object names each slot, where an omitted field takes that slot's default (search: duckduckgo, fetch: http, answer: off) and null turns that tool off.",
       "oneOf": [
         {
           "type": "string"

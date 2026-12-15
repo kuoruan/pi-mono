@@ -361,7 +361,7 @@ describe("web_fetch.execute — URL validation", () => {
     ).rejects.toThrow(/private\/loopback/);
   });
 
-  // The previous it.each runs against the default provider (brave). SearXNG is
+  // The previous it.each runs against the default provider (duckduckgo). SearXNG is
   // structurally interesting because its baseUrl is allowed to point at
   // loopback (self-hosted) — that exemption must NOT leak to web_fetch, which
   // retrieves arbitrary URLs returned by search. The guard sits in

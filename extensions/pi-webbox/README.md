@@ -17,7 +17,7 @@ pi install ./extensions/pi-webbox       # or from a checkout
 
 Restart the Pi session, then run `/webbox config` to pick a provider and paste its key; `/webbox` on its own shows what is bound now. Exporting the provider's key skips the command entirely.
 
-`web_search` needs credentials for the provider it uses. `web_fetch` retrieves the page locally through the built-in `http` provider (no key, plain HTTP) unless you name a vendor that fetches pages for you — that vendor then bills the call. `web_answer` is off by default and registered only when `provider.answer` names an answer-capable provider, because each answer spends a model call at the vendor.
+`web_search` defaults to DuckDuckGo's keyless HTML endpoint; most other search providers need credentials, while SearXNG and a local Ollama can run without a key. `web_fetch` retrieves the page locally through the built-in `http` provider (no key, plain HTTP) unless you name a vendor that fetches pages for you — that vendor then bills the call. `web_answer` is off by default and registered only when `provider.answer` names an answer-capable provider, because each answer spends a model call at the vendor.
 
 ## Configure
 
@@ -26,7 +26,7 @@ The command is `/webbox` and the config file is `~/.pi/agent/webbox/config.json`
 ## Using it
 
 - [Tool reference](docs/tools.md) — what each tool returns, its parameters, cost and failure modes.
-- [Providers](docs/providers.md) — the twenty-three built-in providers, how to choose one, key and base-URL variables.
+- [Providers](docs/providers.md) — the twenty-four built-in providers, how to choose one, key and base-URL variables.
 - [Configuration](docs/configuration.md) — every config key, custom request headers, proxies, `/webbox status`.
 - [GitHub URL interceptor](docs/github-interceptor.md) — opt-in: a `github.com` URL returns repository content instead of the rendered page.
 

@@ -20,7 +20,7 @@ The plain HTTP → text pipeline needs the same treatment. Left as a dispatch br
 
 - **A string is a shared choice** — "one provider for both tools". `"exa"` means Exa search and Exa fetch. When the shared provider has no `fetch` capability, the fetch slot resolves to the built-in `http` provider **at selection time, before any request**: `"brave"` is Brave search and `http` fetch.
 - **An object is per-slot precision.** A slot may be:
-  - **omitted** → that slot's default (`search` → `brave`, `fetch` → `http`);
+  - **omitted** → that slot's default (`search` → `duckduckgo`, `fetch` → `http`);
   - **`null`** → that tool is not registered;
   - **a name** → that provider, which must have the slot's capability.
 

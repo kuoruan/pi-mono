@@ -6,6 +6,7 @@
  * where it is declared.
  */
 
+import packageJson from "#root/package.json" with { type: "json" };
 import type { ProviderTool } from "#src/catalog/types.ts";
 
 /**
@@ -19,13 +20,22 @@ export const PROVIDER_TOOLS = [
 ] as const satisfies readonly ProviderTool[];
 
 /** The provider each slot uses when the config names none. */
-export const DEFAULT_PROVIDER_NAMES = { search: "brave", fetch: "http" } as const;
+export const DEFAULT_PROVIDER_NAMES = { search: "duckduckgo", fetch: "http" } as const;
 
 /** The environment variable a GitHub token is read from, for the API route. */
 export const GITHUB_TOKEN_ENV_VAR = "GITHUB_TOKEN";
 
 /** The configured-header target that applies to every origin. */
 export const WILDCARD_ORIGIN = "*";
+
+/**
+ * HTTP User-Agent shared by the page fetcher and HTML-backed providers.
+ *
+ * RFC 9110 shape: a legacy-compatible product token followed by a comment with
+ * the real product/version. The version comes from `package.json` so it cannot
+ * drift on release.
+ */
+export const USER_AGENT = `Mozilla/5.0 (compatible; pi-webbox/${packageJson.version})`;
 
 /**
  * Which responses are redirects, and how many a single request follows. Shared

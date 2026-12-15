@@ -76,7 +76,7 @@ export function registerWebTools(pi: ExtensionAPI, opts?: RegisterOptions): void
 
   // One tool per resolved slot. A slot is enabled unless the config disables it
   // with an explicit `null` or names a provider that cannot serve it; the
-  // defaults (`brave` for search, `http` for fetch) mean a config with no
+  // defaults (`duckduckgo` for search, `http` for fetch) mean a config with no
   // `provider` key registers both. The answer slot has no default, so
   // `web_answer` exists only when the config names a provider for it. `/webbox`
   // is registered in every configuration — including one with every slot off,

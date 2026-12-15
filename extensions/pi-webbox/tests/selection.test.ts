@@ -81,7 +81,7 @@ describe("resolveSlot — defaults and the two forms", () => {
     for (const config of [{}, { provider: {} }, { provider: "   " }] as WebToolsConfig[]) {
       expect(slot(config, "search")).toEqual({
         kind: "provider",
-        provider: { name: "brave", source: "default" },
+        provider: { name: "duckduckgo", source: "default" },
       });
       expect(slot(config, "fetch")).toEqual({
         kind: "provider",
@@ -126,7 +126,7 @@ describe("resolveSlot — defaults and the two forms", () => {
 
   it("leaves an omitted object field on its default", () => {
     expect(slot({ provider: { fetch: "exa" } }, "search")).toMatchObject({
-      provider: { name: "brave", source: "default" },
+      provider: { name: "duckduckgo", source: "default" },
     });
     expect(slot({ provider: { search: "exa" } }, "fetch")).toMatchObject({
       provider: { name: "http", source: "default" },
@@ -157,7 +157,7 @@ describe("resolveSlot — defaults and the two forms", () => {
 
   it("treats a blank field as omitted", () => {
     expect(slot({ provider: { search: "  ", fetch: "exa" } }, "search")).toMatchObject({
-      provider: { name: "brave", source: "default" },
+      provider: { name: "duckduckgo", source: "default" },
     });
   });
 
@@ -655,6 +655,7 @@ describe("getVisibleProviderNames", () => {
     };
     expect(getVisibleProviderNames(catalog, config, boundTo(config), "search").names).toEqual([
       "exa",
+      "duckduckgo",
       "tavily",
       "serper",
       "searxng",
@@ -665,8 +666,8 @@ describe("getVisibleProviderNames", () => {
   it("advertises the caller's binding first", () => {
     const config: WebToolsConfig = { provider: { fetch: "exa" } };
     expect(getVisibleProviderNames(catalog, config, boundTo(config), "search")).toEqual({
-      active: { name: "brave", source: "default" },
-      names: ["brave", "searxng", "ollama"],
+      active: { name: "duckduckgo", source: "default" },
+      names: ["duckduckgo", "searxng", "ollama"],
     });
   });
 
@@ -679,7 +680,10 @@ describe("getVisibleProviderNames", () => {
 
   it("offers only the local providers when the catalog has no other search-capable one", () => {
     catalog = loadProviderModules({
-      builtin: [...BUILTIN_PROVIDERS.filter((meta) => meta.name !== "brave"), FETCH_ONLY],
+      builtin: [
+        ...BUILTIN_PROVIDERS.filter((meta) => meta.name !== "brave" && meta.name !== "duckduckgo"),
+        FETCH_ONLY,
+      ],
     });
     expect(getVisibleProviderNames(catalog, {}, BRAVE_DEFAULT, "search").names).toEqual([
       "searxng",
@@ -699,7 +703,7 @@ describe("getVisibleProviderNames", () => {
     const config: WebToolsConfig = { provider: { search: "fetchonly" } };
     const { active, names } = getVisibleProviderNames(catalog, config, BRAVE_DEFAULT, "search");
     expect(active).toEqual({ name: "brave", source: "default" });
-    expect(names).toEqual(["brave", "searxng", "ollama"]);
+    expect(names).toEqual(["brave", "duckduckgo", "searxng", "ollama"]);
   });
 
   it("never lists a bogus search provider", () => {
@@ -708,7 +712,7 @@ describe("getVisibleProviderNames", () => {
     const config: WebToolsConfig = { provider: "bogus", apiKeys: { tavily: "a" } };
     const { active, names } = getVisibleProviderNames(catalog, config, BRAVE_DEFAULT, "search");
     expect(active).toEqual({ name: "brave", source: "default" });
-    expect(names).toEqual(["brave", "tavily", "searxng", "ollama"]);
+    expect(names).toEqual(["brave", "duckduckgo", "tavily", "searxng", "ollama"]);
   });
 
   it("offers the providers of the capability the call needs", () => {
@@ -738,6 +742,7 @@ describe("getVisibleProviderNames", () => {
   it("never returns an empty list while a search provider is usable", () => {
     expect(getVisibleProviderNames(catalog, {}, BRAVE_DEFAULT, "search").names).toEqual([
       "brave",
+      "duckduckgo",
       "searxng",
       "ollama",
     ]);
@@ -760,14 +765,14 @@ describe("assertKnownProvider", () => {
     // Written out rather than derived from the same helper the message uses, so
     // a name leaking into the list fails instead of blessing itself.
     expect(messageOf(() => assertKnownProvider(catalog, "bogus", "search"))).toBe(
-      'Unknown web_search provider: "bogus". Valid providers: brave, tavily, serper, exa, youcom, jina, firecrawl, fastcrw, perplexity, kagi, parallel, linkup, searxng, ollama, deepseek, kimi, zai, baidu, doubao, minimax',
+      'Unknown web_search provider: "bogus". Valid providers: brave, duckduckgo, tavily, serper, exa, youcom, jina, firecrawl, fastcrw, perplexity, kagi, parallel, linkup, searxng, ollama, deepseek, kimi, zai, baidu, doubao, minimax',
     );
     expect(catalog.metas.map((meta) => meta.name)).toContain("http");
   });
 
   it("rejects a known provider that cannot search, with the same shaped message", () => {
     expect(messageOf(() => assertKnownProvider(catalog, "http", "search"))).toBe(
-      'Unknown web_search provider: "http". Valid providers: brave, tavily, serper, exa, youcom, jina, firecrawl, fastcrw, perplexity, kagi, parallel, linkup, searxng, ollama, deepseek, kimi, zai, baidu, doubao, minimax',
+      'Unknown web_search provider: "http". Valid providers: brave, duckduckgo, tavily, serper, exa, youcom, jina, firecrawl, fastcrw, perplexity, kagi, parallel, linkup, searxng, ollama, deepseek, kimi, zai, baidu, doubao, minimax',
     );
   });
 
@@ -995,7 +1000,7 @@ describe("providerStatus", () => {
     expect(scope).toEqual({
       search: {
         kind: "provider",
-        provider: { name: "brave", source: "default" },
+        provider: { name: "duckduckgo", source: "default" },
       },
       fetch: { kind: "provider", provider: { name: "exa", source: "config" } },
       // An answer spends a model call, so it is off until the config names one.

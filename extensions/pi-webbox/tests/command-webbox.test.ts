@@ -337,6 +337,7 @@ describe("/webbox command", () => {
       "Exa (configured)",
       "None (disables web_search)",
       "Brave (no API key)",
+      "DuckDuckGo (configured)",
       "Tavily (no API key)",
       "Serper (no API key)",
       "You.com (no API key)",
@@ -490,12 +491,12 @@ describe("/webbox command", () => {
     expect(labelsOf(ctx)).toContain("SearXNG (no valid base URL)");
   });
 
-  it("defaults to brave-first when no provider is configured", async () => {
+  it("defaults to duckduckgo-first when no provider is configured", async () => {
     const { captured } = registerAndCapture();
     const ctx = createMockCtx({ hasUI: true });
     selectMock(ctx).mockResolvedValueOnce(undefined);
     await captured.commands.get("webbox")?.handler("config", ctx as never);
-    expect(labelsOf(ctx)[0]).toBe("Brave (no API key)");
+    expect(labelsOf(ctx)[0]).toBe("DuckDuckGo (configured)");
   });
 
   it("saves both slots as null when both are disabled", async () => {
@@ -704,7 +705,7 @@ describe("/webbox command", () => {
       // A failed save must not move the session: the tool keeps the provider it
       // was registered with, and `status` reports no pending change.
       const show = await showReport(captured);
-      expect(show).toContain("search provider: brave");
+      expect(show).toContain("search provider: duckduckgo");
       expect(show).not.toContain("in effect now:");
     } finally {
       rmSync(CONFIG_PATH, { recursive: true, force: true });
@@ -994,7 +995,7 @@ describe("formatShowConfigMessage — provider report", () => {
   it("reports source: default when neither env nor config is set", async () => {
     const { captured } = registerAndCapture();
     const msg = await showReport(captured);
-    expect(msg).toContain("search provider: brave (source: default)");
+    expect(msg).toContain("search provider: duckduckgo (source: default)");
     expect(msg).toContain("fetch provider: http (source: default)");
   });
 
@@ -1007,7 +1008,7 @@ describe("formatShowConfigMessage — provider report", () => {
 
     writeConfig({ provider: { fetch: "exa" } });
     const omitted = await showReport(registerAndCapture().captured);
-    expect(omitted).toContain("search provider: brave (source: default)");
+    expect(omitted).toContain("search provider: duckduckgo (source: default)");
     expect(omitted).toContain("fetch provider: exa (source: config)");
   });
 
@@ -1015,7 +1016,7 @@ describe("formatShowConfigMessage — provider report", () => {
     const { captured } = registerAndCapture();
     writeConfig({ provider: { search: "brave", fetch: null }, apiKeys: { brave: "k" } });
     const msg = await showReport(captured);
-    expect(msg).toContain("in effect now: search = brave, fetch = http");
+    expect(msg).toContain("in effect now: search = duckduckgo, fetch = http");
     expect(msg).toContain("on next load: search = brave, fetch = (not registered)");
     expect(msg).toMatch(/restart Pi/i);
   });

@@ -19,7 +19,7 @@ import type {
   PageFetcher,
   PageRequestOptions,
 } from "#src/catalog/types.ts";
-import { MAX_REDIRECTS, REDIRECT_STATUSES } from "#src/constants.ts";
+import { MAX_REDIRECTS, REDIRECT_STATUSES, USER_AGENT } from "#src/constants.ts";
 import { mergeHeaders } from "#src/support/headers.ts";
 import { routeFor, type ProxyRoute, type ProxySetting } from "#src/support/proxy.ts";
 
@@ -34,9 +34,9 @@ import {
   systemResolveHost,
 } from "./url-guard.ts";
 
-const USER_AGENT = "Mozilla/5.0 (compatible; pi-webbox/0.1.0)";
 const FETCH_ACCEPT_HEADER =
   "text/html,application/xhtml+xml,application/xml;q=0.9,text/plain;q=0.8,*/*;q=0.5";
+
 /** What reading a body produced, and whether the cap cut it short. */
 interface ReadBodyResult {
   text: string;

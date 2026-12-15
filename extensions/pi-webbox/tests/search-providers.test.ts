@@ -93,6 +93,7 @@ beforeEach(() => {
 describe("web_search.execute — provider-independent behavior", () => {
   it("clamps max_results to [1,10]", async () => {
     process.env.BRAVE_SEARCH_API_KEY = "k";
+    writeConfig({ provider: "brave" });
     const sent = stubProvider(
       (u) => u.includes("api.search.brave.com"),
       () => new Response(JSON.stringify({ web: { results: [] } }), { status: 200 }),
@@ -110,24 +111,21 @@ describe("web_search.execute — provider-independent behavior", () => {
     expect(new URL(sent[0].url).searchParams.get("count")).toBe("10");
   });
 
-  it("defaults to brave when no provider configured", async () => {
-    process.env.BRAVE_SEARCH_API_KEY = "k";
+  it("defaults to duckduckgo when no provider configured", async () => {
     const sent = stubProvider(
-      (u) => u.includes("api.search.brave.com"),
+      (u) => u.includes("html.duckduckgo.com"),
       () =>
-        new Response(
-          JSON.stringify({
-            web: { results: [{ title: "T", url: "https://x", description: "snip" }] },
-          }),
-          { status: 200 },
-        ),
+        new Response(`<html><body><div class="no-results">No results found</div></body></html>`, {
+          status: 200,
+          headers: { "Content-Type": "text/html" },
+        }),
     );
     const { captured } = registerAndCapture();
     const r = await captured.tools
       .get("web_search")
       ?.execute?.("tc", { query: "x" }, undefined as never, undefined as never, createMockCtx());
-    expect((r!.details as SearchDetails).backend).toBe("brave");
-    expect(sent[0].url).toContain("api.search.brave.com");
+    expect((r!.details as SearchDetails).backend).toBe("duckduckgo");
+    expect(sent[0].url).toContain("html.duckduckgo.com");
   });
 
   it("keeps serving the provider it was registered with after a save drops the slot", async () => {
@@ -135,6 +133,7 @@ describe("web_search.execute — provider-independent behavior", () => {
     // the registered tool keeps its binding instead of re-reading the file and
     // silently re-pointing itself.
     process.env.BRAVE_SEARCH_API_KEY = "k";
+    writeConfig({ provider: "brave" });
     const sent = stubProvider(
       (u) => u.includes("api.search.brave.com"),
       () => new Response(JSON.stringify({ web: { results: [] } }), { status: 200 }),
@@ -151,6 +150,7 @@ describe("web_search.execute — provider-independent behavior", () => {
 
   it("ignores WEB_SEARCH_PROVIDER", async () => {
     process.env.BRAVE_SEARCH_API_KEY = "k";
+    writeConfig({ provider: "brave" });
     process.env.WEB_SEARCH_PROVIDER = "tavily";
     try {
       const sent = stubProvider(
@@ -940,9 +940,9 @@ describe("web_search.execute — per-call provider override", () => {
     const { captured } = registerAndCapture();
     const params = providerEnum(captured);
     const literals = params.properties.provider?.enum ?? [];
-    // The local providers satisfy their declaration out of the box (a default
-    // URL, an optional key), so they are offered too.
-    expect(literals).toEqual(["exa", "jina", "searxng", "ollama"]);
+    // Providers without required credentials satisfy their declaration out of the
+    // box, so they are offered too.
+    expect(literals).toEqual(["exa", "duckduckgo", "jina", "searxng", "ollama"]);
     expect(params.properties.provider.description).toContain("the call uses exa (config)");
   });
 
@@ -950,8 +950,8 @@ describe("web_search.execute — per-call provider override", () => {
     const { captured } = registerAndCapture();
     const params = providerEnum(captured);
     const literals = params.properties.provider?.enum ?? [];
-    expect(literals).toEqual(["brave", "searxng", "ollama"]);
-    expect(params.properties.provider.description).toContain("the call uses brave (default)");
+    expect(literals).toEqual(["duckduckgo", "searxng", "ollama"]);
+    expect(params.properties.provider.description).toContain("the call uses duckduckgo (default)");
   });
 
   it("does not register web_search when the search slot names an unknown provider", () => {
@@ -972,14 +972,14 @@ describe("web_search provider schema tracks the configured providers (#204)", ()
     writeConfig({ provider: "tavily", apiKeys: { tavily: "tvly-key" } });
     const { captured } = registerAndCapture();
     const schema = providerSchema(captured);
-    expect(schema.names).toEqual(["tavily", "searxng", "ollama"]);
+    expect(schema.names).toEqual(["tavily", "duckduckgo", "searxng", "ollama"]);
     expect(schema.description).not.toContain("brave");
     expect(schema.description).toContain("the call uses tavily (config)");
   });
 
   it("a /webbox save refreshes the schema without a restart", async () => {
     const { captured } = registerAndCapture();
-    expect(providerSchema(captured).names).toEqual(["brave", "searxng", "ollama"]); // nothing configured yet
+    expect(providerSchema(captured).names).toEqual(["duckduckgo", "searxng", "ollama"]); // nothing configured yet
 
     const ctx = createMockCtx({ hasUI: true });
     const input = ctx.ui.input;
@@ -988,7 +988,7 @@ describe("web_search provider schema tracks the configured providers (#204)", ()
     await captured.commands.get("webbox")?.handler("config", ctx as never);
 
     const schema = providerSchema(captured);
-    expect(schema.names).toEqual(["tavily", "searxng", "ollama"]);
+    expect(schema.names).toEqual(["tavily", "duckduckgo", "searxng", "ollama"]);
     expect(schema.description).toContain("the call uses tavily (config)");
   });
 

@@ -52,6 +52,7 @@
   },
   "dependencies": {
     "@mdream/js": "^2.2.1",
+    "htmlparser2": "^12.0.0",
     "jiti": "catalog:",
     "undici": "catalog:"
   },

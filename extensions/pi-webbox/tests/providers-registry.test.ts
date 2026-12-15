@@ -31,6 +31,7 @@ const { stub } = useProviderServer();
 
 const EXPECTED_ORDER = [
   "brave",
+  "duckduckgo",
   "tavily",
   "serper",
   "exa",
@@ -185,6 +186,10 @@ describe("buildProvider — the public construction seam", () => {
       target: "https://api.search.brave.com/res/v1/web/search",
       reply: { web: { results: [] } },
     },
+    duckduckgo: {
+      target: "https://html.duckduckgo.com/html/",
+      reply: `<html><body><div class="no-results">No results found</div></body></html>`,
+    },
     tavily: { target: "https://api.tavily.com/search", reply: { results: [] } },
     serper: { target: "https://google.serper.dev/search", reply: { organic: [] } },
     exa: { target: "https://api.exa.ai/search", reply: { results: [] } },
@@ -215,7 +220,10 @@ describe("buildProvider — the public construction seam", () => {
     async (name, { target, reply }) => {
       const sent = stub(
         () => true,
-        () => new Response(JSON.stringify(reply), { status: 200 }),
+        () =>
+          new Response(typeof reply === "string" ? reply : JSON.stringify(reply), {
+            status: 200,
+          }),
       );
       const provider = buildProvider(CATALOG, name, CREDS);
 

@@ -8,13 +8,13 @@ Three tiers, first match wins:
 
 1. **The `provider` parameter on one call.** Validated against the names that can serve that tool; an unknown name throws. When present, the slot is not consulted at all.
 2. **The slot** — `search`, `fetch` or `answer`, which is what `/webbox config` writes.
-3. **The slot's default**: `brave` for search, `http` for fetch; the answer slot has none.
+3. **The slot's default**: `duckduckgo` for search, `http` for fetch; the answer slot has none.
 
 The schema rule that decides whether the parameter is offered at all, and what the tool's own registration does with it, is in [tool-internals.md](tool-internals.md#per-call-provider-internals).
 
 ## The string form and its fallback
 
-`"exa"` speaks for two slots, search and fetch. If the shared provider cannot fetch (Brave, Perplexity, SearXNG), the fetch slot resolves to the built-in `http` provider — decided at selection time, before any request, and reported by `/webbox status` as `source: fallback`. Nothing else falls back:
+`"exa"` speaks for two slots, search and fetch. If the shared provider cannot fetch (Brave, DuckDuckGo, Perplexity, SearXNG), the fetch slot resolves to the built-in `http` provider — decided at selection time, before any request, and reported by `/webbox status` as `source: fallback`. Nothing else falls back:
 
 - an unknown name is a slot error;
 - a shared provider that cannot search (the built-in `http`) is a search-slot error while the fetch slot still uses it;
@@ -36,7 +36,7 @@ Explicitly naming a provider that lacks the slot's capability is never silently 
 
 A slot error affects that slot only: the tool is not registered and the other slots keep working.
 
-A legal string the catalog cannot serve and a wrongly typed field fail at different layers. The first is a slot resolution — `invalid (<reason>)`, that tool not registered. Only the second reaches the config schema, which drops the whole `provider` key, so every slot falls back — `search` to `brave`, `fetch` to `http`, and `answer` to off, since it has no default (`{ "search": 123 }` is a typo, not a request to disable `web_search`).
+A legal string the catalog cannot serve and a wrongly typed field fail at different layers. The first is a slot resolution — `invalid (<reason>)`, that tool not registered. Only the second reaches the config schema, which drops the whole `provider` key, so every slot falls back — `search` to `duckduckgo`, `fetch` to `http`, and `answer` to off, since it has no default (`{ "search": 123 }` is a typo, not a request to disable `web_search`).
 
 ## API keys
 

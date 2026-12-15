@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 
-import { hostOf, normalizedBaseUrl, parseUrl } from "#src/support/url.ts";
+import {
+  hostOf,
+  isHostWithinDomain,
+  normalizedBaseUrl,
+  parseUrl,
+  resolveHttpUrl,
+} from "#src/support/url.ts";
 
 describe("parseUrl", () => {
   it("returns the URL it can parse", () => {
@@ -37,5 +43,40 @@ describe("normalizedBaseUrl", () => {
 
   it("is empty rather than undefined when nothing is configured", () => {
     expect(normalizedBaseUrl(undefined)).toBe("");
+  });
+});
+
+describe("resolveHttpUrl", () => {
+  it("resolves absolute, protocol-relative and relative hrefs", () => {
+    expect(resolveHttpUrl("https://example.com/a", "https://base.test/")?.href).toBe(
+      "https://example.com/a",
+    );
+    expect(resolveHttpUrl("//cdn.example.com/a.js", "https://base.test/")?.href).toBe(
+      "https://cdn.example.com/a.js",
+    );
+    expect(resolveHttpUrl("/l/?uddg=x", "https://base.test/html/")?.href).toBe(
+      "https://base.test/l/?uddg=x",
+    );
+  });
+
+  it("rejects non-http schemes and unusable values", () => {
+    expect(resolveHttpUrl("javascript:alert(1)", "https://base.test/")).toBeUndefined();
+    expect(resolveHttpUrl("mailto:a@example.com", "https://base.test/")).toBeUndefined();
+    expect(resolveHttpUrl("   ", "https://base.test/")).toBeUndefined();
+    expect(resolveHttpUrl("/a", "not a base")).toBeUndefined();
+  });
+});
+
+describe("isHostWithinDomain", () => {
+  it("matches the domain and subdomains only on label boundaries", () => {
+    expect(isHostWithinDomain("duckduckgo.com", "duckduckgo.com")).toBe(true);
+    expect(isHostWithinDomain("html.duckduckgo.com", "duckduckgo.com")).toBe(true);
+    expect(isHostWithinDomain("evilduckduckgo.com", "duckduckgo.com")).toBe(false);
+    expect(isHostWithinDomain("DUCKDUCKGO.COM", "duckduckgo.com")).toBe(true);
+  });
+
+  it("ignores a trailing dot and rejects an empty domain", () => {
+    expect(isHostWithinDomain("html.duckduckgo.com.", "duckduckgo.com")).toBe(true);
+    expect(isHostWithinDomain("evil.", "")).toBe(false);
   });
 });

@@ -110,6 +110,47 @@ export function isHttpScheme(protocol: string): boolean {
 }
 
 /**
+ * Resolves an href-like value against a base URL without throwing, accepting
+ * only http(s) destinations. Protocol-relative, root-relative and path-relative
+ * values are resolved by the URL standard; `javascript:` and other schemes are
+ * rejected as `undefined`.
+ *
+ * @param value - The URL or href to resolve.
+ * @param base - The base URL to resolve relative values against.
+ * @returns The resolved http(s) URL, or `undefined` when unusable.
+ */
+export function resolveHttpUrl(value: string, base: string): URL | undefined {
+  const trimmed = value.trim();
+  if (!trimmed) return undefined;
+  let url: URL;
+  try {
+    url = new URL(trimmed, base);
+  } catch {
+    return undefined;
+  }
+  return isHttpScheme(url.protocol) ? url : undefined;
+}
+
+/**
+ * Whether a hostname is a domain itself or one of its subdomains. Matching is
+ * label-aware, so `evilduckduckgo.com` is not inside `duckduckgo.com`.
+ *
+ * @param hostname - The hostname as `URL` reports it.
+ * @param domain - The domain to check against.
+ * @returns True for the domain itself or a subdomain.
+ */
+export function isHostWithinDomain(hostname: string, domain: string): boolean {
+  const host = stripTrailingDot(normalizeHostname(hostname));
+  const base = stripTrailingDot(normalizeHostname(domain));
+  if (!base) return false;
+  return host === base || host.endsWith(`.${base}`);
+}
+
+function stripTrailingDot(hostname: string): string {
+  return hostname.endsWith(".") ? hostname.slice(0, -1) : hostname;
+}
+
+/**
  * Whether a URL points at the machine it runs on: the loopback names an
  * adapter uses to decide it is talking to a local server (Ollama), not to a
  * vendor.

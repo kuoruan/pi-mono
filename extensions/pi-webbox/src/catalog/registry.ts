@@ -14,6 +14,7 @@ import { BAIDU_PROVIDER_META } from "#src/providers/baidu.ts";
 import { BRAVE_PROVIDER_META } from "#src/providers/brave.ts";
 import { DEEPSEEK_PROVIDER_META } from "#src/providers/deepseek.ts";
 import { DOUBAO_PROVIDER_META } from "#src/providers/doubao.ts";
+import { DUCKDUCKGO_PROVIDER_META } from "#src/providers/duckduckgo.ts";
 import { EXA_PROVIDER_META } from "#src/providers/exa.ts";
 import { FASTCRW_PROVIDER_META } from "#src/providers/fastcrw.ts";
 import { FIRECRAWL_PROVIDER_META } from "#src/providers/firecrawl.ts";
@@ -46,6 +47,7 @@ import type {
 // optional META fields without per-element narrowing.
 export const BUILTIN_PROVIDERS: readonly ProviderMeta[] = [
   BRAVE_PROVIDER_META,
+  DUCKDUCKGO_PROVIDER_META,
   TAVILY_PROVIDER_META,
   SERPER_PROVIDER_META,
   EXA_PROVIDER_META,
