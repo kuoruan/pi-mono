@@ -60,6 +60,16 @@ const BaseUrlEntrySchema = Type.Union([
   ),
 ]);
 
+const ContentCacheConfigSchema = Type.Object(
+  {
+    enabled: Type.Optional(Type.Boolean()),
+    ttlMinutes: Type.Optional(Type.Number({ minimum: 1 })),
+    maxEntries: Type.Optional(Type.Number({ minimum: 1 })),
+    maxBytes: Type.Optional(Type.Number({ minimum: 1 })),
+  },
+  { additionalProperties: true },
+);
+
 const InterceptorsConfigSchema = Type.Object(
   {
     // Boolean shorthand or per-field overrides. `enabled: false` inside the
@@ -71,18 +81,25 @@ const InterceptorsConfigSchema = Type.Object(
 
 // One key with shared and per-slot shapes (ADR 0002): a string is a shared
 // choice for search and fetch; an object chooses per slot, where an omitted field
-// takes that slot's default and an explicit `null` disables the tool. Typed via
-// `Value.Errors`'s paths, so a wrongly typed field loses the whole `provider`
-// key and every tool falls back to its default (for `answer`: off).
-const ProviderSlotSchema = Type.Union([Type.String(), Type.Null()]);
+// takes that slot's default and an explicit `null` disables the tool. Search and
+// fetch accept an ordered provider list (first is primary, rest are fallbacks),
+// while answer stays a single provider or null. Typed via `Value.Errors`'s paths,
+// so a wrongly typed field loses the whole `provider` key and every tool falls
+// back to its default (for `answer`: off).
+const ProviderSingleSlotSchema = Type.Union([Type.String(), Type.Null()]);
+const ProviderChainSlotSchema = Type.Union([
+  Type.String(),
+  Type.Array(Type.String(), { minItems: 1 }),
+  Type.Null(),
+]);
 
 const ProviderSelectionSchema = Type.Union([
   Type.String(),
   Type.Object(
     {
-      search: Type.Optional(ProviderSlotSchema),
-      fetch: Type.Optional(ProviderSlotSchema),
-      answer: Type.Optional(ProviderSlotSchema),
+      search: Type.Optional(ProviderChainSlotSchema),
+      fetch: Type.Optional(ProviderChainSlotSchema),
+      answer: Type.Optional(ProviderSingleSlotSchema),
     },
     { additionalProperties: true },
   ),
@@ -99,6 +116,7 @@ export const WebToolsConfigSchema = Type.Object(
     headers: Type.Optional(Type.Record(Type.String(), ProviderHeadersSchema)),
     guidance: Type.Optional(WebToolsGuidanceSchema),
     interceptors: Type.Optional(InterceptorsConfigSchema),
+    cache: Type.Optional(ContentCacheConfigSchema),
   },
   { additionalProperties: true },
 );

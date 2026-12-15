@@ -21,10 +21,17 @@ import {
 } from "./github/cache.ts";
 import type { ResolvedGitHubOptions } from "./github/options.ts";
 import { needsRepoSize, planRoute } from "./github/route.ts";
-import { parseGitHubUrl, type GitHubUrlInfo } from "./github/url.ts";
+import {
+  parseGitHubThreadUrl,
+  parseGitHubUrl,
+  type GitHubThreadUrlInfo,
+  type GitHubUrlInfo,
+} from "./github/url.ts";
 import {
   generateCloneContent,
   MAX_TREE_ENTRIES,
+  parseGitHubThreadJson,
+  renderGitHubThread,
   truncateInlineFile,
   truncateReadme,
 } from "./github/views.ts";
@@ -65,6 +72,43 @@ export class GitHubInterceptor implements UrlInterceptor {
 
   async intercept(url: string, opts: InterceptorOpts): Promise<FetchResponse | null> {
     return this.fetchGitHub(url, opts.signal);
+  }
+
+  /**
+   * Reads one issue or pull request through `gh api`. Any failed `gh` call
+   * returns `null`, leaving the URL to the ordinary provider pipeline.
+   *
+   * @param owner - Repository owner.
+   * @param repo - Repository name.
+   * @param info - The parsed issue/pull URL.
+   * @param signal - Cancellation from the request.
+   * @returns The rendered view, or `null` when unavailable.
+   */
+  private async fetchThread(
+    owner: string,
+    repo: string,
+    info: GitHubThreadUrlInfo,
+    signal?: AbortSignal,
+  ): Promise<FetchResponse | null> {
+    if (signal?.aborted) return null;
+    const issueJson = await this.ghApi([`repos/${owner}/${repo}/issues/${info.number}`], {
+      timeoutMs: 10_000,
+      maxBuffer: 2 * 1024 * 1024,
+    });
+    if (issueJson === null || signal?.aborted) return null;
+    const commentsJson = await this.ghApi(
+      [`repos/${owner}/${repo}/issues/${info.number}/comments?per_page=100`],
+      { timeoutMs: 10_000, maxBuffer: 2 * 1024 * 1024 },
+    );
+    if (commentsJson === null || signal?.aborted) return null;
+    const parsed = parseGitHubThreadJson(issueJson, commentsJson);
+    if (!parsed) return null;
+    const data = { ...parsed, kind: info.kind, number: info.number };
+    return {
+      text: renderGitHubThread(data),
+      title: `${owner}/${repo} #${info.number} — ${data.title}`,
+      contentType: "text/plain",
+    };
   }
 
   /**
@@ -431,7 +475,12 @@ export class GitHubInterceptor implements UrlInterceptor {
    */
   private async fetchGitHub(url: string, signal?: AbortSignal): Promise<FetchResponse | null> {
     const info = parseGitHubUrl(url);
-    if (!info) return null;
+    if (!info) {
+      const thread = parseGitHubThreadUrl(url);
+      if (!thread) return null;
+      if (signal?.aborted) return null;
+      return this.fetchThread(thread.owner, thread.repo, thread, signal);
+    }
     // Cancellation is checked before every await the routing takes, so an
     // aborted call never spends a resolution or a subprocess out of politeness.
     if (signal?.aborted) return null;

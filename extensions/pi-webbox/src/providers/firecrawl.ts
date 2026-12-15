@@ -15,10 +15,18 @@ import { emptyContentError, readApiJson } from "#src/support/http.ts";
 export const FIRECRAWL_DEFAULT_URL = "https://api.firecrawl.dev";
 const FIRECRAWL_API_KEY_ENV_VAR = "FIRECRAWL_API_KEY";
 const FIRECRAWL_URL_ENV_VAR = "FIRECRAWL_API_URL";
+const FIRECRAWL_TIME_RANGE: Record<NonNullable<SearchContext["recency"]>, string> = {
+  day: "qdr:d",
+  week: "qdr:w",
+  month: "qdr:m",
+  year: "qdr:y",
+};
+
 export const FIRECRAWL_PROVIDER_META = {
   name: "firecrawl",
   label: "Firecrawl",
   capabilities: { search: true, fetch: true },
+  searchFeatures: { recency: true, includeDomains: true, excludeDomains: true },
   connection: {
     // The cloud API needs a key on every call; a self-hosted instance ignores
     // the token it is sent, so a key is still declared as required.
@@ -86,7 +94,7 @@ export class FirecrawlProvider extends BaseUrlProvider implements FullProvider {
   readonly label = FIRECRAWL_PROVIDER_META.label;
 
   async search(query: string, context: SearchContext): Promise<SearchResponse> {
-    const { maxResults, signal } = context;
+    const { maxResults, signal, recency, includeDomains, excludeDomains } = context;
     const res = await this.request(`${this.baseUrl}/v2/search`, {
       method: "POST",
       headers: {
@@ -96,6 +104,9 @@ export class FirecrawlProvider extends BaseUrlProvider implements FullProvider {
       body: JSON.stringify({
         query,
         limit: maxResults,
+        ...(recency ? { tbs: FIRECRAWL_TIME_RANGE[recency] } : {}),
+        ...(includeDomains?.length ? { includeDomains } : {}),
+        ...(excludeDomains?.length ? { excludeDomains } : {}),
       }),
       signal,
     });

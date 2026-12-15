@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 
+import { Value } from "typebox/value";
 import { describe, expect, it } from "vitest";
 
 import { WebToolsConfigSchema } from "#src/config/schema.ts";
@@ -23,5 +24,15 @@ describe("config schema file", () => {
     expect(SCHEMA.$id).toBe(
       "https://raw.githubusercontent.com/kuoruan/pi-mono/master/extensions/pi-webbox/schemas/config.schema.json",
     );
+  });
+
+  it("accepts provider lists for search and fetch but not for answer", () => {
+    expect(
+      Value.Check(WebToolsConfigSchema, {
+        provider: { search: ["brave", "exa"], fetch: ["http", "jina"] },
+      }),
+    ).toBe(true);
+    expect(Value.Check(WebToolsConfigSchema, { provider: { answer: ["grok"] } })).toBe(false);
+    expect(Value.Check(WebToolsConfigSchema, { provider: { search: [] } })).toBe(false);
   });
 });

@@ -49,6 +49,13 @@ export interface GitHubUrlInfo {
   type: "root" | "blob" | "tree";
 }
 
+export interface GitHubThreadUrlInfo {
+  owner: string;
+  repo: string;
+  kind: "issue" | "pull";
+  number: number;
+}
+
 const OWNER_OR_REPO_RE = /^[A-Za-z0-9._-]+$/;
 const REF_SEGMENT_RE = /^[A-Za-z0-9._@-]+$/;
 
@@ -83,6 +90,42 @@ function isSafeRef(ref: string): boolean {
  * @param url - The URL the model asked for.
  * @returns The parsed target, or `null` when this is not a code URL this interceptor handles.
  */
+/**
+ * Parses a single GitHub issue or pull request URL. Lists and sub-tabs are not
+ * claimed here, so they keep falling through to the ordinary fetch path.
+ *
+ * @param url - The URL the model asked for.
+ * @returns The parsed thread target, or `null` when this is not a single issue/pull URL.
+ */
+export function parseGitHubThreadUrl(url: string): GitHubThreadUrlInfo | null {
+  const parsed = parseUrl(url);
+  if (!parsed) return null;
+  const host = parsed.hostname.toLowerCase();
+  if (host !== "github.com" && host !== "www.github.com") return null;
+  const segments = parsed.pathname
+    .split("/")
+    .filter(Boolean)
+    .map((segment) => {
+      try {
+        return decodeURIComponent(segment);
+      } catch {
+        return segment;
+      }
+    });
+  if (segments.length !== 4) return null;
+  const owner = segments[0] as string;
+  const repo = (segments[1] as string).replace(/\.git$/, "");
+  if (!isSafeName(owner) || !isSafeName(repo)) return null;
+  const section = segments[2]?.toLowerCase();
+  const kind = section === "issues" ? "issue" : section === "pull" ? "pull" : null;
+  if (!kind) return null;
+  const rawNumber = segments[3] as string;
+  if (!/^[1-9]\d*$/.test(rawNumber)) return null;
+  const number = Number.parseInt(rawNumber, 10);
+  if (!Number.isSafeInteger(number)) return null;
+  return { owner, repo, kind, number };
+}
+
 export function parseGitHubUrl(url: string): GitHubUrlInfo | null {
   const parsed = parseUrl(url);
   if (!parsed) return null;

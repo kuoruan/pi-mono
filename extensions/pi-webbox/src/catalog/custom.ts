@@ -35,6 +35,7 @@ import type {
   ProviderConnection,
   ProviderDiagnostic,
   ProviderMeta,
+  SearchFeatures,
 } from "./types.ts";
 
 const PROVIDERS_DIR_NAME = "providers";
@@ -234,6 +235,30 @@ function readConnection(value: unknown): Read<ProviderConnection | undefined> {
 }
 
 /**
+ * Reads a module's optional search feature declaration.
+ *
+ * @param value - The value as read from the module.
+ * @returns The features (absent when unset), or the reason they are not usable.
+ */
+function readSearchFeatures(value: unknown): Read<SearchFeatures | undefined> {
+  if (value === undefined) return { ok: true, value: undefined };
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return { ok: false, reason: "searchFeatures must be an object when set" };
+  }
+  const declared = value as Record<string, unknown>;
+  const features: SearchFeatures = {};
+  for (const field of ["recency", "includeDomains", "excludeDomains"] as const) {
+    const entry = declared[field];
+    if (entry === undefined) continue;
+    if (typeof entry !== "boolean") {
+      return { ok: false, reason: `searchFeatures.${field} must be a boolean when set` };
+    }
+    features[field] = entry;
+  }
+  return { ok: true, value: features };
+}
+
+/**
  * Reads one module's export once, checks it against the contract, and snapshots
  * what the rest of the loader needs. The callbacks are bound to the exported
  * object here, so it keeps its prototype and private fields and is never read
@@ -255,6 +280,10 @@ function validateProviderModule(value: unknown): LoadedProvider | string {
   if (!declaredConnection.ok) return declaredConnection.reason;
   const connection = declaredConnection.value;
 
+  const declaredFeatures = readSearchFeatures(candidate.searchFeatures);
+  if (!declaredFeatures.ok) return declaredFeatures.reason;
+  const searchFeatures = declaredFeatures.value;
+
   const searchEntry = candidate.search;
   if (searchEntry !== undefined && typeof searchEntry !== "function") {
     return "search must be a function when set";
@@ -275,6 +304,7 @@ function validateProviderModule(value: unknown): LoadedProvider | string {
     name: name.trim(),
     label: label.trim(),
     ...(connection ? { connection } : {}),
+    ...(searchFeatures ? { searchFeatures } : {}),
     ...(searchEntry !== undefined ? { search: (searchEntry as ModuleSearch).bind(value) } : {}),
     ...(fetchEntry !== undefined ? { fetch: (fetchEntry as ModuleFetch).bind(value) } : {}),
     ...(answerEntry !== undefined ? { answer: (answerEntry as ModuleAnswer).bind(value) } : {}),

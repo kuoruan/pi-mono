@@ -60,6 +60,10 @@ DeepSeek, Kimi, Z.AI and Doubao each expose their own search product; Baidu's is
 
 A provider can also send headers you configure — an `api` set for its own endpoint, a `target` set for the pages it fetches — see [configuration.md](configuration.md#custom-request-headers).
 
+Search filters are per-provider capabilities declared as metadata. Only providers with a reliable native field declare support: Brave, Tavily, Serper, SearXNG, Exa, Firecrawl and You.com support `recency`; Tavily, Exa, Firecrawl and You.com also support `include_domains` and `exclude_domains`. Calling `web_search` with a filter a provider does not declare fails before any request, rather than accepting the parameter and ignoring it. Custom providers can declare the same fields under `searchFeatures` — see [custom providers](dev/custom-providers.md).
+
+Both `web_search` and `web_fetch` accept a single provider or an ordered provider list in their config slots. A list is a fallback chain: retryable failures and short local HTML extraction can try the next provider, while configuration, request, guard and cancellation errors are never swallowed. See [tools.md](tools.md#web_fetch) and [ADR 0007](adr/0007-provider-chains.md).
+
 ## Choosing a provider
 
 `provider` in the config file is either a shared string or a per-slot object (see [ADR 0002](adr/0002-provider-selection-and-dispatch.md)):
@@ -70,17 +74,20 @@ A provider can also send headers you configure — an `api` set for its own endp
                 "fetch": "tavily",
                 "answer": "grok" } }     // per slot: one key per capability
 
+{ "provider": { "search": ["brave", "exa"],
+                "fetch": ["http", "jina", "tavily"] } } // ordered fallback chains
+
 { "provider": { "search": "brave" } }       // fetch slot keeps its default (`http`)
 { "provider": { "search": "brave",
                 "fetch": null } }           // fetch slot disabled
 ```
 
 - **The slot** decides whether a tool exists: `search` registers `web_search`, `fetch` registers `web_fetch`, `answer` registers `web_answer`.
-- **The provider** decides who executes, and must have that slot's capability.
+- **The provider** decides who executes, and must have that slot's capability. A list for `search` or `fetch` makes its first entry the primary and the rest fallbacks; `answer` accepts only a single provider name.
 - **Omitted** fields take the slot's default: `search` → `duckduckgo`, `fetch` → `http`, `answer` → off. Only an explicit `null` disables a tool; `{}`, a blank string and a missing `provider` key all mean "each slot on its default". Every slot can be disabled, which leaves only `/webbox`.
 - **The string form** speaks for search and fetch only. If the shared provider cannot fetch (Brave, DuckDuckGo, Perplexity, SearXNG), the fetch slot resolves to `http` at selection time, before any request. Answering spends a model call at the vendor, so nothing but an explicit `provider.answer` enables it.
 
-A slot whose name is unknown, or lacks that slot's capability, is a slot error: `/webbox status` reports it as `invalid (<reason>)`, that tool is not registered, and the other slots are untouched. The full error taxonomy is in [provider resolution](dev/provider-resolution.md#slot-errors).
+A slot whose name is unknown, or lacks that slot's capability, is a slot error: `/webbox status` reports it as `invalid (<reason>)`, that tool is not registered, and the other slots are untouched. A provider list is validated the same way: empty lists, duplicate names and entries that cannot serve the slot are errors. The full error taxonomy is in [provider resolution](dev/provider-resolution.md#slot-errors).
 
 ## API keys
 
@@ -89,7 +96,7 @@ Resolved per provider, for the provider name that won above:
 1. The environment variables the provider declares — `BRAVE_SEARCH_API_KEY`, `TAVILY_API_KEY`, and so on. The list is in [configuration.md](configuration.md#environment-variables).
 2. `apiKeys.<provider>` in the config file.
 
-Values are trimmed, so an empty or whitespace-only variable counts as unset. There is **no cross-provider fallback**: if the resolved provider declares a required key and nothing supplies it, the call throws before the provider runs —
+Values are trimmed, so an empty or whitespace-only variable counts as unset. There is **no cross-provider key fallback**: every provider in a chain uses its own key, and if a used provider declares a required key and nothing supplies it, the call throws before that provider runs —
 
 ```
 Provider "exa" needs an API key (set EXA_API_KEY). Run /webbox config to configure it.
@@ -105,7 +112,7 @@ An unusable URL is never replaced by a lower tier: `/webbox` refuses to save one
 
 ## Picker markers
 
-In `/webbox config`, each slot lists its current provider first, then the row that turns the slot off (`None (disables web_search)`, `None (disables web_fetch)` or `None (disables web_answer)`), then every provider that can serve that slot. A provider whose declaration is satisfied is marked `(configured)`; one that is not says what it still needs — `(no API key)` or `(no base URL)` — judged for the slot it is offered for. A provider with no required connection (DuckDuckGo) or a declared default base URL (SearXNG, Ollama) shows as configured without setup.
+In `/webbox config`, each slot lists its current provider first, then the row that turns the slot off (`None (disables web_search)`, `None (disables web_fetch)` or `None (disables web_answer)`), then every provider that can serve that slot. A provider whose declaration is satisfied is marked `(configured)`; one that is not says what it still needs — `(no API key)` or `(no base URL)` — judged for the slot it is offered for. A provider with no required connection (DuckDuckGo) or a declared default base URL (SearXNG, Ollama) shows as configured without setup. A single-to-many chain shows `— chain: primary → fallback`; re-selecting the current primary keeps the fallback tail, and `/webbox status` reports each fallback's readiness.
 
 ## Related
 

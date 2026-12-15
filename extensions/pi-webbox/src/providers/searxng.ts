@@ -28,6 +28,7 @@ export const SEARXNG_PROVIDER_META: ProviderMeta = {
   name: "searxng",
   label: "SearXNG",
   capabilities: { search: true, fetch: false },
+  searchFeatures: { recency: true },
   connection: {
     baseUrl: { required: true, env: [SEARXNG_URL_ENV_VAR], default: SEARXNG_DEFAULT_URL },
   },
@@ -68,7 +69,7 @@ export class SearxngProvider extends BaseUrlProvider implements SearchProvider {
 
   async search(query: string, context: SearchContext): Promise<SearchResponse> {
     const { maxResults, signal } = context;
-    const res = await this.request(this.buildSearchUrl(query), {
+    const res = await this.request(this.buildSearchUrl(query, context), {
       method: "GET",
       headers: { Accept: "application/json" },
       signal,
@@ -78,11 +79,12 @@ export class SearxngProvider extends BaseUrlProvider implements SearchProvider {
     return { results: normalizeSearxngResults(raw, maxResults) };
   }
 
-  private buildSearchUrl(query: string): string {
+  private buildSearchUrl(query: string, context: SearchContext): string {
     const url = new URL(`${this.baseUrl}${SEARXNG_SEARCH_PATH}`);
     url.searchParams.set("q", query);
     url.searchParams.set("format", SEARXNG_FORMAT_JSON);
     url.searchParams.set("safesearch", SEARXNG_SAFESEARCH_OFF);
+    if (context.recency) url.searchParams.set("time_range", context.recency);
     return url.toString();
   }
 

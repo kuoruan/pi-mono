@@ -19,6 +19,7 @@ export const TAVILY_PROVIDER_META = {
   name: "tavily",
   label: "Tavily",
   capabilities: { search: true, fetch: true },
+  searchFeatures: { recency: true, includeDomains: true, excludeDomains: true },
   connection: { apiKey: { required: true, env: [TAVILY_API_KEY_ENV_VAR] } },
   create: (creds: ProviderCredentials, runtime?: ProviderRuntime) =>
     new TavilyProvider({
@@ -65,7 +66,7 @@ export class TavilyProvider extends VendorBackedProvider implements FullProvider
   readonly label = TAVILY_PROVIDER_META.label;
 
   async search(query: string, context: SearchContext): Promise<SearchResponse> {
-    const { maxResults, signal } = context;
+    const { maxResults, signal, recency, includeDomains, excludeDomains } = context;
     const res = await this.request(TAVILY_API_URL, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -73,6 +74,9 @@ export class TavilyProvider extends VendorBackedProvider implements FullProvider
         api_key: this.apiKey,
         query,
         max_results: maxResults,
+        ...(recency ? { time_range: recency } : {}),
+        ...(includeDomains?.length ? { include_domains: includeDomains } : {}),
+        ...(excludeDomains?.length ? { exclude_domains: excludeDomains } : {}),
       }),
       signal,
     });

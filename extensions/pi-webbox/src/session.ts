@@ -9,11 +9,21 @@
  * `/webbox status` prints the applied and pending state.
  */
 
+import {
+  type ContentCache,
+  createContentCache,
+  resolveCacheSettings,
+} from "#src/cache/content-cache.ts";
 import type { PageFetcher, ProviderCatalog, ProviderTool } from "#src/catalog/types.ts";
 import { proxySettingsFor } from "#src/config/proxy.ts";
 import type { WebToolsConfig } from "#src/config/schema.ts";
 import type { ActiveProvider, ToolScope } from "#src/config/slots.ts";
-import { activeProviderOf, isSlotEnabled, resolveToolScope } from "#src/config/slots.ts";
+import {
+  activeProviderOf,
+  isSlotEnabled,
+  providerChainOf,
+  resolveToolScope,
+} from "#src/config/slots.ts";
 import { PROVIDER_TOOLS } from "#src/constants.ts";
 import type { InterceptorChain } from "#src/fetch/interceptors/index.ts";
 import { createSystemPageFetcher } from "#src/fetch/page.ts";
@@ -36,6 +46,8 @@ export interface WebboxSession {
    * load cannot change which specialists the first one consults.
    */
   readonly interceptors: InterceptorChain;
+  /** Persistent content cache when enabled for this load, otherwise null. */
+  readonly contentCache: ContentCache | null;
   /** The tool set this load registered. Fixed for the life of the load. */
   readonly scope: ToolScope;
   /** The provider behind each tool; a same-set save updates this. */
@@ -82,10 +94,12 @@ export function sessionChange(session: WebboxSession, next: ToolScope): SessionC
       (tool) => isSlotEnabled(session.scope[tool]) !== isSlotEnabled(next[tool]),
     ),
     // A slot that stays off has no provider to compare, so it cannot move one.
+    // Compare the whole chain: changing only a fallback entry is a binding change.
     bindingsChanged: PROVIDER_TOOLS.some(
       (tool) =>
         isSlotEnabled(next[tool]) &&
-        activeProviderOf(next[tool])?.name !== session.providers[tool]?.name,
+        providerChainOf(activeProviderOf(next[tool])).join("\0") !==
+          providerChainOf(session.providers[tool]).join("\0"),
     ),
   };
 }
@@ -96,6 +110,8 @@ export interface SessionOptions {
   interceptors: InterceptorChain;
   /** The page fetcher every provider in this load will use. */
   pageFetcher?: PageFetcher;
+  /** Test/embedder override for the content cache. */
+  contentCache?: ContentCache | null;
 }
 
 /**
@@ -113,10 +129,18 @@ export function createSession(
   options: SessionOptions,
 ): WebboxSession {
   const scope = resolveToolScope(catalog, config);
+  const cacheSettings = resolveCacheSettings(config);
+  const contentCache =
+    options.contentCache !== undefined
+      ? options.contentCache
+      : cacheSettings.enabled
+        ? createContentCache(cacheSettings)
+        : null;
   return {
     catalog,
     pageFetcher: options.pageFetcher ?? createSystemPageFetcher(proxySettingsFor(config).fetch),
     interceptors: options.interceptors,
+    contentCache,
     scope,
     providers: bindingsOf(scope),
   };

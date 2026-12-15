@@ -10,7 +10,7 @@
       "description": "Editor schema association, pointing at this file's $id — ignored at load."
     },
     "provider": {
-      "description": "Backend per tool. A string is one shared choice for search and fetch, and never enables answer; an object names each slot, where an omitted field takes that slot's default (search: duckduckgo, fetch: http, answer: off) and null turns that tool off.",
+      "description": "Backend per tool. A string is one shared choice for search and fetch, and never enables answer; an object names each slot, where an omitted field takes that slot's default (search: duckduckgo, fetch: http, answer: off), null turns that tool off, and an ordered string array for search or fetch tries the first provider then the rest on eligible failures.",
       "oneOf": [
         {
           "type": "string"
@@ -19,10 +19,10 @@
           "type": "object",
           "properties": {
             "search": {
-              "$ref": "#/$defs/slot"
+              "$ref": "#/$defs/providerChain"
             },
             "fetch": {
-              "$ref": "#/$defs/slot"
+              "$ref": "#/$defs/providerChain"
             },
             "answer": {
               "$ref": "#/$defs/slot"
@@ -106,6 +106,32 @@
         }
       ]
     },
+    "cache": {
+      "type": "object",
+      "description": "Persistent content cache for successful web_fetch results. Disabled unless enabled is true; when enabled, get_web_content is also registered.",
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "description": "Whether fetched content is cached and get_web_content is registered. Default: false."
+        },
+        "ttlMinutes": {
+          "type": "number",
+          "minimum": 1,
+          "description": "How long a cache entry stays readable, in minutes. Default: 60."
+        },
+        "maxEntries": {
+          "type": "number",
+          "minimum": 1,
+          "description": "Maximum number of cached entries. Default: 128."
+        },
+        "maxBytes": {
+          "type": "number",
+          "minimum": 1,
+          "description": "Maximum total cached bytes. Default: 134217728 (128 MiB)."
+        }
+      },
+      "additionalProperties": true
+    },
     "interceptors": {
       "type": "object",
       "description": "Optional page-fetch interceptors.",
@@ -151,6 +177,24 @@
       "oneOf": [
         {
           "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "providerChain": {
+      "description": "A provider name, an ordered list of provider names (first is primary, the rest are tried in order after eligible failures), or null to turn that tool off. Every name must serve that capability and appear once.",
+      "oneOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string"
+          }
         },
         {
           "type": "null"

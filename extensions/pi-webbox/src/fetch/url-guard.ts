@@ -18,6 +18,7 @@
 import { lookup as dnsLookup } from "node:dns/promises";
 import { isIP } from "node:net";
 
+import { FetchError, invalidRequestError } from "#src/support/errors.ts";
 import { isHttpScheme, normalizeHostname, parseUrl } from "#src/support/url.ts";
 
 /** Resolves a hostname to its addresses; injectable so tests stay offline. */
@@ -156,19 +157,22 @@ export function isIpLiteral(hostname: string): boolean {
  */
 export function parseAndAssertHttpUrl(raw: string): URL {
   const parsed = parseUrl(raw);
-  if (!parsed) throw new Error(`Invalid URL: ${raw}`);
+  if (!parsed) throw invalidRequestError(`Invalid URL: ${raw}`);
   if (!isHttpScheme(parsed.protocol)) {
-    throw new Error(
+    throw invalidRequestError(
       `Unsupported URL protocol: ${parsed.protocol}. Only http and https are supported.`,
     );
   }
   if (parsed.username || parsed.password) {
     // Native fetch refuses URLs with credentials; node:http would turn them
     // into a Basic Authorization header. Keep the refusal.
-    throw new Error(`Credentials in the URL are not supported: ${parsed.host}`);
+    throw invalidRequestError(`Credentials in the URL are not supported: ${parsed.host}`);
   }
   if (isBlockedHost(parsed.hostname)) {
-    throw new Error(`Refusing to fetch non-public address: ${parsed.hostname}`);
+    throw new FetchError(
+      "guard-refused",
+      `Refusing to fetch non-public address: ${parsed.hostname}`,
+    );
   }
   return parsed;
 }
@@ -220,13 +224,16 @@ export async function assertFetchableUrl(
   try {
     addresses = await resolveHost(literal);
   } catch {
-    throw new Error(`Could not resolve host: ${parsed.hostname}`);
+    throw new FetchError("retryable-network", `Could not resolve host: ${parsed.hostname}`);
   }
   if (
     addresses.length === 0 ||
     addresses.some((address) => isIP(address) === 0 || isBlockedHost(address))
   ) {
-    throw new Error(`Refusing to fetch ${parsed.hostname}: it resolves to a blocked address`);
+    throw new FetchError(
+      "guard-refused",
+      `Refusing to fetch ${parsed.hostname}: it resolves to a blocked address`,
+    );
   }
   return { url: parsed, addresses };
 }

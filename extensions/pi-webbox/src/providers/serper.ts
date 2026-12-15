@@ -16,10 +16,18 @@ const SERPER_API_URL = "https://google.serper.dev/search";
 /** The scrape API answers at its host root — there is no path after it. */
 const SERPER_SCRAPE_URL = "https://scrape.serper.dev";
 const SERPER_API_KEY_ENV_VAR = "SERPER_API_KEY";
+const SERPER_TIME_RANGE: Record<NonNullable<SearchContext["recency"]>, string> = {
+  day: "qdr:d",
+  week: "qdr:w",
+  month: "qdr:m",
+  year: "qdr:y",
+};
+
 export const SERPER_PROVIDER_META = {
   name: "serper",
   label: "Serper",
   capabilities: { search: true, fetch: true },
+  searchFeatures: { recency: true },
   connection: { apiKey: { required: true, env: [SERPER_API_KEY_ENV_VAR] } },
   create: (creds: ProviderCredentials, runtime?: ProviderRuntime) =>
     new SerperProvider({
@@ -75,7 +83,7 @@ export class SerperProvider extends VendorBackedProvider implements FullProvider
   readonly label = SERPER_PROVIDER_META.label;
 
   async search(query: string, context: SearchContext): Promise<SearchResponse> {
-    const { maxResults, signal } = context;
+    const { maxResults, signal, recency } = context;
     const res = await this.request(SERPER_API_URL, {
       method: "POST",
       headers: {
@@ -85,6 +93,7 @@ export class SerperProvider extends VendorBackedProvider implements FullProvider
       body: JSON.stringify({
         q: query,
         num: maxResults,
+        ...(recency ? { tbs: SERPER_TIME_RANGE[recency] } : {}),
       }),
       signal,
     });

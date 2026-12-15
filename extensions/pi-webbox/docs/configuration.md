@@ -27,7 +27,7 @@ Failed to save web tools config to ~/.pi/agent/webbox/config.json — the file c
 
 | Key                                                          | Type                                                     | Default                                                    | What it does                                                                                                                                                                                                                                                                                                |
 | ------------------------------------------------------------ | -------------------------------------------------------- | ---------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `provider`                                                   | `string \| { search?, fetch?, answer? }`                 | `search`: `"duckduckgo"`, `fetch`: `"http"`, `answer`: off | Backend per tool: a string is a shared choice (it never enables `answer`); an object names each slot, where an omitted field takes its default and `null` disables that tool — see [providers.md](providers.md#choosing-a-provider)                                                                         |
+| `provider`                                                   | `string \| { search?, fetch?, answer? }`                 | `search`: `"duckduckgo"`, `fetch`: `"http"`, `answer`: off | Backend per tool: a string is a shared choice (it never enables `answer`); an object names each slot, where an omitted field takes its default and `null` disables that tool. `search` and `fetch` also accept an ordered provider list — see [providers.md](providers.md#choosing-a-provider)              |
 | `apiKeys`                                                    | `Record<string, string>`                                 | `{}`                                                       | Per-provider key map, keyed by provider name                                                                                                                                                                                                                                                                |
 | `baseUrls`                                                   | `Record<string, string \| { search?, fetch?, answer? }>` | `{}`                                                       | Base URL per provider; only consulted for providers that declare one (`fastcrw`, `firecrawl`, `jina`, `kimi`, `minimax`, `ollama`, `searxng`, `zai`, or a module that does). A string answers every capability; the object form names each capability, for a provider whose endpoints are separate services |
 | `headers`                                                    | `Record<string, { api?, target? }>`                      | `{}`                                                       | Per-provider request headers — see [Custom request headers](#custom-request-headers)                                                                                                                                                                                                                        |
@@ -38,6 +38,7 @@ Failed to save web tools config to ~/.pi/agent/webbox/config.json — the file c
 | `guidance.search.description` / `guidance.fetch.description` | string                                                   | one built-in line per tool                                 | The tool's `description` — the paragraph the model reads before the parameters                                                                                                                                                                                                                              |
 | `proxy`                                                      | `string \| { api?, fetch? }`                             | `"direct"` for every path                                  | Where outbound requests go: `"direct"`, `"env"` for the standard proxy variables, or a proxy URL — see [Network and proxies](#network-and-proxies)                                                                                                                                                          |
 | `interceptors.github`                                        | `boolean \| object`                                      | absent → disabled                                          | GitHub URL interceptor opt-in — see [github-interceptor.md](github-interceptor.md)                                                                                                                                                                                                                          |
+| `cache`                                                      | `{ enabled?, ttlMinutes?, maxEntries?, maxBytes? }`      | disabled; TTL `60`, `128` entries, `134217728` bytes       | Persistent content cache and `get_web_content` opt-in — see [content cache](#content-cache)                                                                                                                                                                                                                 |
 
 Every key is optional, and unknown keys round-trip untouched — the file is never rewritten to drop fields it does not recognise.
 
@@ -113,6 +114,38 @@ An object decides them separately, where an omitted field is `direct` and never 
 
 **Not routed here**: the extension installs no global `fetch` dispatcher, so `git` and `gh` keep their own proxy configuration, and a provider module's own requests are its own. A `direct` api path runs on the host's `fetch` and therefore inherits a proxy the host process enabled for it (Node started with `NODE_USE_ENV_PROXY=1`, for instance); with `api: "env"` the extension decides instead.
 
+## Provider chains
+
+`provider.search` and `provider.fetch` accept a single provider name or an ordered list. The first entry is the primary provider; the rest are fallbacks tried in order when the primary fails with an eligible error.
+
+```json
+{
+  "provider": {
+    "search": ["brave", "exa"],
+    "fetch": ["http", "jina", "tavily"]
+  }
+}
+```
+
+A string is a one-provider chain and keeps the default behavior: nothing is retried. An explicit per-call `provider` bypasses the whole chain. Retryable network/HTTP failures, provider errors and, for local `http`, extracted HTML shorter than 200 characters may fall back. Configuration errors (including a missing key on a fallback provider), invalid requests, guard refusals, unsupported content and cancellation are never swallowed. Every entry must serve that slot's capability and appear only once; an empty, duplicate or incompatible list is reported by `/webbox status` and refused before a call starts. Fallback is reported in `details.fallbackUsed`, `details.attempts` and a note in the tool text; see [ADR 0007](adr/0007-provider-chains.md).
+
+## Content cache
+
+The persistent content cache is off by default. Setting `cache.enabled: true` stores successful `web_fetch` bodies under `<agent-dir>/webbox/cache/content/` (directory `0700`, files `0600`) and registers `get_web_content` on the next load.
+
+```json
+{
+  "cache": {
+    "enabled": true,
+    "ttlMinutes": 60,
+    "maxEntries": 128,
+    "maxBytes": 134217728
+  }
+}
+```
+
+Cache ids are opaque random ids, not URL hashes. Entries are written atomically and removed when expired, corrupt or over the entry/byte limits. Credentials, cookies, original headers, failures and guard-refused requests are never stored; requests using configured provider `target` headers are skipped by default. `web_fetch` accepts `fresh: true` to bypass a cached hit and store a new result. `details.fullOutputPath` remains the per-call truncation spill file, not a cache path. See [tools.md](tools.md#get_web_content).
+
 ## Failure behaviour
 
 When the file is missing, is not valid JSON, or is a directory, the whole file degrades to an empty config rather than crashing the session. A schema violation degrades per field: only the offending paths are dropped for the session (an empty config remains the floor when nothing salvageable is left).
@@ -126,6 +159,7 @@ Guidance validation is independently fail-soft: an empty string, a wrong type, o
 | `provider`, `apiKeys`, headers | the next tool call (`api` proxy too)             |
 | `fetch` proxy                  | the next extension load — the next session start |
 | `guidance`, `interceptors`     | the next Pi session start                        |
+| `cache`                        | the next Pi session start                        |
 
 `/webbox status` prints `in effect now:` and `on next load:` when the file and the running session disagree.
 
@@ -174,7 +208,7 @@ Only `config` ever changes anything; the other subcommands read and report. `con
 
 ### `/webbox config`
 
-Asks for a provider per tool — search, then fetch, then answer. Each prompt lists the slot's current provider first, then the row that turns it off (`None (disables web_search)`, `None (disables web_fetch)` or `None (disables web_answer)`), then the rest, and lists only providers that can serve that slot (so the built-in `http` provider is what "fetch" offers for plain HTTP). A provider is marked `(configured)` when its declaration is satisfied, or with what it still needs (`(no API key)`, `(no base URL)`) otherwise; pressing Enter keeps the current value. Picking the same provider for several slots asks for its fields once.
+Asks for a provider per tool — search, then fetch, then answer. Each prompt lists the slot's current provider first, then the row that turns it off (`None (disables web_search)`, `None (disables web_fetch)` or `None (disables web_answer)`), then the rest, and lists only providers that can serve that slot (so the built-in `http` provider is what "fetch" offers for plain HTTP). A provider is marked `(configured)` when its declaration is satisfied, or with what it still needs (`(no API key)`, `(no base URL)`) otherwise; a configured chain also shows its providers in order. Pressing Enter keeps the current value, and re-selecting the current primary keeps the configured fallback tail; edit `config.json` to reorder or change the chain. Picking the same provider for several slots asks for its fields once.
 
 What it then asks for comes from the provider's declaration, in this order: base URL, then API key. The possible answers are distinct — **empty** keeps the stored value, **a single `-`** clears it, and **cancelling** (Esc) abandons the save; each prompt's title states what leaving it empty does. A field whose value comes from an environment variable is reported instead of asked for, because a value typed here would be shadowed by that variable. A provider whose required field is still missing is saved anyway with an error line naming it; the tool reports the same gap before it calls the provider.
 
@@ -193,12 +227,13 @@ Without an interactive session it reports that it needs one, and points at `/web
 Prints the resolved configuration without changing anything:
 
 - the config file path in use
-- one line per tool: its provider and the tier that decided it — `config`, `default`, or `fallback` with the name it fell back from — or `disabled (set to null)` / `disabled (no default)` / `invalid (<reason>)` when no provider serves it. `set to null` is a `null` in the file; `no default` is a slot nothing named and no default fills, which is only the answer slot
+- one line per tool: its provider chain and the tier that decided it — `config`, `default`, or `fallback` with the name it fell back from — or `disabled (set to null)` / `disabled (no default)` / `invalid (<reason>)` when no provider serves it. `set to null` is a `null` in the file; `no default` is a slot nothing named and no default fills, which is only the answer slot. Each configured fallback gets a line showing whether it is `ready` or what it is missing
 - `in effect now:` and `on next load:` lines when the file and this session disagree — a save that changes which tools exist, or an edit made outside `/webbox`, only lands on the next load. Each line reads `search = <provider>, fetch = <provider>, answer = <provider>`, with `(not registered)` for a tool this session does not have
 - which provider modules were skipped, and why
 - one line per provider that declares a connection: its API key and base URL as resolved, each with the tier that supplied it (`env`, `config`, `default` or `unset`), plus the fields it is still missing. A key is abbreviated to a short prefix and suffix separated by `...`; keys too short to abbreviate safely are masked whole as `***`. A base URL is reported as a state — `set`, `unset` or `invalid` — never as the value, which can carry credentials in its userinfo or query string
 - for a provider with configured [custom request headers](#custom-request-headers): `headers <n> api, <n> target origin(s)`, plus `<n> dropped` for entries that failed validation — counts only, never a name or a value. A provider that declares no connection still gets this line when it has headers, so `headers.http.target` is visible
 - a `URL interceptors:` block reporting the GitHub interceptor's state
+- a `content cache:` block showing whether the cache is enabled and, when enabled, its limits and directory path
 - a `network:` block giving each path's proxy setting: the source it came from (`direct`, the environment variable names, or `config`) and, for a path that can proxy, that proxied hops skip the address checks. A proxy URL is never printed — it can carry credentials
 
 ## Environment variables

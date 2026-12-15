@@ -28,6 +28,123 @@ export const MAX_INLINE_FILE_CHARS = 100_000;
 /** README bytes kept inline, in either the API or the cloned route. */
 const MAX_README_CHARS = 8192;
 
+/** Bounds for the issue/PR view's conversation section. */
+export const MAX_ISSUE_COMMENTS = 50;
+export const MAX_ISSUE_COMMENT_CHARS = 1000;
+const MAX_ISSUE_OUTPUT_CHARS = 50_000;
+
+export interface GitHubThreadData {
+  kind: "issue" | "pull";
+  number: number;
+  title: string;
+  state: string;
+  author?: string;
+  createdAt?: string;
+  body?: string;
+  comments: Array<{ author?: string; createdAt?: string; body: string }>;
+}
+
+/**
+ * Parses the JSON returned by `gh api` for an issue/pull and its comments.
+ * Untrusted fields are read defensively; a malformed envelope returns `null`.
+ *
+ * @param issueJson - Raw JSON from `repos/<owner>/<repo>/issues/<number>`.
+ * @param commentsJson - Raw JSON from the comments endpoint.
+ * @returns The validated data, or `null` when the response cannot be used.
+ */
+export function parseGitHubThreadJson(
+  issueJson: string,
+  commentsJson: string,
+): Omit<GitHubThreadData, "kind" | "number"> | null {
+  let issue: unknown;
+  let comments: unknown;
+  try {
+    issue = JSON.parse(issueJson);
+    comments = JSON.parse(commentsJson);
+  } catch {
+    return null;
+  }
+  if (!issue || typeof issue !== "object" || !Array.isArray(comments)) return null;
+  const record = issue as Record<string, unknown>;
+  if (typeof record.title !== "string" || typeof record.state !== "string") return null;
+  const user = record.user;
+  const author =
+    user && typeof user === "object" && typeof (user as Record<string, unknown>).login === "string"
+      ? ((user as Record<string, unknown>).login as string)
+      : undefined;
+  return {
+    title: record.title,
+    state: record.state,
+    author,
+    createdAt: typeof record.created_at === "string" ? record.created_at : undefined,
+    body: typeof record.body === "string" ? record.body : undefined,
+    comments: comments.flatMap((entry) => {
+      if (!entry || typeof entry !== "object") return [];
+      const comment = entry as Record<string, unknown>;
+      if (typeof comment.body !== "string") return [];
+      const commentUser = comment.user;
+      return [
+        {
+          author:
+            commentUser &&
+            typeof commentUser === "object" &&
+            typeof (commentUser as Record<string, unknown>).login === "string"
+              ? ((commentUser as Record<string, unknown>).login as string)
+              : undefined,
+          createdAt: typeof comment.created_at === "string" ? comment.created_at : undefined,
+          body: comment.body,
+        },
+      ];
+    }),
+  };
+}
+
+/**
+ * Renders an issue or pull request with bounded body and comments.
+ *
+ * @param data - The validated thread data.
+ * @returns The Markdown view returned to the model.
+ */
+export function renderGitHubThread(data: GitHubThreadData): string {
+  const label = data.kind === "pull" ? "Pull Request" : "Issue";
+  const lines = [
+    `# ${label} #${data.number}: ${data.title}`,
+    "",
+    `- State: ${data.state}`,
+    `- Author: ${data.author ?? "unknown"}`,
+    ...(data.createdAt ? [`- Created: ${data.createdAt}`] : []),
+    "",
+    "## Body",
+    "",
+    data.body?.trim() || "(no body)",
+  ];
+  if (data.comments.length > 0) {
+    const shown = data.comments.slice(0, MAX_ISSUE_COMMENTS);
+    lines.push("", `## Comments (${data.comments.length})`, "");
+    for (const [index, comment] of shown.entries()) {
+      const body =
+        comment.body.length > MAX_ISSUE_COMMENT_CHARS
+          ? `${comment.body.slice(0, MAX_ISSUE_COMMENT_CHARS)}\n[comment truncated]`
+          : comment.body;
+      lines.push(
+        `### Comment ${index + 1}${comment.author ? ` by ${comment.author}` : ""}${comment.createdAt ? ` (${comment.createdAt})` : ""}`,
+        "",
+        body,
+        "",
+      );
+    }
+    if (data.comments.length > MAX_ISSUE_COMMENTS) {
+      lines.push(
+        `[Showing ${MAX_ISSUE_COMMENTS} of ${data.comments.length} comments; remaining comments omitted.]`,
+      );
+    }
+  }
+  const text = lines.join("\n").trim();
+  return text.length > MAX_ISSUE_OUTPUT_CHARS
+    ? `${text.slice(0, MAX_ISSUE_OUTPUT_CHARS)}\n\n[Issue/PR view truncated at ${MAX_ISSUE_OUTPUT_CHARS} chars]`
+    : text;
+}
+
 /**
  * A cap as a note spells it ("100K"), rounded to the nearest thousand. The note
  * is therefore an approximation, not an exact character count.

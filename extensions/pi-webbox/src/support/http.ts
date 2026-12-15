@@ -4,6 +4,7 @@
  * (SearXNG and Ollama keep their own builders).
  */
 import { MAX_REDIRECTS, REDIRECT_STATUSES } from "#src/constants.ts";
+import { classifyHttpStatus, FetchError } from "#src/support/errors.ts";
 import { fetchViaRoute } from "#src/support/proxy-agents.ts";
 import { routeFor, type ProxySetting } from "#src/support/proxy.ts";
 import { isHttpScheme } from "#src/support/url.ts";
@@ -25,11 +26,18 @@ export function capErrorBody(body: string): string {
 
 export async function apiError(label: string, kind: ApiKind, res: Response): Promise<Error> {
   const body = await res.text();
-  return new Error(`${label} ${kind} API error (${res.status}): ${capErrorBody(body)}`);
+  return new FetchError(
+    classifyHttpStatus(res.status),
+    `${label} ${kind} API error (${res.status}): ${capErrorBody(body)}`,
+    { status: res.status },
+  );
 }
 
 export function emptyContentError(label: string, url: string): Error {
-  return new Error(`${label} Fetch API error: no content returned for ${url}`);
+  return new FetchError(
+    "content-quality",
+    `${label} Fetch API error: no content returned for ${url}`,
+  );
 }
 
 // Parses a response body, naming the provider and status when the body is not
@@ -40,7 +48,11 @@ export async function parseJsonBody<T>(res: Response, label: string, kind: ApiKi
   try {
     return JSON.parse(body) as T;
   } catch {
-    throw new Error(`${label} ${kind} API error (${res.status}): response was not valid JSON`);
+    throw new FetchError(
+      "provider-error",
+      `${label} ${kind} API error (${res.status}): response was not valid JSON`,
+      { status: res.status },
+    );
   }
 }
 

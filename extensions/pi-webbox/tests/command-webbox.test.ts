@@ -123,6 +123,20 @@ describe("/webbox command", () => {
     },
   );
 
+  it("status shows a configured provider chain without a separate fallback block", async () => {
+    writeConfig({
+      provider: { search: ["brave", "exa"], fetch: ["http", "jina"] },
+      apiKeys: { exa: "exa-key", jina: "jina-key" },
+    });
+    const { captured } = registerAndCapture();
+    const report = await showReport(captured);
+    expect(report).toContain("search provider: brave → exa (source: config)");
+    expect(report).toContain("fetch provider: http → jina (source: config)");
+    expect(report).toContain("search fallback exa: ready");
+    expect(report).toContain("fetch fallback jina: ready");
+    expect(report).not.toContain("fetch fallback:");
+  });
+
   it("providers never prints a credential or a base URL value", async () => {
     writeConfig({
       apiKeys: { tavily: "tvly-supersecret" },
@@ -247,6 +261,28 @@ describe("/webbox command", () => {
       await captured.commands.get("webbox")?.handler("config", ctx as never);
       expect(inputMock(ctx).mock.calls).toHaveLength(expected);
     }
+  });
+
+  it("keeps a configured provider chain when its current primary is re-selected", async () => {
+    writeConfig({
+      provider: { search: ["brave", "exa"], fetch: "http", answer: null },
+      apiKeys: { brave: "brave-key", exa: "exa-key" },
+    });
+    const { captured } = registerAndCapture();
+    const ctx = createMockCtx({ hasUI: true });
+    answerSelects(
+      ctx,
+      "Brave (configured) — chain: brave → exa",
+      "Built-in HTTP",
+      "None (disables web_answer)",
+    );
+    inputMock(ctx).mockResolvedValueOnce("");
+    await captured.commands.get("webbox")?.handler("config", ctx as never);
+    expect(readConfig().provider).toEqual({
+      search: ["brave", "exa"],
+      fetch: "http",
+      answer: null,
+    });
   });
 
   it("reports what was selected in the success message", async () => {

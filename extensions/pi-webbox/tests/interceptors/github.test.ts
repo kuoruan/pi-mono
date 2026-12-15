@@ -27,7 +27,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { GITHUB_TOKEN_ENV_VAR } from "#src/constants.ts";
 import { DEFAULTS, resolveGitHubOptions } from "#src/fetch/interceptors/github/options.ts";
-import { parseGitHubUrl, type GitHubUrlInfo } from "#src/fetch/interceptors/github/url.ts";
+import {
+  parseGitHubThreadUrl,
+  parseGitHubUrl,
+  type GitHubUrlInfo,
+} from "#src/fetch/interceptors/github/url.ts";
 import { generateCloneContent } from "#src/fetch/interceptors/github/views.ts";
 
 import { createExecFileFake, type FakeExecFile } from "./github-fake.ts";
@@ -1483,6 +1487,138 @@ describe("clone lifecycle — argv, ownership, cleanup", () => {
     } finally {
       rmSync(elsewhere, { recursive: true, force: true });
     }
+  });
+});
+
+describe("parseGitHubThreadUrl", () => {
+  it("parses single issue and pull request URLs", () => {
+    expect(parseGitHubThreadUrl("https://github.com/owner/repo/issues/42")).toEqual({
+      owner: "owner",
+      repo: "repo",
+      kind: "issue",
+      number: 42,
+    });
+    expect(parseGitHubThreadUrl("https://www.github.com/owner/repo/pull/7")).toEqual({
+      owner: "owner",
+      repo: "repo",
+      kind: "pull",
+      number: 7,
+    });
+  });
+
+  it("leaves lists, sub-tabs, invalid numbers and traversal to the ordinary fetch path", () => {
+    for (const url of [
+      "https://github.com/owner/repo/issues",
+      "https://github.com/owner/repo/pulls",
+      "https://github.com/owner/repo/issues/0",
+      "https://github.com/owner/repo/issues/abc",
+      "https://github.com/owner/repo/pull/1/files",
+      "https://github.com/../repo/issues/1",
+    ]) {
+      expect(parseGitHubThreadUrl(url)).toBeNull();
+    }
+  });
+});
+
+function mockThread(
+  commentsBody: string | null = JSON.stringify([
+    { user: { login: "bob" }, created_at: "2025-01-02T00:00:00Z", body: "Comment body" },
+  ]),
+) {
+  mockExecFile.mockImplementation((...args: unknown[]) => {
+    const cmdArgs = args[1] as string[];
+    const cb = args[args.length - 1] as (err: Error | null, stdout?: string) => void;
+    if (cmdArgs[0] === "--version") return cb(null, "gh version 2.0.0");
+    if (cmdArgs[0] === "api") {
+      const endpoint = cmdArgs[1] as string;
+      if (endpoint === "repos/owner/repo/issues/42") {
+        return cb(
+          null,
+          JSON.stringify({
+            title: "Bug report",
+            state: "open",
+            user: { login: "alice" },
+            created_at: "2025-01-01T00:00:00Z",
+            body: "Report body",
+          }),
+        );
+      }
+      if (endpoint.startsWith("repos/owner/repo/issues/42/comments")) {
+        if (commentsBody === null) return cb(new Error("comments failed"), "");
+        return cb(null, commentsBody);
+      }
+      if (endpoint.startsWith("repos/owner/repo/issues/7/comments")) {
+        return cb(null, "[]");
+      }
+      if (endpoint.startsWith("repos/owner/repo/issues/7")) {
+        return cb(
+          null,
+          JSON.stringify({
+            title: "Add feature",
+            state: "closed",
+            user: { login: "carol" },
+            body: "PR body",
+          }),
+        );
+      }
+    }
+    return cb(new Error("not found"), "");
+  });
+}
+
+describe("GitHub issue and pull request reads", () => {
+  it("renders an issue with body, metadata and bounded comments", async () => {
+    mockThread();
+    const r = await make().intercept("https://github.com/owner/repo/issues/42", {
+      format: "text",
+    });
+    expect(r).not.toBeNull();
+    expect(r?.title).toBe("owner/repo #42 — Bug report");
+    expect(r?.text).toContain("# Issue #42: Bug report");
+    expect(r?.text).toContain("- State: open");
+    expect(r?.text).toContain("- Author: alice");
+    expect(r?.text).toContain("Report body");
+    expect(r?.text).toContain("### Comment 1 by bob (2025-01-02T00:00:00Z)");
+    expect(r?.text).toContain("Comment body");
+  });
+
+  it("requests one page of comments and renders at most 50", async () => {
+    mockThread(
+      JSON.stringify(
+        Array.from({ length: 60 }, (_, index) => ({
+          user: { login: `user${index}` },
+          created_at: "2025-01-02T00:00:00Z",
+          body: `Comment ${index}`,
+        })),
+      ),
+    );
+    const r = await make().intercept("https://github.com/owner/repo/issues/42", {
+      format: "text",
+    });
+    const endpoints = mockExecFile.mock.calls
+      .map((call) => (call[1] as string[])[1])
+      .filter((arg): arg is string => typeof arg === "string");
+    expect(endpoints).toContain("repos/owner/repo/issues/42/comments?per_page=100");
+    expect(r?.text).toContain("### Comment 50 by user49");
+    expect(r?.text).not.toContain("### Comment 51 by user50");
+    expect(r?.text).toContain("Showing 50 of 60 comments; remaining comments omitted.");
+  });
+
+  it("renders a pull request and returns null when gh fails", async () => {
+    mockThread();
+    const pr = await make().intercept("https://github.com/owner/repo/pull/7", {
+      format: "text",
+    });
+    expect(pr?.text).toContain("# Pull Request #7: Add feature");
+
+    mockThread(null);
+    expect(
+      await make().intercept("https://github.com/owner/repo/issues/42", { format: "text" }),
+    ).toBeNull();
+    makeGhUnavailable();
+    expect(
+      await make().intercept("https://github.com/owner/repo/issues/42", { format: "text" }),
+    ).toBeNull();
   });
 });
 

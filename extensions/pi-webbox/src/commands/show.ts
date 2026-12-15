@@ -7,7 +7,8 @@
  * in tests without a Pi context.
  */
 
-import { BUILTIN_PROVIDERS } from "#src/catalog/registry.ts";
+import { resolveCacheSettings } from "#src/cache/content-cache.ts";
+import { BUILTIN_PROVIDERS, findProvider } from "#src/catalog/registry.ts";
 import type { ProviderHeaders, ProviderTool } from "#src/catalog/types.ts";
 import { getConfigPath } from "#src/config/config.ts";
 import type { ResolvedValue } from "#src/config/credentials.ts";
@@ -15,6 +16,7 @@ import { resolveProviderHeaders } from "#src/config/headers.ts";
 import { maskApiKey } from "#src/config/mask.ts";
 import { proxySettingsFor } from "#src/config/proxy.ts";
 import {
+  providerReadiness,
   providerReadinessForAll,
   requirementNoun,
   type ProviderRequirement,
@@ -22,6 +24,7 @@ import {
 import type { WebToolsConfig } from "#src/config/schema.ts";
 import {
   isSlotEnabled,
+  providerChainOf,
   resolveToolScope,
   type SlotResolution,
   type ToolScope,
@@ -119,10 +122,24 @@ function describeRequirement(requirement: ProviderRequirement): string {
  *
  * @param session - What this load registered.
  * @param scope - The file as a resolved scope.
+ * @param current - The config as loaded, for fallback readiness.
  * @returns The lines for every slot and, when it applies, the pending note.
  */
-function slotLines(session: WebboxSession, scope: ToolScope): string[] {
+function slotLines(session: WebboxSession, scope: ToolScope, current: WebToolsConfig): string[] {
   const lines = PROVIDER_TOOLS.map((tool) => `  ${tool} provider: ${describeSlot(scope[tool])}`);
+  for (const tool of PROVIDER_TOOLS) {
+    const slot = scope[tool];
+    if (!isSlotEnabled(slot)) continue;
+    for (const name of providerChainOf(slot.provider).slice(1)) {
+      const meta = findProvider(session.catalog, name);
+      if (!meta) continue;
+      const readiness = providerReadiness(session.catalog, meta, current, tool);
+      const state = readiness.ready
+        ? "ready"
+        : `missing ${readiness.missing.map(describeRequirement).join(", ")}`;
+      lines.push(`  ${tool} fallback ${name}: ${state}`);
+    }
+  }
   const change = sessionChange(session, scope);
   if (change.toolsChanged || change.bindingsChanged) {
     lines.push(`  in effect now: ${describeApplied(session.scope, session.providers)}`);
@@ -146,13 +163,14 @@ export function formatStatusReport(current: WebToolsConfig, session: WebboxSessi
   const lines = [
     "Web tools config:",
     `  config file: ${CONFIG_PATH}`,
-    ...slotLines(session, scope),
+    ...slotLines(session, scope, current),
   ];
   // Each section owns its own lines, not the blank line before it, so this order
   // is the only place the report's shape is stated.
   const sections = [
     describeProviders(providers, current),
     describeNetwork(current),
+    describeCache(current),
     describeSkippedModules(session),
     describeInterceptors(session),
   ];
@@ -176,6 +194,24 @@ function describeNetwork(current: WebToolsConfig): string[] {
     "network:",
     `  api: ${describeProxySetting(settings.api, "api")}`,
     `  fetch: ${describeProxySetting(settings.fetch, "fetch")}`,
+  ];
+}
+
+/**
+ * The persistent content cache state and location.
+ *
+ * @param current - The config as loaded.
+ * @returns The section's lines.
+ */
+function describeCache(current: WebToolsConfig): string[] {
+  const settings = resolveCacheSettings(current);
+  if (!settings.enabled) {
+    return ["content cache:", "  status: disabled (opt-in via cache.enabled)"];
+  }
+  return [
+    "content cache:",
+    `  status: enabled (${settings.ttlMs / 60_000} min TTL, ${settings.maxEntries} entries, ${settings.maxBytes} bytes)`,
+    `  dir: ${settings.dir}`,
   ];
 }
 
@@ -309,7 +345,7 @@ export function formatOverview(current: WebToolsConfig, session: WebboxSession):
   const scope = resolveToolScope(session.catalog, current);
   return [
     "Web tools:",
-    ...slotLines(session, scope),
+    ...slotLines(session, scope, current),
     `  config file: ${CONFIG_PATH}`,
     `  commands: /webbox ${SUBCOMMANDS.map((command) => command.name).join(" · ")}`,
   ].join("\n");
@@ -348,10 +384,11 @@ function describeSlot(slot: SlotResolution): string {
   switch (slot.kind) {
     case "provider": {
       const provider = slot.provider;
+      const chain = providerChainOf(provider).join(" → ");
       if (provider.source === "fallback") {
         return `${provider.name} (source: fallback — "${provider.fallbackFrom}" cannot fetch)`;
       }
-      return `${provider.name} (source: ${provider.source})`;
+      return `${chain} (source: ${provider.source})`;
     }
     case "disabled":
       return slot.reason === "null" ? "disabled (set to null)" : "disabled (no default)";
@@ -369,9 +406,9 @@ function describeSlot(slot: SlotResolution): string {
  * @returns One slot per tool, or `(not registered)` for an absent tool.
  */
 function describeApplied(scope: ToolScope, bindings: SessionProviders): string {
-  const slot = (tool: ProviderTool) =>
-    `${tool} = ${
-      isSlotEnabled(scope[tool]) ? (bindings[tool]?.name ?? "(unbound)") : "(not registered)"
-    }`;
+  const slot = (tool: ProviderTool) => {
+    const chain = providerChainOf(bindings[tool]).join(" → ");
+    return `${tool} = ${isSlotEnabled(scope[tool]) ? chain || "(unbound)" : "(not registered)"}`;
+  };
   return PROVIDER_TOOLS.map(slot).join(", ");
 }

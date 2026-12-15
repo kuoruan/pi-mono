@@ -27,6 +27,7 @@ import type {
   ProviderMeta,
   ProviderModuleMeta,
   SearchContext,
+  SearchFeatures,
   SearchProvider,
   SearchResponse,
 } from "#src/catalog/types.ts";
@@ -61,6 +62,7 @@ export type LoadedProvider = {
   name: string;
   label: string;
   connection?: ProviderConnection;
+  searchFeatures?: SearchFeatures;
 } & LoadedCapabilities;
 
 /**
@@ -82,6 +84,7 @@ export function providerMetaFor(custom: LoadedProvider): ProviderMeta {
       answer: custom.answer !== undefined,
     },
     ...(custom.connection ? { connection: custom.connection } : {}),
+    ...(custom.searchFeatures ? { searchFeatures: custom.searchFeatures } : {}),
     create: (creds, runtime) => adaptProvider(custom, creds, runtime?.pageFetcher),
   };
 }

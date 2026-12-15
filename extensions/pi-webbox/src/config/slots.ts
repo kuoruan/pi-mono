@@ -22,7 +22,12 @@ export type ToolScope = Record<ProviderTool, SlotResolution>;
 
 /** The provider a call would use, and which tier decided it. */
 export type ActiveProvider =
-  | { name: string; source: "config" | "default" }
+  | {
+      name: string;
+      source: "config" | "default";
+      /** Ordered providers tried after the primary when the configured slot is an array. */
+      fallbacks?: string[];
+    }
   /** `fallback` keeps the shared choice that had no capability for this slot. */
   | { name: string; source: "fallback"; fallbackFrom: string };
 
@@ -63,7 +68,7 @@ export function isSlotEnabled(slot: SlotResolution): slot is ProviderSlot {
  */
 type SlotInput =
   | { form: "shared"; name: string }
-  | { form: "slot"; value: string | null | undefined };
+  | { form: "slot"; value: string | string[] | null | undefined };
 
 /**
  * The slots the shared `provider: "<name>"` form speaks for. An answer spends a
@@ -84,7 +89,8 @@ function slotInput(config: WebToolsConfig, tool: ProviderTool): SlotInput {
   if (typeof configured === "string") return { form: "shared", name: configured.trim() };
   const value = configured?.[tool];
   if (value === null) return { form: "slot", value: null };
-  const trimmed = value?.trim();
+  if (Array.isArray(value)) return { form: "slot", value: [...value] };
+  const trimmed = typeof value === "string" ? value.trim() : undefined;
   return { form: "slot", value: trimmed ? trimmed : undefined };
 }
 
@@ -98,12 +104,13 @@ function slotInput(config: WebToolsConfig, tool: ProviderTool): SlotInput {
  *
  * @param config - The parsed config.
  * @param tool - The slot to read.
- * @returns The trimmed name, `null` for "disabled", or `undefined` for "unset".
+ * @returns The trimmed name or configured list, `null` for "disabled", or
+ * `undefined` for "unset".
  */
 export function storedSlotValue(
   config: WebToolsConfig,
   tool: ProviderTool,
-): string | null | undefined {
+): string | string[] | null | undefined {
   const input = slotInput(config, tool);
   if (input.form === "shared") {
     return SHARED_FORM_TOOLS.includes(tool) && input.name ? input.name : undefined;
@@ -164,6 +171,11 @@ export function resolveSlot(
   const value = input.value;
   if (value === null) return { kind: "disabled", reason: "null" };
   if (value === undefined) return defaultSlot();
+  if (Array.isArray(value)) {
+    if (tool === "answer")
+      return { kind: "invalid", problem: "Provider list is not supported for answer" };
+    return resolveProviderList(catalog, tool, value);
+  }
 
   const meta = findProvider(catalog, value);
   if (!meta) return { kind: "invalid", problem: `Unknown provider: "${value}"` };
@@ -171,6 +183,53 @@ export function resolveSlot(
     return { kind: "invalid", problem: `Provider "${value}" cannot ${tool}` };
   }
   return { kind: "provider", provider: { name: value, source: "config" } };
+}
+
+/**
+ * Resolves an ordered provider list: first is primary, the rest are fallbacks.
+ * A one-element list resolves to the same shape as the single-name form.
+ *
+ * @param catalog - The providers this session loaded.
+ * @param tool - The capability every entry must serve.
+ * @param raw - The configured provider names.
+ * @returns The resolved chain, or the first configuration problem.
+ */
+function resolveProviderList(
+  catalog: ProviderCatalog,
+  tool: ProviderTool,
+  raw: readonly unknown[],
+): SlotResolution {
+  if (raw.length === 0) {
+    return { kind: "invalid", problem: "Provider list must contain at least one provider" };
+  }
+  const names: string[] = [];
+  for (const entry of raw) {
+    if (typeof entry !== "string") {
+      return { kind: "invalid", problem: "Provider list must contain provider names" };
+    }
+    const name = entry.trim();
+    if (!name) {
+      return { kind: "invalid", problem: "Provider list contains an empty provider name" };
+    }
+    if (names.includes(name)) {
+      return { kind: "invalid", problem: `Duplicate provider in list: "${name}"` };
+    }
+    const meta = findProvider(catalog, name);
+    if (!meta) return { kind: "invalid", problem: `Unknown provider: "${name}"` };
+    if (!meta.capabilities[tool]) {
+      return { kind: "invalid", problem: `Provider "${name}" cannot ${tool}` };
+    }
+    names.push(name);
+  }
+  const [name, ...fallbacks] = names;
+  return {
+    kind: "provider",
+    provider: {
+      name: name as string,
+      source: "config",
+      ...(fallbacks.length > 0 ? { fallbacks } : {}),
+    },
+  };
 }
 
 /**
@@ -200,4 +259,17 @@ export function resolveToolScope(catalog: ProviderCatalog, config: WebToolsConfi
  */
 export function activeProviderOf(slot: SlotResolution): ActiveProvider | undefined {
   return slot.kind === "provider" ? slot.provider : undefined;
+}
+
+/**
+ * The ordered providers a resolved slot tries: the primary first, then any
+ * configured fallbacks.
+ *
+ * @param active - The resolved binding, if the slot has one.
+ * @returns The provider names in try order.
+ */
+export function providerChainOf(active: ActiveProvider | undefined): string[] {
+  if (!active) return [];
+  const fallbacks = "fallbacks" in active ? (active.fallbacks ?? []) : [];
+  return [active.name, ...fallbacks];
 }

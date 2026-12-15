@@ -23,7 +23,12 @@ import {
   requirementNoun,
 } from "#src/config/readiness.ts";
 import type { WebToolsConfig } from "#src/config/schema.ts";
-import { resolveSlot, resolveToolScope, storedSlotValue } from "#src/config/slots.ts";
+import {
+  providerChainOf,
+  resolveSlot,
+  resolveToolScope,
+  storedSlotValue,
+} from "#src/config/slots.ts";
 import { PROVIDER_TOOLS } from "#src/constants.ts";
 import type { WebboxSession } from "#src/session.ts";
 import { sessionChange } from "#src/session.ts";
@@ -119,9 +124,9 @@ export async function runProviderSetup(
   const next: WebToolsConfig = {
     ...draft,
     provider: {
-      search: picks.search.keep ?? picks.search.name ?? null,
-      fetch: picks.fetch.keep ?? picks.fetch.name ?? null,
-      answer: picks.answer.keep ?? picks.answer.name ?? null,
+      search: slotChoiceValue(picks.search),
+      fetch: slotChoiceValue(picks.fetch),
+      answer: singleSlotChoiceValue(picks.answer),
     },
   };
 
@@ -142,8 +147,36 @@ export async function runProviderSetup(
  */
 interface SlotChoice {
   name?: string;
+  /** Fallback tail kept when the current primary provider is re-selected. */
+  fallbacks?: string[];
   /** The stored value to keep untouched — a slot error the user did not fix. */
-  keep?: string;
+  keep?: string | string[];
+}
+
+/**
+ * Turns one pick into the value written for a search/fetch slot. Re-selecting the
+ * current provider keeps its configured fallback tail; choosing another provider
+ * or disabling the tool replaces the whole chain.
+ *
+ * @param pick - The user's choice for the slot.
+ * @returns A provider name, an ordered chain, or `null` for disabled.
+ */
+function slotChoiceValue(pick: SlotChoice): string | string[] | null {
+  if (pick.keep !== undefined) return pick.keep;
+  if (pick.name === undefined) return null;
+  const chain = [pick.name, ...(pick.fallbacks ?? [])];
+  return chain.length > 1 ? chain : pick.name;
+}
+
+/**
+ * The answer slot's single-provider counterpart to {@link slotChoiceValue}.
+ *
+ * @param pick - The user's choice for the answer slot.
+ * @returns The provider name, or `null` for disabled.
+ */
+function singleSlotChoiceValue(pick: SlotChoice): string | null {
+  if (pick.keep !== undefined) return Array.isArray(pick.keep) ? pick.keep.join(" → ") : pick.keep;
+  return pick.name ?? null;
 }
 
 /** One row of a slot prompt: a pick, under the label it is offered as. */
@@ -187,7 +220,13 @@ async function chooseSlot(
     entries.push({ keep: stored, label: `(keep invalid: ${slot.problem})` });
   }
   if (currentMeta) {
-    entries.push({ name: currentMeta.name, label: slotLabel(session, currentMeta, current, tool) });
+    const fallbacks =
+      slot.kind === "provider" ? providerChainOf(slot.provider).slice(1) : undefined;
+    const baseLabel = slotLabel(session, currentMeta, current, tool);
+    const chainSuffix = fallbacks?.length
+      ? ` — chain: ${[currentMeta.name, ...fallbacks].join(" → ")}`
+      : "";
+    entries.push({ name: currentMeta.name, fallbacks, label: `${baseLabel}${chainSuffix}` });
   }
   entries.push({ label: disabledChoice(tool) });
   for (const meta of metas) {
@@ -203,7 +242,9 @@ async function chooseSlot(
   // cancel instead of silently keeping a value the user did not choose.
   const entry = entries[labels.indexOf(selected)];
   if (!entry) return undefined;
-  return entry.keep === undefined ? { name: entry.name } : { keep: entry.keep };
+  return entry.keep === undefined
+    ? { name: entry.name, fallbacks: entry.fallbacks }
+    : { keep: entry.keep };
 }
 
 /**
@@ -484,9 +525,13 @@ function describeSelection(
   // A kept error is its own outcome: neither a provider nor a disabled tool,
   // and saying "disabled" here would contradict the file and `/webbox status`.
   const label = (pick: SlotChoice): string => {
-    if (pick.keep !== undefined) return `invalid (kept: ${pick.keep})`;
+    if (pick.keep !== undefined) {
+      return `invalid (kept: ${Array.isArray(pick.keep) ? pick.keep.join(" → ") : pick.keep})`;
+    }
     if (pick.name === undefined) return "disabled";
-    return findProvider(session.catalog, pick.name)?.label ?? pick.name;
+    return [pick.name, ...(pick.fallbacks ?? [])]
+      .map((name) => findProvider(session.catalog, name)?.label ?? name)
+      .join(" → ");
   };
   const parts = PROVIDER_TOOLS.map((tool) => `${tool} = ${label(picks[tool])}`);
   return `Saved: ${parts.join(", ")} to ${CONFIG_PATH}`;

@@ -6,21 +6,22 @@ The exact order in which the provider for a slot, its API key and its base URL a
 
 Tiers, first match wins:
 
-1. **The `provider` parameter on one call.** Validated against the names that can serve that tool; an unknown name throws. When present, the slot is not consulted at all.
-2. **The slot** — `search`, `fetch` or `answer`, which is what `/webbox config` writes.
+1. **The `provider` parameter on one call.** Validated against the names that can serve that tool; an unknown name throws. When present, it bypasses the configured chain entirely.
+2. **The slot** — `search`, `fetch` or `answer`, which is what `/webbox config` writes. A `search` or `fetch` list resolves to a primary plus ordered fallbacks.
 3. **The slot's default**: `duckduckgo` for search, `http` for fetch; the answer slot has none.
 
 The schema rule that decides whether the parameter is offered at all, and what the tool's own registration does with it, is in [tool-internals.md](tool-internals.md#per-call-provider-internals).
 
 ## The string form and its fallback
 
-`"exa"` speaks for the search and fetch slots. If the shared provider cannot fetch (Brave, DuckDuckGo, Perplexity, SearXNG), the fetch slot resolves to the built-in `http` provider — decided at selection time, before any request, and reported by `/webbox status` as `source: fallback`. Nothing else falls back:
+`"exa"` speaks for the search and fetch slots. If the shared provider cannot fetch (Brave, DuckDuckGo, Perplexity, SearXNG), the fetch slot resolves to the built-in `http` provider — decided at selection time, before any request, and reported by `/webbox status` as `source: fallback`. That selection-time substitution is separate from the runtime fallback chains configured as provider lists:
 
 - an unknown name is a slot error;
 - a shared provider that cannot search (the built-in `http`) is a search-slot error while the fetch slot still uses it;
-- a missing key, a provider failure, a cancellation or an invalid response are the provider's answer, never a reason to fetch the URL again.
+- a provider list is validated entry by entry: empty lists, duplicates and capability mismatches are slot errors, and `answer` does not accept a list;
+- explicit naming never substitutes a provider for a capability gap.
 
-Explicitly naming a provider that lacks the slot's capability is never silently substituted: only the string form's shared choice does that, because the string cannot express different per-slot answers.
+A configured chain falls back only for typed eligible failures (retryable network/HTTP errors, provider errors, and short local HTML extraction); configuration errors, invalid requests, guard refusals, unsupported content and cancellation stop the chain. A missing key on a provider in the chain is a configuration error, not a reason to borrow another provider's credential.
 
 ## Slot errors
 
@@ -47,7 +48,7 @@ Resolved per provider, under whichever provider name won above. Tiers:
 
 Every environment value is trimmed, so an empty or whitespace-only variable is treated as unset and resolution falls through to the next tier.
 
-There is **no cross-provider fallback**, and no key is invented for a provider that does not declare one. If the resolved provider declares a required key and nothing supplies it, the call throws before the provider runs:
+Every provider uses its own key: there is **no cross-provider key fallback**, and no key is invented for a provider that does not declare one. If a used provider declares a required key and nothing supplies it, the call throws before that provider runs:
 
 ```
 Provider "exa" needs an API key (set EXA_API_KEY). Run /webbox config to configure it.

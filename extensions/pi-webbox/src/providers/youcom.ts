@@ -20,6 +20,7 @@ export const YOUCOM_PROVIDER_META = {
   name: "youcom",
   label: "You.com",
   capabilities: { search: true, fetch: true },
+  searchFeatures: { recency: true, includeDomains: true, excludeDomains: true },
   connection: { apiKey: { required: true, env: [YOUCOM_API_KEY_ENV_VAR, YDC_API_KEY_ENV_VAR] } },
   create: (creds: ProviderCredentials, runtime?: ProviderRuntime) =>
     new YouComProvider({
@@ -61,7 +62,7 @@ export class YouComProvider extends VendorBackedProvider implements FullProvider
   readonly label = YOUCOM_PROVIDER_META.label;
 
   async search(query: string, context: SearchContext): Promise<SearchResponse> {
-    const { maxResults, signal } = context;
+    const { maxResults, signal, recency, includeDomains, excludeDomains } = context;
     const res = await this.request(YOUCOM_SEARCH_URL, {
       method: "POST",
       headers: {
@@ -71,6 +72,9 @@ export class YouComProvider extends VendorBackedProvider implements FullProvider
       body: JSON.stringify({
         query,
         count: maxResults,
+        ...(recency ? { freshness: recency } : {}),
+        ...(includeDomains?.length ? { include_domains: includeDomains } : {}),
+        ...(excludeDomains?.length ? { exclude_domains: excludeDomains } : {}),
       }),
       signal,
     });

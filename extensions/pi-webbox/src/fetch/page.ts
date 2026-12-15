@@ -13,6 +13,8 @@
  * every abandoned hop. Extraction happens after the body is in hand.
  */
 
+import type * as UnpdfModule from "unpdf";
+
 import type {
   FetchFormat,
   FetchResponse,
@@ -20,6 +22,7 @@ import type {
   PageRequestOptions,
 } from "#src/catalog/types.ts";
 import { MAX_REDIRECTS, REDIRECT_STATUSES, USER_AGENT } from "#src/constants.ts";
+import { classifyHttpStatus, errorMessage, FetchError, isAbortError } from "#src/support/errors.ts";
 import { mergeHeaders } from "#src/support/headers.ts";
 import { routeFor, type ProxyRoute, type ProxySetting } from "#src/support/proxy.ts";
 
@@ -61,6 +64,8 @@ interface ExtractedBody {
  * unknown, and always untrusted size), so the count is taken while reading.
  */
 const MAX_BODY_BYTES = 4 * 1024 * 1024;
+const MAX_PDF_BYTES = 20 * 1024 * 1024;
+const PDF_SIGNATURE = "%PDF-";
 const BODY_TRUNCATION_NOTE = `[Body truncated at ${MAX_BODY_BYTES / (1024 * 1024)}MB while downloading]`;
 const REQUEST_HEADERS: Record<string, string> = {
   "User-Agent": USER_AGENT,
@@ -83,11 +88,119 @@ async function releaseHop(hop: TransportResponse): Promise<void> {
 }
 
 /**
- * Reads the body as text, stopping at `MAX_BODY_BYTES` of decompressed data.
+ * Reads the body as bytes, refusing more than `limit` bytes.
  *
  * @param res - The response whose body to read.
- * @returns The text read, and whether the cap cut it short.
+ * @param limit - Maximum bytes to keep.
+ * @returns The body bytes.
  */
+async function readBodyBytesWithLimit(res: Response, limit: number): Promise<Uint8Array> {
+  if (!res.body) return new Uint8Array();
+  const reader = res.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > limit) {
+        await reader.cancel();
+        throw new FetchError(
+          "unsupported-content",
+          `PDF exceeds the ${Math.floor(limit / (1024 * 1024))}MB size limit`,
+        );
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const out = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    out.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return out;
+}
+
+/**
+ * Extracts per-page text from PDF bytes through the local parser.
+ *
+ * @param bytes - The downloaded PDF bytes.
+ * @param url - The requested URL, for error messages.
+ * @param finalUrl - The URL after redirects.
+ * @returns The rendered page-marked text and page count.
+ */
+async function extractPdfBody(
+  bytes: Uint8Array,
+  url: string,
+  finalUrl: string,
+): Promise<{ text: string; pageCount: number }> {
+  const signature = new TextDecoder("latin1").decode(bytes.subarray(0, PDF_SIGNATURE.length));
+  if (signature !== PDF_SIGNATURE) {
+    throw new FetchError(
+      "unsupported-content",
+      `Invalid PDF from ${url}: missing ${PDF_SIGNATURE} signature`,
+    );
+  }
+  let unpdf: typeof UnpdfModule;
+  try {
+    unpdf = await import("unpdf");
+  } catch (error) {
+    throw new FetchError("provider-error", `PDF support is unavailable: ${errorMessage(error)}`, {
+      cause: error,
+    });
+  }
+  let pdf: Awaited<ReturnType<typeof unpdf.getDocumentProxy>> | undefined;
+  try {
+    pdf = await unpdf.getDocumentProxy(bytes, {
+      verbosity: 0,
+      maxImageSize: 16_777_216,
+      isOffscreenCanvasSupported: false,
+      isImageDecoderSupported: false,
+    } as never);
+    const extracted = await unpdf.extractText(pdf, { mergePages: false });
+    const pages = Array.isArray(extracted.text) ? extracted.text : [String(extracted.text)];
+    const pageCount = extracted.totalPages || pages.length;
+    if (pages.every((page) => page.trim() === "")) {
+      throw new FetchError(
+        "content-quality",
+        `PDF from ${finalUrl || url} has no extractable text (scanned or image-only PDFs are not supported; OCR is not performed)`,
+      );
+    }
+    const text = pages
+      .map((page, index) => `## Page ${index + 1}\n\n${page.trim()}`)
+      .join("\n\n")
+      .trim();
+    return { text, pageCount };
+  } catch (error) {
+    if (error instanceof FetchError) throw error;
+    if (isAbortError(error)) throw error;
+    const name = error instanceof Error ? error.name : "";
+    const message = errorMessage(error);
+    if (name === "PasswordException" || /password/i.test(message)) {
+      throw new FetchError(
+        "unsupported-content",
+        `PDF from ${finalUrl || url} is encrypted or password-protected`,
+        { cause: error },
+      );
+    }
+    throw new FetchError(
+      "unsupported-content",
+      `Failed to read PDF from ${finalUrl || url}: ${message}`,
+      { cause: error },
+    );
+  } finally {
+    try {
+      await pdf?.loadingTask?.destroy?.();
+    } catch {
+      // Cleanup cannot mask the extraction result.
+    }
+  }
+}
+
 async function readBodyWithLimit(res: Response): Promise<ReadBodyResult> {
   if (!res.body) return { text: "", truncated: false };
   const reader = res.body.getReader();
@@ -181,7 +294,7 @@ export function createPageFetcher(ports: PageNetworkPorts): PageFetcher {
   async function fetchFollowingRedirects(
     url: string,
     options: PageRequestOptions | undefined,
-  ): Promise<TransportResponse> {
+  ): Promise<{ hop: TransportResponse; finalUrl: string }> {
     const { signal } = options ?? {};
     let current = url;
     // Each hop is validated *before* its request goes out, and the transport
@@ -205,22 +318,31 @@ export function createPageFetcher(ports: PageNetworkPorts): PageFetcher {
       signal?.throwIfAborted();
       // Configured headers are resolved per hop: a redirect can only receive
       // what was configured for the host it lands on.
-      const hop = await ports.request(target.url, {
-        signal,
-        headers: mergeHeaders(REQUEST_HEADERS, options?.headersFor?.(target.url.origin)),
-        addresses: target.addresses,
-        proxy: target.proxy,
-      });
+      let hop: TransportResponse;
+      try {
+        hop = await ports.request(target.url, {
+          signal,
+          headers: mergeHeaders(REQUEST_HEADERS, options?.headersFor?.(target.url.origin)),
+          addresses: target.addresses,
+          proxy: target.proxy,
+        });
+      } catch (error) {
+        if (isAbortError(error) || error instanceof FetchError) throw error;
+        throw new FetchError("retryable-network", errorMessage(error), { cause: error });
+      }
       const { response } = hop;
-      if (!REDIRECT_STATUSES.has(response.status)) return hop;
+      if (!REDIRECT_STATUSES.has(response.status)) return { hop, finalUrl: target.url.toString() };
       const location = response.headers.get("location");
-      if (!location) return hop;
+      if (!location) return { hop, finalUrl: target.url.toString() };
       // This hop is finished either way: drop its body and its agent before the
       // next one, so no unvalidated bank of connections accumulates.
       await releaseHop(hop);
       current = new URL(location, target.url).toString();
     }
-    throw new Error(`Too many redirects (more than ${MAX_REDIRECTS}) fetching ${url}`);
+    throw new FetchError(
+      "provider-error",
+      `Too many redirects (more than ${MAX_REDIRECTS}) fetching ${url}`,
+    );
   }
 
   /**
@@ -235,16 +357,20 @@ export function createPageFetcher(ports: PageNetworkPorts): PageFetcher {
   async function fetchUrlOrThrow(
     url: string,
     options: PageRequestOptions | undefined,
-  ): Promise<TransportResponse> {
-    const hop = await fetchFollowingRedirects(url, options);
-    if (!hop.response.ok) {
-      await releaseHop(hop);
+  ): Promise<{ hop: TransportResponse; finalUrl: string }> {
+    const result = await fetchFollowingRedirects(url, options);
+    if (!result.hop.response.ok) {
+      await releaseHop(result.hop);
       // HTTP/2 has no reason phrase: the space before a missing one would read
       // as a typo in the one line that says what went wrong.
-      const { status, statusText } = hop.response;
-      throw new Error(`HTTP ${status}${statusText ? ` ${statusText}` : ""} for ${url}`);
+      const { status, statusText } = result.hop.response;
+      throw new FetchError(
+        classifyHttpStatus(status),
+        `HTTP ${status}${statusText ? ` ${statusText}` : ""} for ${url}`,
+        { status },
+      );
     }
-    return hop;
+    return result;
   }
 
   return {
@@ -253,7 +379,7 @@ export function createPageFetcher(ports: PageNetworkPorts): PageFetcher {
       format: FetchFormat,
       options?: PageRequestOptions,
     ): Promise<FetchResponse> {
-      const served = await fetchUrlOrThrow(url, options);
+      const { hop: served, finalUrl } = await fetchUrlOrThrow(url, options);
       const { response } = served;
       try {
         // The refusal echoes the header as received: the model sees what the
@@ -261,14 +387,33 @@ export function createPageFetcher(ports: PageNetworkPorts): PageFetcher {
         const contentType = response.headers.get("content-type") ?? "";
         const kind = classify(contentType);
         if (kind === "unsupported") {
-          throw new Error(
+          throw new FetchError(
+            "unsupported-content",
             `Unsupported content type: ${contentType}. web_fetch supports text pages only.`,
           );
+        }
+        const contentLengthHeader = response.headers.get("content-length");
+        if (kind === "pdf") {
+          if (format === "raw") {
+            throw new FetchError(
+              "unsupported-content",
+              `Cannot fetch PDF from ${finalUrl || url} with format "raw": PDF content is extracted as text`,
+            );
+          }
+          const bytes = await readBodyBytesWithLimit(response, MAX_PDF_BYTES);
+          const { text, pageCount } = await extractPdfBody(bytes, url, finalUrl);
+          return {
+            text,
+            contentType: contentType || undefined,
+            contentLength: contentLengthHeader ? Number(contentLengthHeader) : undefined,
+            originalContentType: contentType || undefined,
+            pageCount,
+            finalUrl,
+          };
         }
         const { text, title } = await extractBodyAsText(response, kind, format, url);
         // `contentLength` stays what the header said, compressed bytes included:
         // it is a reported fact about the transfer, not the amount extracted.
-        const contentLengthHeader = response.headers.get("content-length");
         return {
           text,
           title,
@@ -278,7 +423,8 @@ export function createPageFetcher(ports: PageNetworkPorts): PageFetcher {
       } catch (error) {
         // A refused media type and a failed read abandon an unread body.
         await releaseHop(served);
-        throw error;
+        if (error instanceof FetchError || isAbortError(error)) throw error;
+        throw new FetchError("retryable-network", errorMessage(error), { cause: error });
       } finally {
         // Covers every exit; `releaseHop` already disposed on the error paths, and
         // `dispose` is idempotent, so this only ever cleans up after a success.

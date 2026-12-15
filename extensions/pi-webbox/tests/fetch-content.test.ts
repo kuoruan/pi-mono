@@ -386,7 +386,6 @@ const MEDIA_TYPE_CASES = [
   { type: "application/ld+json; charset=utf-8", accepted: true },
   { type: "application/atom+xml", accepted: true },
   { type: "image/png", accepted: false },
-  { type: "application/pdf", accepted: false },
   { type: "application/octet-stream", accepted: false },
   { type: "font/woff2", accepted: false },
 ] as const;
@@ -504,10 +503,8 @@ describe("direct fetch — releases every request it opens", () => {
   });
 
   it("releases the agent when the content type is refused", async () => {
-    respondWith(
-      new Response("%PDF-1.7", { status: 200, headers: { "content-type": "application/pdf" } }),
-    );
-    await expect(fetchPage("https://example.com/file.pdf")).rejects.toThrow(
+    respondWith(new Response("binary", { status: 200, headers: { "content-type": "image/png" } }));
+    await expect(fetchPage("https://example.com/file.png")).rejects.toThrow(
       /Unsupported content type/,
     );
     expect(disposedCalls).toHaveLength(1);

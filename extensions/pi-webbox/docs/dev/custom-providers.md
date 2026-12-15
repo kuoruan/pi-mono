@@ -38,6 +38,7 @@ The default export is the provider; a CommonJS `module.exports = { … }` counts
 | `name`                        | yes        | The name config and the `web_search` `provider` parameter refer to |
 | `label`                       | yes        | What `/webbox` and `/webbox status` print                          |
 | `connection`                  | no         | What this provider needs, and where it may come from — see below   |
+| `searchFeatures`              | no         | Which search filters the provider natively supports — see below    |
 | `search(query, context)`      | any method | Returns `{ results: [{ title, url, snippet }] }`                   |
 | `fetch(url, format, context)` | any method | Returns `{ text, title?, contentType?, contentLength? }`           |
 | `answer(query, context)`      | any method | Returns `{ answer, citations: [{ url, title? }] }`                 |
@@ -47,7 +48,7 @@ A module that implements none of the methods is rejected. Which slots your modul
 Each method takes the call's subject first — the query, or the URL and the `format` the model asked for — and one context object last:
 
 ```ts
-search(query, { maxResults, signal, creds }): Promise<SearchResponse>
+search(query, { maxResults, recency, includeDomains, excludeDomains, signal, creds }): Promise<SearchResponse>
 fetch(url, format, { signal, creds, fetchPage }): Promise<FetchResponse>
 answer(query, { signal, creds }): Promise<AnswerResponse>
 ```
@@ -84,7 +85,7 @@ The single-object form is the shorthand and the usual one: an empty `creds.baseU
 
 ### What `fetch` must return
 
-`{ text }` — with `title`, `contentType` and `contentLength` if you have them. A response without `text` is a contract error naming your provider and the field. A module that implements `fetch` owns the answer for every URL the interceptors did not claim: when it rejects or returns nothing usable, the failure is reported as-is. `web_fetch` will not fetch the same URL again, because that would be a request the caller never asked for.
+`{ text }` — with `title`, `contentType`, `contentLength`, `pageCount`, `originalContentType` and `finalUrl` if you have them. A response without `text` is a contract error naming your provider and the field. A module that implements `fetch` owns the answer for every URL the interceptors did not claim: when it rejects or returns nothing usable, the failure is reported as-is. `web_fetch` will not fetch the same URL again by default; a configured `provider.fetch` chain can try another listed provider on an eligible failure. Cached results and fallback orchestration remain outside the module contract.
 
 #### Calling your own API
 
@@ -140,6 +141,23 @@ async fetch(url, format, { fetchPage }) {
 | `headers` | none beyond the configured set | Extra headers for this request, merged over the provider's configured `target` ones, your value winning per name; scoped to the origin of the `url` you pass |
 
 Cancellation is always this call's `signal`, so a delegation cannot outlive the tool call. Each hop receives only the `target` headers configured for the origin it lands on — never the `api` set, so delegating does not carry your configured credential to a page. What you pass applies to the page you asked for and, like the configured set, does not follow a redirect to another origin. A header name or value that cannot be sent throws `fetchPage: unusable request header "<name>"` instead of being dropped, and the old `fetchPage("markdown")` form throws its own error rather than losing its format: this is code, so it is a bug to fix, not a file to tolerate. Do not replace it with a bare `fetch(url)` when you want the page itself: that bypasses the guard built for these URLs and skips conversion.
+
+### Search filters
+
+`web_search` passes `recency` (`"day"`, `"week"`, `"month"` or `"year"`), `includeDomains` and `excludeDomains` in the search context only when the model supplied them. Declare the filters your provider natively implements; an undeclared filter is rejected before your `search` method runs instead of being silently ignored:
+
+```ts
+export default {
+  name: "my-search",
+  label: "My Search",
+  searchFeatures: { recency: true, includeDomains: true, excludeDomains: true },
+  async search(query, { recency, includeDomains, excludeDomains, signal }) {
+    // map only the filters you declared to your API's native parameters
+  },
+};
+```
+
+Omit `searchFeatures` if your provider supports no filters. Built-in providers follow the same declaration rule.
 
 ### What `search` must return
 

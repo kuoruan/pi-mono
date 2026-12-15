@@ -2,8 +2,9 @@
 
 Web tools for [Pi Agent](https://github.com/earendil-works/pi):
 
-- **`web_search`** — a search API, returned as titled results with URLs and snippets.
-- **`web_fetch`** — one http/https page as text, Markdown or the raw body.
+- **`web_search`** — a search API, returned as titled results with URLs and snippets, with opt-in filters and batch queries.
+- **`web_fetch`** — one http/https page or a batch of pages as text, Markdown, raw body or locally extracted PDF text.
+- **`get_web_content`** — opt-in cache reader for paging through or searching fetched content.
 - **`web_answer`** — a synthesized answer with its cited sources, from Grok or Gemini.
 
 Fork of [`@juicesharp/rpiv-web-tools`](https://www.npmjs.com/package/@juicesharp/rpiv-web-tools) (MIT).
@@ -21,7 +22,9 @@ Restart the Pi session, then run `/webbox config` to pick a provider and paste i
 
 ## Configure
 
-The command is `/webbox` and the config file is `~/.pi/agent/webbox/config.json`. Provider selection is persisted there: `provider` names one backend for search and fetch or names each slot separately, and modules under `~/.pi/agent/webbox/providers/` add providers. A call to `web_search`, `web_fetch` or `web_answer` can name a different usable provider with its own `provider` parameter, which changes nothing on disk. Provider keys come from the provider's environment variable or from `/webbox config`.
+The command is `/webbox` and the config file is `~/.pi/agent/webbox/config.json`. Provider selection is persisted there: `provider` names one backend for search and fetch, names each slot separately, or gives search/fetch an ordered fallback list; modules under `~/.pi/agent/webbox/providers/` add providers. Optional `cache` settings are explicit opt-ins; defaults keep single-provider dispatch and disable the content cache. A call to `web_search`, `web_fetch` or `web_answer` can name a different usable provider with its own `provider` parameter, which bypasses the chain and changes nothing on disk. Provider keys come from the provider's environment variable or from `/webbox config`.
+
+GitHub issues and pull requests are read through the opt-in GitHub interceptor when `gh` is available; `web_fetch` treats such URLs like any other URL when the interceptor is off or `gh` fails.
 
 ## Using it
 

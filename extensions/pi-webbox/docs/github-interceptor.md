@@ -1,6 +1,6 @@
 # GitHub URL interceptor
 
-An opt-in URL interceptor that makes `web_fetch` return real repository content for github.com URLs — a file tree, a directory listing, or a file's text — via `gh` or `git`, instead of the rendered HTML page.
+An opt-in URL interceptor that makes `web_fetch` return real repository content for github.com URLs — a file tree, a directory listing, a file's text, or an issue/pull request overview — via `gh` or `git`, instead of the rendered HTML page.
 
 It is off by default: nothing below happens until you enable it.
 
@@ -55,13 +55,17 @@ Replace the boolean shorthand with an object to tune the defaults. The object fo
 
 Only `github.com` and `www.github.com` hosts, and only code-shaped paths:
 
-| URL shape                       | Type | What `web_fetch` returns                            |
-| ------------------------------- | ---- | --------------------------------------------------- |
-| `/owner/repo`                   | root | File tree plus the README, and the local clone path |
-| `/owner/repo/tree/<ref>/<path>` | tree | Directory listing for `<path>`                      |
-| `/owner/repo/blob/<ref>/<path>` | blob | The file's text, truncated at 100K chars            |
+| URL shape                       | Type  | What `web_fetch` returns                              |
+| ------------------------------- | ----- | ----------------------------------------------------- |
+| `/owner/repo`                   | root  | File tree plus the README, and the local clone path   |
+| `/owner/repo/tree/<ref>/<path>` | tree  | Directory listing for `<path>`                        |
+| `/owner/repo/blob/<ref>/<path>` | blob  | The file's text, truncated at 100K chars              |
+| `/owner/repo/issues/<number>`   | issue | Title, state, author, time, body and bounded comments |
+| `/owner/repo/pull/<number>`     | pull  | Title, state, author, time, body and bounded comments |
 
-Everything else returns `null` and falls through to the normal `web_fetch` pipeline untouched — including `/issues`, `/pull`, `/pulls`, `/discussions`, `/releases`, `/wiki`, `/actions`, `/settings`, `/security`, `/projects`, `/graphs`, `/compare`, `/commits`, `/tags`, `/branches`, `/stargazers`, `/watchers`, `/network`, `/forks`, `/milestone`, `/labels`, `/packages`, `/codespaces`, `/contribute`, `/community`, `/sponsors`, `/invitations`, `/notifications`, `/insights`.
+Issue and pull request views use `gh api` for the issue endpoint and its conversation comments, capped at 50 comments, 1000 characters per comment and 50,000 characters overall. Checks, review threads and the full timeline are not included. If `gh` is unavailable or either API call fails, the interceptor returns `null` so the URL falls through to the ordinary fetch pipeline.
+
+Everything else returns `null` and falls through to the normal `web_fetch` pipeline untouched — including `/issues`, `/pulls`, `/discussions`, `/releases`, `/wiki`, `/actions`, `/settings`, `/security`, `/projects`, `/graphs`, `/compare`, `/commits`, `/tags`, `/branches`, `/stargazers`, `/watchers`, `/network`, `/forks`, `/milestone`, `/labels`, `/packages`, `/codespaces`, `/contribute`, `/community`, `/sponsors`, `/invitations`, `/notifications`, `/insights`, and sub-tabs such as `/pull/<number>/files`.
 
 Binary files are reported by extension and size rather than dumped, and a path that does not exist in the clone falls back to showing the repository root. Clone-backed responses open with `Repository cloned to: <path>` and end with a pointer back to it so the model can keep exploring with `read` and `bash`. API-view fallbacks have no clone, and say so explicitly instead.
 

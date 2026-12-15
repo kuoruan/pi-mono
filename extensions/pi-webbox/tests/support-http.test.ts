@@ -19,18 +19,20 @@ describe("apiError", () => {
       status: 400,
     });
 
-    await expect(apiError(LABEL, KIND, res)).resolves.toEqual(
-      new Error('Acme Search API error (400): {"error":"Invalid request: DNS resolution failed"}'),
+    const error = await apiError(LABEL, KIND, res);
+    expect(error.message).toBe(
+      'Acme Search API error (400): {"error":"Invalid request: DNS resolution failed"}',
     );
+    expect(error).toMatchObject({ category: "http-error", status: 400 });
   });
 
   it("carries only the first 300 characters of a longer body", async () => {
     const body = `${"x".repeat(300)}TAIL-MARKER`;
     const res = new Response(body, { status: 500 });
 
-    await expect(apiError(LABEL, KIND, res)).resolves.toEqual(
-      new Error(`Acme Search API error (500): ${"x".repeat(300)}…`),
-    );
+    const error = await apiError(LABEL, KIND, res);
+    expect(error.message).toBe(`Acme Search API error (500): ${"x".repeat(300)}…`);
+    expect(error).toMatchObject({ category: "retryable-http", status: 500 });
   });
 });
 

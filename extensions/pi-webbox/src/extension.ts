@@ -21,6 +21,7 @@ import { readConfig } from "#src/config/config.ts";
 import { createInterceptorChain, type InterceptorChain } from "#src/fetch/interceptors/index.ts";
 import { createSession } from "#src/session.ts";
 import { registerWebAnswerTool } from "#src/tools/web-answer.ts";
+import { registerWebContentTool } from "#src/tools/web-content.ts";
 import { registerWebFetchTool } from "#src/tools/web-fetch.ts";
 import { registerWebSearchTool } from "#src/tools/web-search.ts";
 
@@ -83,6 +84,7 @@ export function registerWebTools(pi: ExtensionAPI, opts?: RegisterOptions): void
   // where it is the only way back.
   registerWebSearchTool(pi, session);
   registerWebFetchTool(pi, session);
+  registerWebContentTool(pi, session);
   registerWebAnswerTool(pi, session);
   registerWebSearchConfigCommand(pi, session);
 }

@@ -180,6 +180,45 @@ describe("resolveSlot — defaults and the two forms", () => {
       provider: { name: "http", source: "default" },
     });
   });
+
+  it("resolves an ordered provider list into primary plus fallbacks", () => {
+    expect(slot({ provider: { search: [" brave ", "exa", "tavily"] } }, "search")).toEqual({
+      kind: "provider",
+      provider: { name: "brave", source: "config", fallbacks: ["exa", "tavily"] },
+    });
+    // A one-element list resolves to the same shape as the single-name form.
+    expect(slot({ provider: { fetch: ["exa"] } }, "fetch")).toEqual({
+      kind: "provider",
+      provider: { name: "exa", source: "config" },
+    });
+  });
+
+  it("rejects malformed, duplicate or incompatible provider lists", () => {
+    expect(slot({ provider: { search: [] } }, "search")).toEqual({
+      kind: "invalid",
+      problem: "Provider list must contain at least one provider",
+    });
+    expect(slot({ provider: { search: ["brave", "  "] } }, "search")).toEqual({
+      kind: "invalid",
+      problem: "Provider list contains an empty provider name",
+    });
+    expect(slot({ provider: { search: ["brave", "brave"] } }, "search")).toEqual({
+      kind: "invalid",
+      problem: 'Duplicate provider in list: "brave"',
+    });
+    expect(slot({ provider: { search: ["brave", "bogus"] } }, "search")).toEqual({
+      kind: "invalid",
+      problem: 'Unknown provider: "bogus"',
+    });
+    expect(slot({ provider: { fetch: ["http", "brave"] } }, "fetch")).toEqual({
+      kind: "invalid",
+      problem: 'Provider "brave" cannot fetch',
+    });
+    expect(slot({ provider: { answer: ["grok"] as never } }, "answer")).toEqual({
+      kind: "invalid",
+      problem: "Provider list is not supported for answer",
+    });
+  });
 });
 
 describe("resolveToolScope", () => {

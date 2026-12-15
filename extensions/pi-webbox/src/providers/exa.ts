@@ -15,10 +15,18 @@ import { emptyContentError, readApiJson } from "#src/support/http.ts";
 const EXA_API_URL = "https://api.exa.ai/search";
 const EXA_CONTENTS_API_URL = "https://api.exa.ai/contents";
 const EXA_API_KEY_ENV_VAR = "EXA_API_KEY";
+const EXA_RECENCY_MS: Record<NonNullable<SearchContext["recency"]>, number> = {
+  day: 24 * 60 * 60 * 1000,
+  week: 7 * 24 * 60 * 60 * 1000,
+  month: 30 * 24 * 60 * 60 * 1000,
+  year: 365 * 24 * 60 * 60 * 1000,
+};
+
 export const EXA_PROVIDER_META = {
   name: "exa",
   label: "Exa",
   capabilities: { search: true, fetch: true },
+  searchFeatures: { recency: true, includeDomains: true, excludeDomains: true },
   connection: { apiKey: { required: true, env: [EXA_API_KEY_ENV_VAR] } },
   create: (creds: ProviderCredentials, runtime?: ProviderRuntime) =>
     new ExaProvider({
@@ -56,7 +64,10 @@ export class ExaProvider extends VendorBackedProvider implements FullProvider {
   readonly label = EXA_PROVIDER_META.label;
 
   async search(query: string, context: SearchContext): Promise<SearchResponse> {
-    const { maxResults, signal } = context;
+    const { maxResults, signal, recency, includeDomains, excludeDomains } = context;
+    const startPublishedDate = recency
+      ? new Date(Date.now() - EXA_RECENCY_MS[recency]).toISOString()
+      : undefined;
     const res = await this.request(EXA_API_URL, {
       method: "POST",
       headers: {
@@ -69,6 +80,9 @@ export class ExaProvider extends VendorBackedProvider implements FullProvider {
         contents: {
           text: { maxCharacters: EXA_MAX_SNIPPET_CHARACTERS },
         },
+        ...(startPublishedDate ? { startPublishedDate } : {}),
+        ...(includeDomains?.length ? { includeDomains } : {}),
+        ...(excludeDomains?.length ? { excludeDomains } : {}),
       }),
       signal,
     });

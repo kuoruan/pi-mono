@@ -15,10 +15,12 @@
  */
 
 /** What a response's media type means to this tool. */
-export type ContentKind = "html" | "text" | "unsupported";
+export type ContentKind = "html" | "text" | "pdf" | "unsupported";
 
 /** The two types that are HTML documents. */
 const HTML_MEDIA_TYPES = new Set(["text/html", "application/xhtml+xml"]);
+
+const PDF_MEDIA_TYPE = "application/pdf";
 
 /**
  * A `text/html` variant carries HTML too: a few servers still send
@@ -50,12 +52,14 @@ const TEXTUAL_APPLICATION_SUBTYPES = new Set([
  *
  * @param contentType - The raw header value, or `""` when the response has none.
  * @returns `html` when the body needs conversion, `text` when it can be passed
- *   through as received, and `unsupported` when it must be refused.
+ *   through as received, `pdf` for PDF documents, and `unsupported` when it
+ *   must be refused.
  */
 export function classify(contentType: string): ContentKind {
   const type = (contentType.split(";")[0] ?? "").trim().toLowerCase();
   if (!type) return "text";
   if (HTML_MEDIA_TYPES.has(type) || type.startsWith(HTML_VARIANT_PREFIX)) return "html";
+  if (type === PDF_MEDIA_TYPE) return "pdf";
   if (type.startsWith("text/")) return "text";
   if (type.endsWith("+json") || type.endsWith("+xml")) return "text";
   return TEXTUAL_APPLICATION_SUBTYPES.has(type) ? "text" : "unsupported";

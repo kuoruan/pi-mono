@@ -40,14 +40,14 @@ describe("classify", () => {
     expect(classify(type)).toBe("text");
   });
 
-  it.each([
-    "image/png",
-    "video/mp4",
-    "audio/mpeg",
-    "application/pdf",
-    "application/octet-stream",
-    "font/woff2",
-  ])("treats %s as unsupported", (type) => {
-    expect(classify(type)).toBe("unsupported");
+  it.each(["application/pdf", "APPLICATION/PDF; charset=binary"])("treats %s as PDF", (type) => {
+    expect(classify(type)).toBe("pdf");
   });
+
+  it.each(["image/png", "video/mp4", "audio/mpeg", "application/octet-stream", "font/woff2"])(
+    "treats %s as unsupported",
+    (type) => {
+      expect(classify(type)).toBe("unsupported");
+    },
+  );
 });

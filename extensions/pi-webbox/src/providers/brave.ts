@@ -11,10 +11,18 @@ import { readApiJson } from "#src/support/http.ts";
 
 const BRAVE_SEARCH_API_URL = "https://api.search.brave.com/res/v1/web/search";
 const BRAVE_API_KEY_ENV_VAR = "BRAVE_SEARCH_API_KEY";
+const BRAVE_FRESHNESS: Record<NonNullable<SearchContext["recency"]>, string> = {
+  day: "pd",
+  week: "pw",
+  month: "pm",
+  year: "py",
+};
+
 export const BRAVE_PROVIDER_META = {
   name: "brave",
   label: "Brave",
   capabilities: { search: true, fetch: false },
+  searchFeatures: { recency: true },
   connection: { apiKey: { required: true, env: [BRAVE_API_KEY_ENV_VAR] } },
   create: (creds: ProviderCredentials, runtime?: ProviderRuntime) =>
     new BraveProvider({
@@ -47,10 +55,11 @@ export class BraveProvider extends VendorBackedProvider implements SearchProvide
   readonly label = BRAVE_PROVIDER_META.label;
 
   async search(query: string, context: SearchContext): Promise<SearchResponse> {
-    const { maxResults, signal } = context;
+    const { maxResults, signal, recency } = context;
     const url = new URL(BRAVE_SEARCH_API_URL);
     url.searchParams.set("q", query);
     url.searchParams.set("count", String(maxResults));
+    if (recency) url.searchParams.set("freshness", BRAVE_FRESHNESS[recency]);
 
     const res = await this.request(url.toString(), {
       method: "GET",

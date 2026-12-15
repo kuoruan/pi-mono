@@ -40,6 +40,9 @@ export interface FetchResponse {
   title?: string;
   contentType?: string;
   contentLength?: number;
+  originalContentType?: string;
+  pageCount?: number;
+  finalUrl?: string;
 }
 
 // What the registry hands to `create`: the resolved key, the base URL for
@@ -122,6 +125,8 @@ export interface ProviderModuleMeta {
   readonly name: string;
   readonly label: string;
   readonly connection?: ProviderConnection;
+  /** Search filter fields this provider can honour. */
+  readonly searchFeatures?: SearchFeatures;
 }
 
 /**
@@ -129,7 +134,31 @@ export interface ProviderModuleMeta {
  * adapters and the user modules. User modules receive a context that extends
  * this one with host-resolved dependencies.
  */
-export interface SearchContext {
+/** How recent search results should be. */
+export type SearchRecency = "day" | "week" | "month" | "year";
+
+/** Normalised search options a provider may support. */
+export interface SearchOptions {
+  /** Limit results by recency. */
+  recency?: SearchRecency;
+  /** Keep only results from these domains. */
+  includeDomains?: readonly string[];
+  /** Remove results from these domains. */
+  excludeDomains?: readonly string[];
+}
+
+/**
+ * Filter options one provider actually supports. Absent fields mean the
+ * provider cannot honour that option and a call requesting it is refused
+ * before any request goes out.
+ */
+export interface SearchFeatures {
+  recency?: boolean;
+  includeDomains?: boolean;
+  excludeDomains?: boolean;
+}
+
+export interface SearchContext extends SearchOptions {
   /** How many results the tool asked for. */
   maxResults: number;
   /** Cancellation from the tool call. */
