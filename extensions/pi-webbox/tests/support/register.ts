@@ -3,7 +3,7 @@
  *
  * Every suite that drives the real registrations starts here, so the transports
  * a load gets are decided in one place: the page fetcher is the stub, and each
- * call may add the embedder options it is testing.
+ * call may add the test options it is exercising.
  */
 
 import { readConfig } from "#src/config/config.ts";

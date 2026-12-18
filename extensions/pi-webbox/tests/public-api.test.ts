@@ -1,7 +1,6 @@
 /**
  * The package's public surface, as a consumer sees it: what `pi-webbox` exports
- * at run time, and which names a type-only consumer (an embedder, a custom
- * provider module) can write down.
+ * at run time, and which names a custom provider module can write down.
  *
  * A value export is a promise someone imports it; a type export is a promise
  * someone can name it. Both are pinned here, because nothing else in the suite
@@ -12,7 +11,6 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  createInterceptorChain,
   defineProvider,
   type AnswerCallContext,
   type AnswerCitation,
@@ -22,15 +20,15 @@ import {
   type BatchFetchOperation,
   type FetchBatchCallContext,
   type FetchBatchContext,
+  type FetchBinary,
   type FetchCallContext,
   type FetchFormat,
   type FetchItemOutcome,
   type FetchOperation,
   type FetchPage,
   type FetchPageOptions,
+  type FetchQualityCheck,
   type FetchResponse,
-  type GitHubInterceptor,
-  type InterceptorChain,
   type PageFetcher,
   type PageRequestOptions,
   type ProviderCallContext,
@@ -38,13 +36,15 @@ import {
   type ProviderCredentials,
   type ProviderDefinition,
   type ProviderHeaders,
+  type ProviderHeaderUsage,
   type ProviderOptionDeclaration,
   type ProviderOptions,
   type ProviderRuntime,
-  type RegisterOptions,
+  type ProxySetting,
   type SearchCallContext,
   type SearchContext,
   type SearchOperation,
+  type SearchOptions,
   type SearchResponse,
   type SearchResult,
   type SingleUrlFetchOperation,
@@ -52,15 +52,11 @@ import {
 import * as publicSurface from "#root/index.ts";
 
 const fetchPageDouble: FetchPage = async (url: string) => ({ text: url });
+const qualityCheck: FetchQualityCheck = () => undefined;
 
 describe("the package's public surface", () => {
-  it("exports exactly the values an embedder or a provider module consumes", () => {
-    expect(Object.keys(publicSurface).toSorted()).toEqual([
-      "createInterceptorChain",
-      "default",
-      "defineProvider",
-      "registerWebTools",
-    ]);
+  it("exports the host entry and the values a provider module consumes", () => {
+    expect(Object.keys(publicSurface).toSorted()).toEqual(["default", "defineProvider"]);
   });
 
   it("names every type its documented signatures expose", () => {
@@ -82,12 +78,16 @@ describe("the package's public surface", () => {
     };
     const providerOptions: ProviderOptions = { model: "local-model" };
     const format: FetchFormat = "markdown";
+    const searchOptions: SearchOptions = { recency: "week", includeDomains: ["example.com"] };
+    const headerUsage: ProviderHeaderUsage = { api: true };
+    const binary: FetchBinary = { bytes: new Uint8Array(), extension: ".bin" };
+    const proxy: ProxySetting = { kind: "direct" };
     const search: SearchResult = { title: "hit", url: "https://example.com", snippet: "text" };
     const searchResponse: SearchResponse = { results: [search] };
-    const fetchResponse: FetchResponse = { text: "body", contentType: "text/plain" };
-    const runtime: ProviderRuntime = {};
+    const fetchResponse: FetchResponse = { text: "body", contentType: "text/plain", binary };
+    const runtime: ProviderRuntime = { proxy };
 
-    const baseSearch: SearchContext = { maxResults: 3 };
+    const baseSearch: SearchContext = { ...searchOptions, maxResults: 3 };
     const baseFetch: FetchBatchContext = { format, signal: new AbortController().signal };
     const searchContext: SearchCallContext = {
       ...baseSearch,
@@ -147,6 +147,7 @@ describe("the package's public surface", () => {
       },
     };
     const singleFetchOperation: SingleUrlFetchOperation = {
+      quality: qualityCheck,
       async run(url: string, _format: FetchFormat, context: FetchCallContext) {
         return context.fetchPage(url);
       },
@@ -161,21 +162,15 @@ describe("the package's public surface", () => {
     const fetcher: PageFetcher = {
       fetch: async (_url: string, _format: FetchFormat) => fetchResponse,
     };
-    const chain: InterceptorChain = createInterceptorChain();
-    const github: GitHubInterceptor | null = null;
     const provider: ProviderDefinition = defineProvider({
       name: "local",
       label: "Local Search",
       connection,
+      headers: headerUsage,
       options: { model: optionDeclaration },
       search: searchOperation,
       fetch: batchFetchOperation,
     });
-    const options: RegisterOptions = {
-      interceptors: { github: false },
-      pageFetcher: fetcher,
-      interceptorChain: chain,
-    };
 
     expect(provider.name).toBe("local");
     expect(singleProvider.fetch).toBe(singleFetchOperation);
@@ -192,10 +187,12 @@ describe("the package's public surface", () => {
     expect(batchFetchOperation.runMany).toEqual(expect.any(Function));
     expect(provider.options).toEqual({ model: optionDeclaration });
     expect(answerContext.options).toBe(providerOptions);
-    expect(options.pageFetcher).toBe(fetcher);
-    expect(options.interceptorChain).toBe(chain);
     expect(requestOptions.signal).toBe(baseFetch.signal);
-    expect(github).toBeNull();
-    expect(chain.describe()).toEqual([{ name: "github", enabled: false }]);
+    expect(fetcher.fetch).toEqual(expect.any(Function));
+    expect(searchOptions.recency).toBe("week");
+    expect(headerUsage.api).toBe(true);
+    expect(binary.extension).toBe(".bin");
+    expect(proxy.kind).toBe("direct");
+    expect(qualityCheck).toEqual(expect.any(Function));
   });
 });

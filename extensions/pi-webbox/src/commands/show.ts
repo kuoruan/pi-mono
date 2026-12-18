@@ -347,7 +347,6 @@ function describeInterceptors(session: WebboxSession): string[] {
       "URL interceptors:",
       "  github: disabled",
       '  ↳ enable: add "interceptors": { "github": true } to config.json',
-      '  ↳ disable: set "interceptors": { "github": false } in config.json to override a consumer-enabled default',
     ];
   }
   const opts = github.options;

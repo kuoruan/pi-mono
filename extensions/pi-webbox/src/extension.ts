@@ -1,6 +1,6 @@
 /**
- * The extension's assembly: what one load builds, and what an embedder may
- * decide for it.
+ * The extension's assembly: what one load builds, and what its internal
+ * callers or tests may override for that load.
  *
  * Everything this load registers is bound to that load: the catalog, the
  * interceptor chain, the page fetcher, the tool set and the provider behind each
@@ -31,8 +31,8 @@ import { createWebSearchTool } from "#src/tools/web-search.ts";
  * the interceptor opt-in, and the transports it runs with.
  *
  * Every field is optional and the production entry passes none of them, so the
- * defaults below are what Pi gets. The injected dependencies exist so an embedder
- * can run this package without the real network and without the `gh`/`git`
+ * defaults below are what Pi gets. The injected dependencies exist so tests can
+ * run this package without the real network and without the `gh`/`git`
  * subprocesses. Passing `interceptorChain` is also how a caller keeps the
  * handle needed to `reset()` the chain it built.
  */
@@ -71,7 +71,7 @@ export interface RegisterOptions {
  * Registers this extension's tools and its `/webbox` command.
  *
  * @param pi - The host API to register into.
- * @param opts - The embedder's opt-ins and, if it needs them, its own transports.
+ * @param opts - Internal test/assembly overrides for this load.
  */
 export async function registerWebTools(pi: ExtensionAPI, opts?: RegisterOptions): Promise<void> {
   // A second load in one process builds its own session (see the file header).

@@ -124,7 +124,7 @@ A provider may declare string options with optional environment variables and a 
 
 ## Picker markers
 
-In `/webbox config`, each slot lists its current provider first, then the row that turns the slot off (`None (disables web_search)`, `None (disables web_fetch)` or `None (disables web_answer)`), then every provider that can serve that slot. A provider whose declaration is satisfied is marked `(configured)`; one that is not says what it still needs — `(no API key)` or `(no base URL)` — judged for the slot it is offered for. A provider with no required connection (DuckDuckGo) or a declared default base URL (SearXNG, Ollama) shows as configured without setup. A single-to-many chain shows `— chain: primary → fallback`; re-selecting the current primary keeps the fallback tail, and `/webbox status` reports each fallback's readiness.
+In `/webbox config`, each slot lists its current provider first, then the row that turns the slot off (`None (disables web_search)`, `None (disables web_fetch)` or `None (disables web_answer)`), then every provider that can serve that slot. A provider whose declaration is satisfied is marked `(configured)`; one that is not says what it still needs — `(no API key)`, `(no base URL)` or `(no valid base URL)` — judged for the slot it is offered for. A provider with no required connection (DuckDuckGo) or a declared default base URL (SearXNG, Ollama) shows as configured without setup. A single-to-many chain shows `— chain: primary → fallback`; re-selecting the current primary keeps the fallback tail, and `/webbox status` reports each fallback's readiness.
 
 ## Related
 

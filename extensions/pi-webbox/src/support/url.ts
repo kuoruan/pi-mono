@@ -76,8 +76,8 @@ function stripTrailingSlashes(url: string): string {
 /**
  * The base URL an adapter builds its paths from: demoted to the one shape a
  * path may be appended to. Config values are trimmed by the resolver already;
- * trimming here too means a directly constructed adapter — a test, an embedder
- * — cannot produce a `//` path or carry stray whitespace into a request.
+ * trimming here too means a directly constructed adapter — a test or internal
+ * caller — cannot produce a `//` path or carry stray whitespace into a request.
  *
  * @param baseUrl - The base URL as configured or handed in, if any.
  * @returns The trimmed URL without trailing slashes; `""` when there is none.

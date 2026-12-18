@@ -6,25 +6,14 @@ It is off by default: nothing below happens until you enable it.
 
 ## Enabling it
 
-The opt-in resolves in tiers: the user config file always wins over the programmatic default, and a literal `false` at the config tier turns it off regardless of what a consumer passed.
+Enable it in the config file:
 
 ```json
 // config file — end-user opt-in
 { "interceptors": { "github": true } }
 ```
 
-```ts
-// or per-consumer at registration time (user config still wins)
-import { registerWebTools } from "pi-webbox";
-
-await registerWebTools(pi, { interceptors: { github: true } });
-```
-
-Resolution, in order:
-
-1. `interceptors.github` in the config file — `false` turns it off, `true` turns it on, an object turns it on unless it contains `"enabled": false`.
-2. `await registerWebTools(pi, { interceptors: { github: true } })`, for an embedder that cannot write the file.
-3. Otherwise off.
+`interceptors.github` resolves in the config file: `false` turns it off, `true` turns it on, and an object turns it on unless it contains `"enabled": false`. Without that setting it is off.
 
 `/webbox status` prints the current state under `URL interceptors:` — either `github: disabled` with the config snippets that toggle it, or `github: enabled` with the masked `GITHUB_TOKEN`, `maxRepoSize`, `cloneTimeout`, and `clonePath`.
 

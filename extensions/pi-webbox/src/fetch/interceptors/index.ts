@@ -33,20 +33,20 @@ export interface InterceptorChain {
   reset(): void;
 }
 
-/** What a consumer may opt into. User config still wins (Tier 2 vs Tier 1). */
+/** Programmatic opt-in for internal callers. User config still wins (Tier 2 vs Tier 1). */
 export type ConsumerOptIn = { github?: boolean };
 
 export interface CreateInterceptorChainOptions {
   /** The config's `interceptors` stanza, read once by the load. */
   config?: WebToolsConfig["interceptors"];
-  /** The embedder's opt-in; end-user config overrides it. */
+  /** Programmatic opt-in from internal callers; end-user config overrides it. */
   consumer?: ConsumerOptIn;
 }
 
 /**
  * Builds the chain for one load from already-read configuration.
  *
- * @param options - The config stanza and the embedder's opt-in.
+ * @param options - The config stanza and any programmatic opt-in.
  * @returns The chain, with the GitHub interceptor when it resolved enabled.
  */
 export function createInterceptorChain(

@@ -24,7 +24,7 @@ The terms below are the vocabulary used by code, tests and docs. Literal field n
 
 **Connection declaration**: A provider's `connection` field: which of `apiKey` / `baseUrl` it uses, whether each is required, the environment variables that may supply it, and a default. `baseUrl` is one declaration for every capability, or one per capability when the endpoints are separate services. An absent field means unsupported. _Avoid_: credential metadata, env-var fields
 
-**Readiness**: Whether every field a provider's connection declares as required currently resolves, including a declared default. Readiness drives the picker markers `(configured)`, `(no API key)` and `(no base URL)`. _Avoid_: configured flag, setup state
+**Readiness**: Whether a provider's declared connection fields are satisfied: every required field resolves (including through a declared default), and no declared field resolves to an unusable value. Readiness drives the picker markers `(configured)`, `(no API key)`, `(no base URL)` and `(no valid base URL)`. _Avoid_: configured flag, setup state
 
 **Reserved name**: A provider name that is already registered — a built-in, or a module that loaded earlier. A later module using it is skipped with a diagnostic. _Avoid_: replacement, override (reserved for the per-call parameter), shadow
 
@@ -40,11 +40,13 @@ The terms below are the vocabulary used by code, tests and docs. Literal field n
 
 ### Selection
 
-**Provider slot**: A configured position — `search`, `fetch` or `answer` — each holding a provider name or nothing. Only `search` and `fetch` have a default and accept the shared string form. _Avoid_: channel, lane, tool provider
+**Provider slot**: A configured position — `search`, `fetch` or `answer` — each holding a provider name, an ordered provider chain (for `search` and `fetch`), or nothing. Only `search` and `fetch` have a default and accept the shared string form. _Avoid_: channel, lane, tool provider
 
-**Search provider**: The provider the `search` slot resolves to. _Avoid_: active provider, default provider
+**Provider chain**: An ordered list in a `search` or `fetch` slot: the first entry is primary, and later entries are fallbacks for eligible failures. An explicit per-call `provider` bypasses the whole chain. _Avoid_: provider sequence, retry list
 
-**Fetch provider**: The provider the `fetch` slot resolves to. _Avoid_: extraction provider, active provider
+**Search provider**: The provider or provider chain the `search` slot resolves to. _Avoid_: active provider, default provider
+
+**Fetch provider**: The provider or provider chain the `fetch` slot resolves to. _Avoid_: extraction provider, active provider
 
 **Custom request headers**: A user's `headers.<provider>` entry, split by the request it goes to: `api` for that provider's own endpoint, and `target` for the page being fetched (by origin, or `"*"`). The split keeps an API credential off a page the model chose. _Avoid_: extra headers, default headers
 
@@ -53,6 +55,8 @@ The terms below are the vocabulary used by code, tests and docs. Literal field n
 **Tool registration**: Whether `web_search`, `web_fetch`, `web_cached_content` and `web_answer` exist in the session at all, decided when the extension loads from which slots are configured. `web_cached_content` additionally requires the content cache to be enabled. A save that keeps the tool set updates each tool's binding immediately; a save that changes the set leaves the registered tools bound as they were until the next load. _Avoid_: active tools (Pi's session-wide set, which this extension does not touch), enable/disable
 
 ### Configuration and failure
+
+**Content cache**: The opt-in persistent store of successful `web_fetch` bodies, keyed by candidate provider, URL and format and read through `web_cached_content`. Disabled by default; a cache hit never calls a provider. _Avoid_: HTTP cache, browser cache
 
 **Guidance**: Per-tool prompt text overridable in the config file for `web_search` and `web_fetch` — `promptSnippet`, `promptGuidelines` or `description` — with each field falling back to its built-in default. `web_answer` always uses its built-in text. _Avoid_: prompt, instructions
 

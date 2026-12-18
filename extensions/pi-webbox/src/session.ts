@@ -84,7 +84,7 @@ export interface SessionOptions {
   interceptors: InterceptorChain;
   /** The page fetcher every provider in this load will use. */
   pageFetcher?: PageFetcher;
-  /** Test/embedder override for the content cache. */
+  /** Test override for the content cache. */
   contentCache?: ContentCache | null;
   /** Config store for this load; defaults to the production agent dir. */
   store?: ConfigStore;

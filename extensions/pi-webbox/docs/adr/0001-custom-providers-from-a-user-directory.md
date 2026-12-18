@@ -33,7 +33,7 @@ A module whose `name` is already taken â€” by a built-in or by an earlier file â
 ## Consequences
 
 - Provider modules are trusted code with full Node privileges, in the user's own agent directory. The docs say so rather than sandboxing it; the directory sits outside Pi's extension-discovery scan, so nothing there runs except through this loader.
-- The module contract is public API: the package root exports `defineProvider`, `ProviderDefinition`, and the operation, context and connection types a module is written in. The same entry exports the embedder registration surface (`registerWebTools`, `RegisterOptions`), `createInterceptorChain`, and the transports those options accept; `tests/public-api.test.ts` pins these exports.
+- The module contract is public API: the package root exports the host default entry, `defineProvider`, `ProviderDefinition`, and the operation, context and connection types a module is written in. The registration surface (`registerWebTools`, `RegisterOptions`) and interceptor transport exports (`createInterceptorChain`, `InterceptorChain`, `GitHubInterceptor`, `UrlInterceptor`) stay internal because the package is loaded only by Pi; `PageFetcher` and `PageRequestOptions` remain exported because provider runtime signatures reference them. `tests/public-api.test.ts` pins the root exports.
 - Edits take effect at the next load. The messages and docs promise a restart and nothing else.
 - The loader adds another source of providers, so every selection surface merges the sources without another precedence rule.
 - A reserved name keeps the config file honest: `provider: "brave"` always means the built-in, so changing which implementation runs means writing a different name there.

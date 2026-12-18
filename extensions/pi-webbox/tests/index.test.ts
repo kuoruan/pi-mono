@@ -15,7 +15,7 @@ import { respondWith, transportCalls } from "./support/transport.ts";
 // Provider adapters call the global `fetch`, which msw intercepts. The direct
 // `web_fetch` fetch runs on its own undici dispatcher (src/fetch/transport.ts)
 // that msw cannot see, so this load gets a page fetcher over stub ports — the
-// same seam an embedder uses, no module mocking.
+// same seam the test harness uses, no module mocking.
 /** The parameter object `web_search` registers, with the fields a test asserts. */
 interface SearchParamsSchema {
   properties: { max_results: { minimum: number; maximum: number; default: number } };
@@ -34,7 +34,7 @@ describe("registerWebTools — registration", () => {
 
   it("gives each load its own interceptor chain and page fetcher", async () => {
     // The chain is a value on the session, not module state: a second load —
-    // the `/webbox` save path, a test, another embedder — cannot change what the
+    // the `/webbox` save path or another test load — cannot change what the
     // first one consults.
     writeConfig({ interceptors: { github: true } });
     const first = (await registerAndCapture()).chain;
