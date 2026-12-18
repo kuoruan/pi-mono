@@ -11,6 +11,10 @@ const SCHEMA = JSON.parse(readFileSync(FILE, "utf-8")) as {
   properties: Record<string, unknown>;
 };
 
+function checkPublishedSchema(value: unknown): boolean {
+  return Value.Check(SCHEMA as Parameters<typeof Value.Check>[0], value);
+}
+
 describe("config schema file", () => {
   it("describes exactly the keys the loader accepts", () => {
     // `$schema` is editor association, not a config key, so it has no counterpart.
@@ -82,6 +86,23 @@ describe("config schema file", () => {
     ).toBe(true);
     expect(Value.Check(WebToolsConfigSchema, { options: "grok" })).toBe(false);
     expect(Value.Check(WebToolsConfigSchema, { options: { grok: { model: 1 } } })).toBe(false);
+  });
+
+  it("validates proxy shapes in the published editor schema", () => {
+    expect(checkPublishedSchema({ proxy: "direct" })).toBe(true);
+    expect(checkPublishedSchema({ proxy: "env" })).toBe(true);
+    expect(checkPublishedSchema({ proxy: "http://proxy.corp:8080" })).toBe(true);
+    expect(checkPublishedSchema({ proxy: "HTTP://proxy.corp:8080" })).toBe(true);
+    expect(checkPublishedSchema({ proxy: " http://proxy.corp:8080 " })).toBe(true);
+    expect(checkPublishedSchema({ proxy: { api: "direct", fetch: "https://proxy.test" } })).toBe(
+      true,
+    );
+    expect(checkPublishedSchema({ proxy: 123 })).toBe(false);
+    expect(checkPublishedSchema({ proxy: "not-a-proxy" })).toBe(false);
+    expect(checkPublishedSchema({ proxy: "http://?" })).toBe(false);
+    expect(checkPublishedSchema({ proxy: "http://#" })).toBe(false);
+    expect(checkPublishedSchema({ proxy: "http:///" })).toBe(false);
+    expect(checkPublishedSchema({ proxy: { api: "direct", extra: "env" } })).toBe(false);
   });
 
   it("accepts provider lists for search and fetch but not for answer", () => {

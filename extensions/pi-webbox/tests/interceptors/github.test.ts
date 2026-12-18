@@ -555,6 +555,18 @@ describe("generateCloneContent", () => {
     expect(text).toContain("truncated at 200 entries");
   });
 
+  it("buildDirListing truncates huge directories at MAX_TREE_ENTRIES", () => {
+    mkdirSync(join(tempDir, "many"));
+    for (let i = 0; i < 201; i++) {
+      writeFileSync(join(tempDir, "many", `file${i.toString().padStart(3, "0")}.ts`), "");
+    }
+
+    const text = generateCloneContent(tempDir, urlInfo({ type: "tree", path: "many" }));
+    expect(text).toContain("truncated at 200 entries");
+    expect(text).toContain("file000.ts");
+    expect(text).not.toContain("file200.ts");
+  });
+
   it("root: formatFileSize shows bytes for tiny files and KB for medium files", () => {
     mkdirSync(join(tempDir, "subdir"));
     writeFileSync(join(tempDir, "subdir", "tiny.ts"), "x");
@@ -1176,6 +1188,15 @@ describe("parseGitHubUrl — traversal-shaped paths", () => {
 
   it("keeps dotted repo names such as .github", () => {
     expect(parseGitHubUrl("https://github.com/o/.github")?.repo).toBe(".github");
+  });
+
+  it("refuses an owner that would be parsed as a gh clone option", () => {
+    expect(parseGitHubUrl("https://github.com/-owner/repo")).toBeNull();
+    expect(parseGitHubThreadUrl("https://github.com/-owner/repo/issues/1")).toBeNull();
+  });
+
+  it("keeps a hyphenated repo name with a safe owner", () => {
+    expect(parseGitHubUrl("https://github.com/owner/my-repo")?.repo).toBe("my-repo");
   });
 });
 

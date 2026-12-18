@@ -83,7 +83,7 @@ export const ZAI_PROVIDER_META = {
 
       const raw = await readApiJson<ZaiSearchResponse>(res, ZAI_PROVIDER_LABEL, "Search");
       return {
-        results: toSearchResults(raw.search_result ?? [], (row) => ({
+        results: toSearchResults(raw.search_result, (row) => ({
           title: row.title,
           url: row.link,
           snippet: row.content,

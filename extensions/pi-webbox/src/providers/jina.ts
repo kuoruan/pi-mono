@@ -80,8 +80,7 @@ export const JINA_PROVIDER_META = {
       const baseUrl = providerBaseUrl(context);
       const apiKey = providerApiKey(context);
       const request = providerRequest(context);
-      // s.jina.ai takes the query as the URL path. `num` is 0–20; the result is
-      // still sliced client-side so maxResults holds whatever the vendor does.
+      // s.jina.ai takes the query as the URL path. `num` is 0–20.
       const url = new URL(`${baseUrl}/${encodeURIComponent(query)}`);
       url.searchParams.set("num", String(maxResults));
       const site = includeDomains?.[0];
@@ -100,13 +99,13 @@ export const JINA_PROVIDER_META = {
 
       const raw = await readApiJson<JinaSearchResponse>(res, JINA_PROVIDER_LABEL, "Search");
       const results = toSearchResults(
-        Array.isArray(raw.data) ? raw.data : (raw.data?.results ?? []),
+        Array.isArray(raw.data) ? raw.data : raw.data?.results,
         (r) => ({
           title: r.title,
           url: r.url,
           snippet: r.description,
         }),
-      ).slice(0, maxResults);
+      );
       return { results };
     },
   },

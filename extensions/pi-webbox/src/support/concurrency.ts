@@ -1,6 +1,7 @@
 /**
- * Maps items in order with at most `limit` workers in flight. A rejection
- * settles the remaining workers before rethrowing.
+ * Maps items in order with at most `limit` workers in flight. If a worker
+ * rejects, the other workers keep processing the remaining items, and the
+ * first rejection is rethrown after all settle; this is not fail-fast.
  *
  * @param items - The values to process.
  * @param limit - Maximum concurrent workers; clamped to at least 1.

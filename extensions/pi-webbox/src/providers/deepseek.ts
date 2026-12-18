@@ -54,7 +54,7 @@ export const DEEPSEEK_PROVIDER_META = {
       // `summary` is the passage written for a model; `snippet` is the short one
       // for a result list, kept when no summary came back.
       return {
-        results: toSearchResults(raw.results ?? [], (row) => ({
+        results: toSearchResults(raw.results, (row) => ({
           title: row.title,
           url: row.url,
           snippet: row.summary || row.snippet,

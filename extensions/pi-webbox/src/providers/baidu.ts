@@ -78,7 +78,7 @@ export const BAIDU_PROVIDER_META = {
       // `content` is a short body excerpt, not the page; the snippet is the
       // readable summary the API documents for a result list.
       return {
-        results: toSearchResults(raw.references ?? [], (row) => ({
+        results: toSearchResults(raw.references, (row) => ({
           title: row.title,
           url: row.url,
           snippet: row.snippet || row.content,

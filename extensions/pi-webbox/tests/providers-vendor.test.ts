@@ -41,6 +41,11 @@ describe("toSearchResults", () => {
     expect(toSearchResults([], (row: { title?: string }) => row)).toEqual([]);
   });
 
+  it("treats null and undefined rows as no results", () => {
+    expect(toSearchResults(null, (row: { title?: string }) => row)).toEqual([]);
+    expect(toSearchResults(undefined, (row: { title?: string }) => row)).toEqual([]);
+  });
+
   it("treats non-array rows and null entries as no results", () => {
     expect(
       toSearchResults(

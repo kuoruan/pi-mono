@@ -11,8 +11,7 @@ import {
   closeSync,
   existsSync,
   openSync,
-  readdirSync,
-  readFileSync,
+  opendirSync,
   readSync,
   realpathSync,
   statSync,
@@ -29,6 +28,8 @@ export const MAX_TREE_ENTRIES = 200;
 const MAX_INLINE_FILE_CHARS = 100_000;
 /** README bytes kept inline, in either the API or the cloned route. */
 const MAX_README_CHARS = 8192;
+/** A UTF-8 code point takes at most this many bytes. */
+const MAX_UTF8_BYTES_PER_CHAR = 4;
 
 /** Bounds for the issue/PR view's conversation section. */
 const MAX_ISSUE_COMMENTS = 50;
@@ -302,6 +303,89 @@ export function truncateReadme(content: string): string {
 }
 
 /**
+ * Reads at most enough bytes to cover the first `maxChars` characters plus
+ * one extra code point, so truncation notes still trigger without loading a
+ * huge file into memory.
+ *
+ * @param filePath - The file to read.
+ * @param maxChars - The character budget the caller will keep.
+ * @returns The decoded prefix.
+ */
+function readFilePrefix(filePath: string, maxChars: number): string {
+  const maxBytes = maxChars * MAX_UTF8_BYTES_PER_CHAR + MAX_UTF8_BYTES_PER_CHAR;
+  const fd = openSync(filePath, "r");
+  try {
+    const buffer = Buffer.alloc(maxBytes);
+    const bytesRead = readSync(fd, buffer, 0, maxBytes, 0);
+    return buffer.toString("utf8", 0, bytesRead);
+  } finally {
+    closeSync(fd);
+  }
+}
+
+interface DirNames {
+  names: string[];
+  truncated: boolean;
+}
+
+/**
+ * Inserts a name into a sorted bounded list, keeping the first `limit` names in
+ * lexicographic order.
+ *
+ * @param names - The sorted retained names.
+ * @param name - The candidate name.
+ * @param limit - Maximum names to retain.
+ * @returns True when another entry exists beyond the retained names.
+ */
+function retainSortedName(names: string[], name: string, limit: number): boolean {
+  let index = names.length;
+  while (index > 0) {
+    const previous = names[index - 1];
+    if (previous === undefined || previous <= name) break;
+    index -= 1;
+  }
+  if (index >= limit) return true;
+  names.splice(index, 0, name);
+  if (names.length > limit) {
+    names.pop();
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Streams a directory while retaining only the lexicographically first
+ * `limit` names, so a huge directory is not loaded into memory.
+ *
+ * @param dirPath - The directory to list.
+ * @param limit - Maximum names to return.
+ * @returns The sorted names and whether more entries exist, or `null` when unreadable.
+ */
+function readDirNames(dirPath: string, limit: number): DirNames | null {
+  let dir: ReturnType<typeof opendirSync>;
+  try {
+    dir = opendirSync(dirPath);
+  } catch /* c8 ignore next */ {
+    return null;
+  }
+  const names: string[] = [];
+  let truncated = false;
+  try {
+    for (;;) {
+      const entry = dir.readSync();
+      if (entry === null) break;
+      if (entry.name === ".git") continue;
+      if (retainSortedName(names, entry.name, limit)) truncated = true;
+    }
+  } catch /* c8 ignore next */ {
+    return null;
+  } finally {
+    dir.closeSync();
+  }
+  return { names, truncated };
+}
+
+/**
  * Whether a file looks binary by extension or by its first bytes.
  *
  * @param filePath - The file to inspect.
@@ -364,15 +448,10 @@ function buildTree(rootPath: string): string {
 
   function walk(dir: string, relPath: string): void {
     if (entries.length >= MAX_TREE_ENTRIES) return;
-    let items: string[];
-    try {
-      items = readdirSync(dir).toSorted();
-    } catch /* c8 ignore next */ {
-      return;
-    }
-    for (const item of items) {
+    const listing = readDirNames(dir, MAX_TREE_ENTRIES);
+    if (!listing) return;
+    for (const item of listing.names) {
       if (entries.length >= MAX_TREE_ENTRIES) return;
-      if (item === ".git") continue;
       const rel = relPath ? `${relPath}/${item}` : item;
       const safePath = resolveWithinRepo(rootPath, rel);
       if (!safePath) {
@@ -409,14 +488,9 @@ function buildDirListing(rootPath: string, subPath: string): string {
   const targetPath = resolveWithinRepo(rootPath, subPath);
   if (!targetPath) return "(path escapes repository root)";
   const lines: string[] = [];
-  let items: string[];
-  try {
-    items = readdirSync(targetPath).toSorted();
-  } catch /* c8 ignore next */ {
-    return "(directory not readable)";
-  }
-  for (const item of items) {
-    if (item === ".git") continue;
+  const listing = readDirNames(targetPath, MAX_TREE_ENTRIES);
+  if (!listing) return "(directory not readable)";
+  for (const item of listing.names) {
     const rel = subPath ? `${subPath}/${item}` : item;
     const safePath = resolveWithinRepo(rootPath, rel);
     if (!safePath) {
@@ -430,6 +504,9 @@ function buildDirListing(rootPath: string, subPath: string): string {
       lines.push(`  ${item}  (unreadable)`);
     }
   }
+  if (listing.truncated) {
+    lines.push(`  ... (truncated at ${MAX_TREE_ENTRIES} entries)`);
+  }
   return lines.join("\n");
 }
 
@@ -441,7 +518,7 @@ function readReadme(localPath: string): string | null {
     const readmePath = resolveWithinRepo(localPath, name);
     if (readmePath && existsSync(readmePath)) {
       try {
-        return truncateReadme(readFileSync(readmePath, "utf-8"));
+        return truncateReadme(readFilePrefix(readmePath, MAX_README_CHARS));
       } catch {}
     }
   }
@@ -497,7 +574,7 @@ function fileView(filePath: string, fullFilePath: string, size: number): string[
 
   let content: string;
   try {
-    content = readFileSync(fullFilePath, "utf-8");
+    content = readFilePrefix(fullFilePath, MAX_INLINE_FILE_CHARS);
   } catch {
     return [`Could not read \`${filePath}\` as UTF-8 text.`, "", EXPLORE_HINT];
   }

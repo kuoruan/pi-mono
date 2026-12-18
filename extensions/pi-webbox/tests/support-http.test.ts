@@ -282,6 +282,23 @@ describe("createVendorRequest", () => {
     ).rejects.toThrow("Refusing to follow a redirect to file: from https://api.test/v1");
   });
 
+  it("refuses a cross-origin redirect to a private address without requesting it", async () => {
+    const calls = stubFetch([redirect(302, "http://169.254.169.254/latest/meta-data")]);
+
+    await expect(
+      createVendorRequest({ "X-Integration": "acme" })("https://api.test/v1", {}),
+    ).rejects.toThrow(/Refusing to fetch non-public address/);
+    expect(calls).toHaveLength(1);
+  });
+
+  it("keeps same-origin redirects for a self-hosted provider on localhost", async () => {
+    const calls = stubFetch([redirect(302, "/moved"), () => new Response("{}", { status: 200 })]);
+
+    await createVendorRequest({ "X-Integration": "acme" })("http://localhost:8080/v1", {});
+
+    expect(calls[1]?.url).toBe("http://localhost:8080/moved");
+  });
+
   it("stops after five redirects, naming the endpoint", async () => {
     const calls = stubFetch(Array.from({ length: 6 }, () => redirect(302, "/again")));
 

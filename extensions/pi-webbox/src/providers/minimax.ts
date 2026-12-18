@@ -18,7 +18,7 @@ const MINIMAX_KEY_ENV_VARS = ["MINIMAX_CODE_PLAN_KEY", "MINIMAX_API_KEY"] as con
 const MINIMAX_URL_ENV_VAR = "MINIMAX_BASE_URL";
 const MINIMAX_PROVIDER_NAME = "minimax";
 const MINIMAX_PROVIDER_LABEL = "MiniMax";
-// `count` is 1–10; the list is trimmed to the caller's size afterwards.
+// `count` is 1–10; the vendor may still return more rows.
 const MINIMAX_MAX_RESULTS = 10;
 
 interface MinimaxRow {
@@ -62,14 +62,14 @@ export const MINIMAX_PROVIDER_META = {
       });
 
       const raw = await readApiJson<MinimaxSearchResponse>(res, MINIMAX_PROVIDER_LABEL, "Search");
-      // The API answers with more rows than `count` when it has them; the
-      // caller's size is the contract.
+      // The API may answer with more rows than `count` when it has them; the
+      // tool trims the final list to the caller's size.
       return {
-        results: toSearchResults(raw.organic ?? [], (row) => ({
+        results: toSearchResults(raw.organic, (row) => ({
           title: row.title,
           url: row.link,
           snippet: row.snippet,
-        })).slice(0, maxResults),
+        })),
       };
     },
   },

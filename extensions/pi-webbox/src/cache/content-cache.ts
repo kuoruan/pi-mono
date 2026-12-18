@@ -159,12 +159,21 @@ async function removeDirectoryBestEffort(path: string): Promise<void> {
   await bestEffort(() => rm(path, { recursive: true, force: true }));
 }
 
+interface StoreEntryOptions {
+  meta: ContentCacheMeta;
+  input: ContentCachePutInput;
+  requestKey: string;
+  tempDir: string;
+  root: string;
+}
+
 export class ContentCache {
   readonly #dir: string;
   readonly #ttlMs: number;
   readonly #maxEntries: number;
   readonly #maxSize: number;
   readonly #now: () => number;
+  #writeTail: Promise<void> = Promise.resolve();
 
   constructor(options: ContentCacheOptions) {
     this.#dir = options.dir;
@@ -270,6 +279,22 @@ export class ContentCache {
 
     const root = this.#dir;
     const tempDir = join(root, `.tmp-${contentId}`);
+    // Writes on one cache instance run in call order: concurrent puts of the
+    // same request key otherwise race in #removeDuplicates and delete each
+    // other, leaving no entry. The last call queued wins deterministically.
+    const write = this.#writeTail.then(() =>
+      this.#storeEntry({ meta, input, requestKey, tempDir, root }),
+    );
+    this.#writeTail = write.then(
+      () => undefined,
+      () => undefined,
+    );
+    return write;
+  }
+
+  async #storeEntry(options: StoreEntryOptions): Promise<ContentCacheMeta | undefined> {
+    const { meta, input, requestKey, tempDir, root } = options;
+    const contentId = meta.contentId;
     try {
       await mkdir(root, { recursive: true, mode: 0o700 });
       await bestEffort(() => chmod(root, 0o700));

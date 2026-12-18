@@ -112,7 +112,13 @@ export function answerSelects(ctx: MockCtx, ...labels: Array<string | undefined>
   for (const label of labels) {
     ctx.ui.select.mockImplementationOnce(async (_title: string, choices: string[]) => {
       if (label === undefined) return undefined;
-      return choices.find((choice) => choice === label || choice.startsWith(`${label} (`));
+      const choice = choices.find(
+        (candidate) => candidate === label || candidate.startsWith(`${label} (`),
+      );
+      if (choice === undefined) {
+        throw new Error(`No select choice matching "${label}" in: ${choices.join(", ")}`);
+      }
+      return choice;
     });
   }
 }

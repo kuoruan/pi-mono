@@ -12,7 +12,7 @@ import {
   providerRequest,
   toSearchResults,
 } from "#src/providers/vendor.ts";
-import { emptyContentError, readApiJson } from "#src/support/http.ts";
+import { emptyContentError, readApiJson, vendorFailure } from "#src/support/http.ts";
 import { defineSearchFilter } from "#src/support/search-filters.ts";
 
 export const FIRECRAWL_DEFAULT_URL = "https://api.firecrawl.dev";
@@ -115,8 +115,10 @@ export const FIRECRAWL_PROVIDER_META = {
         FIRECRAWL_PROVIDER_LABEL,
         "Search",
       );
+      if (raw.success === false)
+        throw vendorFailure(FIRECRAWL_PROVIDER_LABEL, "Search", raw, "search failed");
       return {
-        results: toSearchResults(raw.data?.web ?? [], (r) => ({
+        results: toSearchResults(raw.data?.web, (r) => ({
           title: r.title,
           url: r.url,
           snippet: r.description,
@@ -150,11 +152,8 @@ export const FIRECRAWL_PROVIDER_META = {
         "Fetch",
       );
 
-      if (!raw.success) {
-        throw new Error(
-          `${FIRECRAWL_PROVIDER_LABEL} Fetch API error: ${raw.error ?? "scrape failed"}`,
-        );
-      }
+      if (!raw.success)
+        throw vendorFailure(FIRECRAWL_PROVIDER_LABEL, "Fetch", raw, "scrape failed");
 
       const content = wantsHtml ? raw.data?.rawHtml : raw.data?.markdown;
       if (!content) {

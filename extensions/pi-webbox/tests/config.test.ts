@@ -143,6 +143,11 @@ describe("readConfig — per-field schema salvage", () => {
     writeRaw(JSON.stringify({ provider: "brave", apiKeys: { brave: "k", broken: 7 } }));
     expect(readConfig()).toEqual({ provider: "brave", apiKeys: { brave: "k" } });
   });
+
+  it("does not let prototype-chain key names break salvage of a slash-named key", () => {
+    writeRaw(JSON.stringify({ provider: "brave", apiKeys: { "constructor/x": 1 } }));
+    expect(readConfig()).toEqual({ provider: "brave", apiKeys: {} });
+  });
 });
 
 describe("readConfig — released-shape compatibility", () => {

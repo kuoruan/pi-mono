@@ -206,6 +206,7 @@ async function runSearchOnce(
             optionsValues: resolved.provider.options,
           }),
         ),
+        ctx.maxResults,
       );
       recordAttemptSuccess(attempts, name);
       return { ok: true, query, response, backend: name, attempts, fallbackUsed };

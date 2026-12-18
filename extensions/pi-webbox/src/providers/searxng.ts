@@ -61,7 +61,7 @@ export const SEARXNG_PROVIDER_META = {
       language: true,
     },
     async run(query: string, context: SearchCallContext): Promise<SearchResponse> {
-      const { maxResults, signal } = context;
+      const { signal } = context;
       const baseUrl = providerBaseUrl(context);
       const request = providerRequest(context);
       const res = await request(buildSearchUrl(baseUrl, query, context), {
@@ -76,7 +76,7 @@ export const SEARXNG_PROVIDER_META = {
           title: r.title,
           url: r.url,
           snippet: r.content,
-        })).slice(0, maxResults),
+        })),
       };
     },
   },

@@ -66,7 +66,7 @@ export const BRAVE_PROVIDER_META = {
 
       const raw = await readApiJson<BraveRawResponse>(res, BRAVE_PROVIDER_LABEL, "Search");
       return {
-        results: toSearchResults(raw.web?.results ?? [], (r) => ({
+        results: toSearchResults(raw.web?.results, (r) => ({
           title: r.title,
           url: r.url,
           snippet: r.description,

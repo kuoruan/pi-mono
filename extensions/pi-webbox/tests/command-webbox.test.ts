@@ -310,7 +310,7 @@ describe("/webbox command", () => {
     writeConfig({ otherField: "existing" });
     const { captured } = await registerAndCapture();
     const ctx = createMockCtx({ hasUI: true });
-    answerSelects(ctx, "Serper", "Brave", "None (disables web_answer)");
+    answerSelects(ctx, "Serper", "Built-in HTTP", "None (disables web_answer)");
     ctx.ui.input.mockResolvedValueOnce(undefined);
     await runWebboxCommand(captured, "config", ctx);
     expect(readConfig()).toEqual({ otherField: "existing" });
@@ -817,7 +817,7 @@ describe("/webbox command — self-hosted declarations", () => {
     writeConfig({ provider: "brave", otherField: "existing" });
     const { captured } = await registerAndCapture();
     const ctx = createMockCtx({ hasUI: true });
-    answerSelects(ctx, "SearXNG", "Brave", "None (disables web_answer)");
+    answerSelects(ctx, "SearXNG", "Built-in HTTP", "None (disables web_answer)");
     ctx.ui.input.mockResolvedValueOnce(undefined);
     await runWebboxCommand(captured, "config", ctx);
     expect(readConfig()).toMatchObject({ provider: "brave", otherField: "existing" });

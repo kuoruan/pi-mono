@@ -138,7 +138,7 @@ export const OLLAMA_PROVIDER_META = {
         if (!res.ok) throw await formatError("Search", res);
         const raw = await parseJsonBody<OllamaSearchResponse>(res, OLLAMA_PROVIDER_LABEL, "Search");
         return {
-          results: toSearchResults(raw.results ?? [], (r) => ({
+          results: toSearchResults(raw.results, (r) => ({
             title: r.title,
             url: r.url,
             snippet: r.content,

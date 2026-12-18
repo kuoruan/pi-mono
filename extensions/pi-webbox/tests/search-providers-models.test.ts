@@ -10,7 +10,10 @@ import { rmSync } from "node:fs";
 
 import { beforeEach, describe, expect, it } from "vitest";
 
+import { createSearchCallContext } from "#src/catalog/context.ts";
 import { getConfigPath } from "#src/config/config.ts";
+import { DEEPSEEK_PROVIDER_META } from "#src/providers/deepseek.ts";
+import { KIMI_PROVIDER_META } from "#src/providers/kimi.ts";
 import type { SearchDetails } from "#src/tools/web-search.ts";
 
 import { writeConfig } from "./support/config.ts";
@@ -97,12 +100,21 @@ describe("deepseek", () => {
     ]);
   });
 
-  it("clamps count to the API's ceiling of 50", async () => {
+  it("caps count at the tool's max_results ceiling of 10", async () => {
     writeConfig({ provider: "deepseek" });
     const sent = stubJson(() => true, { results: [] });
     const { captured } = await registerAndCapture();
     await search(captured, { query: "x", max_results: 50 });
     expect(JSON.parse(sent[0].body)).toEqual({ query: "x", count: 10 });
+  });
+
+  it("clamps count to the API's ceiling of 50 when called directly", async () => {
+    const sent = stubJson(() => true, { results: [] });
+    await DEEPSEEK_PROVIDER_META.search.run(
+      "x",
+      createSearchCallContext({ maxResults: 60, creds: { apiKey: "ds-key" }, runtime: {} }),
+    );
+    expect(JSON.parse(sent[0].body)).toEqual({ query: "x", count: 50 });
   });
 
   it("wraps non-2xx as 'DeepSeek Search API error (status)'", async () => {
@@ -138,21 +150,39 @@ describe("kimi", () => {
 
   it("honours a configured regional base URL", async () => {
     writeConfig({ provider: "kimi" });
-    process.env.KIMI_BASE_URL = "https://api.moonshot.ai";
-    const sent = stubJson((u) => u === "https://api.moonshot.ai/v1/tools/search", {
-      search_results: [],
-    });
-    const { captured } = await registerAndCapture();
-    await search(captured, { query: "x" });
-    expect(sent).toHaveLength(1);
+    process.env.KIMI_BASE_URL = "https://api.moonshot.cn";
+    try {
+      const sent = stubJson((u) => u === "https://api.moonshot.cn/v1/tools/search", {
+        search_results: [],
+      });
+      const { captured } = await registerAndCapture();
+      await search(captured, { query: "x" });
+      expect(sent).toHaveLength(1);
+      expect(sent[0].url).toBe("https://api.moonshot.cn/v1/tools/search");
+    } finally {
+      delete process.env.KIMI_BASE_URL;
+    }
   });
 
-  it("clamps limit to the API's ceiling of 20", async () => {
+  it("caps limit at the tool's max_results ceiling of 10", async () => {
     writeConfig({ provider: "kimi" });
     const sent = stubJson(() => true, { search_results: [] });
     const { captured } = await registerAndCapture();
     await search(captured, { query: "x", max_results: 20 });
     expect(JSON.parse(sent[0].body).limit).toBe(10);
+  });
+
+  it("clamps limit to the API's ceiling of 20 when called directly", async () => {
+    const sent = stubJson(() => true, { search_results: [] });
+    await KIMI_PROVIDER_META.search.run(
+      "x",
+      createSearchCallContext({
+        maxResults: 60,
+        creds: { apiKey: "kimi-key", baseUrl: "https://api.moonshot.ai" },
+        runtime: {},
+      }),
+    );
+    expect(JSON.parse(sent[0].body).limit).toBe(20);
   });
 
   it("fetches a page's Markdown and its title", async () => {

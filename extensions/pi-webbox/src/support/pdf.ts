@@ -110,26 +110,33 @@ async function withPdfDocument<T>(
  * @param bytes - The downloaded PDF bytes.
  * @param url - The requested URL, for error messages.
  * @param finalUrl - The URL after redirects.
+ * @param signal - Optional cancellation checked at extraction checkpoints.
  * @returns The rendered page-marked text and page count.
  */
 export async function extractPdfText(
   bytes: Uint8Array,
   url: string,
   finalUrl: string = url,
+  signal?: AbortSignal,
 ): Promise<PdfTextResult> {
+  signal?.throwIfAborted();
   assertPdfSignature(bytes, url);
   const unpdf = await loadUnpdf();
+  signal?.throwIfAborted();
   const label = finalUrl || url;
 
   try {
     return await withPdfDocument(unpdf, bytes, async (pdf) => {
+      signal?.throwIfAborted();
       const extracted = await unpdf.extractText(pdf, { mergePages: false });
+      signal?.throwIfAborted();
       return {
         text: formatPdfPages(extracted.text, label),
         pageCount: extracted.totalPages || extracted.text.length,
       };
     });
   } catch (error) {
+    signal?.throwIfAborted();
     throw toPdfError(error, label);
   }
 }

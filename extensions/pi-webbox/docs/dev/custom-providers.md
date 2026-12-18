@@ -35,6 +35,8 @@ export default defineProvider({
 
 The default export is the provider; a CommonJS `module.exports = { … }` counts as the default. `defineProvider()` is an identity helper for editors that can resolve `pi-webbox` from the agent directory — the object is the same either way.
 
+`maxResults` is the caller's requested count. The tool trims each response to it, but a provider should still pass the limit to its API where supported to avoid fetching extra rows.
+
 ## The contract
 
 | Field        | Required | Meaning                                                                                                                           |
@@ -141,7 +143,7 @@ export default {
 
 Each declared field must be a boolean. Omit `features` if your provider supports no filters. Built-in providers follow the same declaration rule.
 
-The search result is checked when `run` resolves, before it reaches the tool: `{ results: [...] }` with an array of `{ title, url, snippet }` strings. An empty array is a valid answer — it becomes "No results found". Anything else (a missing `results`, `null`, a wrong type) is a contract error naming your provider and the offending field; the payload is never echoed back. A rejected request is an execution failure and is reported as one — the module's own error message is what surfaces.
+The search result is checked when `run` resolves, before it reaches the tool, but only the first `max_results` rows are validated and returned; malformed rows beyond that limit are ignored. The retained prefix must be `{ results: [...] }` with an array of `{ title, url, snippet }` strings. An empty array is a valid answer — it becomes "No results found". Anything else in the retained prefix (a missing `results`, `null`, a wrong type) is a contract error naming your provider and the offending field; the payload is never echoed back. A rejected request is an execution failure and is reported as one — the module's own error message is what surfaces.
 
 ### Fetch operations
 

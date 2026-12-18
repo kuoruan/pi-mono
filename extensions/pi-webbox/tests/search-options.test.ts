@@ -2,9 +2,10 @@ import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { HttpResponse } from "msw";
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeEach, describe, expect, it } from "vitest";
 
 import { providerModulesDir } from "#src/catalog/module-loader.ts";
+import { parseSearchRequest } from "#src/search/request.ts";
 import type { BatchSearchDetails, SearchDetails } from "#src/tools/web-search.ts";
 
 import { writeConfig } from "./support/config.ts";
@@ -22,6 +23,22 @@ function searchTool(captured: Awaited<ReturnType<typeof registerAndCapture>>["ca
 
 beforeEach(() => {
   rmSync(MODULES_DIR, { recursive: true, force: true });
+});
+
+afterAll(() => {
+  rmSync(MODULES_DIR, { recursive: true, force: true });
+});
+
+describe("web_search max_results parsing", () => {
+  it("defaults invalid input and clamps both bounds", () => {
+    expect(parseSearchRequest({ query: "x" }).maxResults).toBe(5);
+    expect(parseSearchRequest({ query: "x", max_results: Number.NaN }).maxResults).toBe(5);
+    expect(parseSearchRequest({ query: "x", max_results: -3 }).maxResults).toBe(1);
+    expect(parseSearchRequest({ query: "x", max_results: 0 }).maxResults).toBe(1);
+    expect(parseSearchRequest({ query: "x", max_results: 1.9 }).maxResults).toBe(1);
+    expect(parseSearchRequest({ query: "x", max_results: 2.9 }).maxResults).toBe(2);
+    expect(parseSearchRequest({ query: "x", max_results: 99 }).maxResults).toBe(10);
+  });
 });
 
 describe("web_search filters", () => {
@@ -267,6 +284,74 @@ describe("web_search batch queries", () => {
         createMockCtx(),
       ),
     ).rejects.toThrow(/non-empty strings/);
+  });
+
+  it("truncates custom provider results per query and validates kept rows", async () => {
+    mkdirSync(MODULES_DIR, { recursive: true });
+    writeFileSync(
+      join(MODULES_DIR, "many.js"),
+      `export default {
+        name: "many",
+        label: "Many",
+        search: {
+          async run(query) {
+            return {
+              results: [
+                ...[1, 2, 3].map((n) => ({ title: query + n, url: "https://example.com/" + n, snippet: "s" })),
+                { title: 7, url: "https://example.com/bad", snippet: "s" },
+              ],
+            };
+          },
+        },
+      };`,
+    );
+    writeConfig({ provider: "many" });
+    const { captured } = await registerAndCapture();
+
+    const single = await searchTool(captured)?.execute?.(
+      "tc",
+      { query: "a", max_results: 2 },
+      undefined,
+      undefined,
+      createMockCtx(),
+    );
+    expect((single!.details as SearchDetails).results).toHaveLength(2);
+
+    const batch = await searchTool(captured)?.execute?.(
+      "tc",
+      { queries: ["a", "b"], max_results: 1 },
+      undefined,
+      undefined,
+      createMockCtx(),
+    );
+    const batchDetails = batch?.details as BatchSearchDetails;
+    expect(batchDetails.queries).toMatchObject([
+      { status: "ok", resultCount: 1 },
+      { status: "ok", resultCount: 1 },
+    ]);
+    expect(batchDetails.queries.map((q) => (q.status === "ok" ? q.results?.length : null))).toEqual(
+      [1, 1],
+    );
+
+    writeFileSync(
+      join(MODULES_DIR, "bad.js"),
+      `export default {
+        name: "bad",
+        label: "Bad",
+        search: { async run() { return { results: [{ title: "T", url: 7, snippet: "s" }] }; } },
+      };`,
+    );
+    writeConfig({ provider: "bad" });
+    const { captured: badCaptured } = await registerAndCapture();
+    await expect(
+      searchTool(badCaptured)?.execute?.(
+        "tc",
+        { query: "x", max_results: 1 },
+        undefined,
+        undefined,
+        createMockCtx(),
+      ),
+    ).rejects.toThrow(/url is not a string/);
   });
 
   it("keeps single-query details unchanged", async () => {

@@ -91,7 +91,7 @@ export const YOUCOM_PROVIDER_META = {
 
       const raw = await readApiJson<YouComSearchResponse>(res, YOUCOM_PROVIDER_LABEL, "Search");
       return {
-        results: toSearchResults(raw.results?.web ?? [], (r) => ({
+        results: toSearchResults(raw.results?.web, (r) => ({
           title: r.title,
           url: r.url,
           snippet: r.snippets?.[0] ?? r.description,

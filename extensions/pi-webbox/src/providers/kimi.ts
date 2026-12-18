@@ -93,7 +93,7 @@ export const KIMI_PROVIDER_META = {
       // `text` is the page body, sent only when the request asked for it; the
       // summary is what a result carries otherwise.
       return {
-        results: toSearchResults(raw.search_results ?? [], (row) => ({
+        results: toSearchResults(raw.search_results, (row) => ({
           title: row.title,
           url: row.url,
           snippet: row.snippet || row.text,

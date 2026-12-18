@@ -6,7 +6,7 @@ import type {
   SearchCallContext,
   SearchResponse,
 } from "#src/catalog/types.ts";
-import { providerApiKey, providerRequest, toSearchResults } from "#src/providers/vendor.ts";
+import { asRows, providerApiKey, providerRequest, toSearchResults } from "#src/providers/vendor.ts";
 import { emptyContentError, readApiJson } from "#src/support/http.ts";
 import { recencyStartDate } from "#src/support/recency.ts";
 import { defineSearchFilter, SHARED_LOCATIONS } from "#src/support/search-filters.ts";
@@ -98,10 +98,13 @@ export const PARALLEL_PROVIDER_META = {
       // Each row carries a list of excerpts rather than one snippet, so they are
       // joined in reading order.
       return {
-        results: toSearchResults(raw.results ?? [], (row) => ({
+        results: toSearchResults(raw.results, (row) => ({
           title: row.title,
           url: row.url,
-          snippet: (row.excerpts ?? []).join(" ").trim(),
+          snippet: asRows(row.excerpts)
+            .filter((excerpt): excerpt is string => typeof excerpt === "string")
+            .join(" ")
+            .trim(),
         })),
       };
     },
@@ -134,11 +137,11 @@ export const PARALLEL_PROVIDER_META = {
       });
 
       const raw = await readApiJson<ParallelExtractResponse>(res, PARALLEL_PROVIDER_LABEL, "Fetch");
-      const page = raw.results?.[0];
+      const page = asRows(raw.results)[0];
       const content = page?.full_content;
       if (!content) {
         // A page that could not be read arrives in `errors` beside a 200.
-        const failure = raw.errors?.[0];
+        const failure = asRows(raw.errors)[0];
         if (failure) {
           throw new Error(
             `${PARALLEL_PROVIDER_LABEL} Fetch API error: ${failure.content ?? failure.error_type ?? "extract failed"}`,

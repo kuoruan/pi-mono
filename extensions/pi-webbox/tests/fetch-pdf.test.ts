@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { FetchDetails } from "#src/fetch/content.ts";
+import { extractPdfText } from "#src/support/pdf.ts";
 
 import { writeConfig } from "./support/config.ts";
 import { createMockCtx } from "./support/pi.ts";
@@ -224,6 +225,35 @@ describe("web_fetch local PDF extraction", () => {
     await expect(fetchUrl({ url: "https://example.com/scan.pdf" })).rejects.toThrow(
       /no extractable text.*OCR/,
     );
+  });
+
+  it("honours an aborted signal before parsing", async () => {
+    const controller = new AbortController();
+    controller.abort();
+    await expect(
+      extractPdfText(makePdf(), "https://example.com/doc.pdf", undefined, controller.signal),
+    ).rejects.toMatchObject({ name: "AbortError" });
+  });
+
+  it("preserves a custom abort reason raised during extraction", async () => {
+    const reason = new Error("mid-parse stop");
+    let checks = 0;
+    let aborted = false;
+    const signal = {
+      get aborted() {
+        return aborted;
+      },
+      throwIfAborted() {
+        checks += 1;
+        if (checks >= 3) {
+          aborted = true;
+          throw reason;
+        }
+      },
+    } as AbortSignal;
+    await expect(
+      extractPdfText(makePdf(), "https://example.com/doc.pdf", undefined, signal),
+    ).rejects.toBe(reason);
   });
 
   it("rejects PDFs over the local size limit", async () => {

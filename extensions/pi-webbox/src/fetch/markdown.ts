@@ -40,7 +40,7 @@ const NON_CONTENT_TAGS = [
  */
 export function htmlToMarkdownBody(html: string, url: string): string {
   return htmlToMarkdown(html, {
-    origin: new URL(url).origin,
+    origin: url,
     plugins: [filterPlugin({ exclude: NON_CONTENT_TAGS })],
     clean: clean(),
   });

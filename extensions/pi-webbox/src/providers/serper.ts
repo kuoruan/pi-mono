@@ -99,7 +99,7 @@ export const SERPER_PROVIDER_META = {
 
       const raw = await readApiJson<SerperRawResponse>(res, SERPER_PROVIDER_LABEL, "Search");
       return {
-        results: toSearchResults(raw.organic ?? [], (r) => ({
+        results: toSearchResults(raw.organic, (r) => ({
           title: r.title,
           url: r.link,
           snippet: r.snippet,

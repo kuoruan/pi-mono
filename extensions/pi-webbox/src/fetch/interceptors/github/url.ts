@@ -145,7 +145,7 @@ function parseOwnerRepo(segments: string[]): { owner: string; repo: string } | n
   const [owner, repoName] = segments;
   if (isNullOrUndef(owner) || isNullOrUndef(repoName)) return null;
   const repo = repoName.replace(/\.git$/, "");
-  if (!isSafeName(owner) || !isSafeName(repo)) return null;
+  if (!isSafeName(owner) || owner.startsWith("-") || !isSafeName(repo)) return null;
   return { owner, repo };
 }
 

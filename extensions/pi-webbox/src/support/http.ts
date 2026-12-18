@@ -4,6 +4,7 @@
  * (SearXNG and Ollama keep their own builders).
  */
 import { MAX_REDIRECTS, REDIRECT_STATUSES } from "#src/constants.ts";
+import { parseAndAssertHttpUrl } from "#src/fetch/url-guard.ts";
 import { formatByteSize } from "#src/support/bytes.ts";
 import { classifyHttpStatus, FetchError } from "#src/support/errors.ts";
 import { fetchViaRoute } from "#src/support/proxy-agents.ts";
@@ -123,6 +124,31 @@ export function emptyContentError(label: string, url: string): Error {
     "content-quality",
     `${label} Fetch API error: no content returned for ${url}`,
   );
+}
+
+export interface VendorEnvelope {
+  success?: boolean;
+  error?: unknown;
+}
+
+/**
+ * Builds the provider error for an HTTP 2xx response whose envelope reports
+ * failure.
+ *
+ * @param label - The provider label used in the error.
+ * @param kind - The API kind used in the error.
+ * @param raw - The parsed response envelope.
+ * @param fallback - Message used when the envelope omits a string `error`.
+ * @returns The provider error, capped to a readable length.
+ */
+export function vendorFailure(
+  label: string,
+  kind: ApiKind,
+  raw: VendorEnvelope,
+  fallback: string,
+): Error {
+  const detail = typeof raw.error === "string" ? raw.error : fallback;
+  return new Error(`${label} ${kind} API error: ${capErrorBody(detail)}`);
 }
 
 function invalidJsonShape(label: string, kind: ApiKind, status: number): FetchError {
@@ -306,7 +332,13 @@ async function requestVendor(
     }
     // Leaving the origin drops configured credentials and any request body
     // that could carry one: never replay a secret to a host it was not for.
+    // A cross-origin redirect also may not point a public endpoint at a
+    // loopback, private or link-local literal target. Same-origin hops stay
+    // exempt so a self-hosted provider on localhost keeps working. This checks
+    // the URL literal only: the host fetch resolves the name, so a public name
+    // resolving to a private address is not caught here.
     if (next.origin !== origin) {
+      parseAndAssertHttpUrl(next.toString());
       headers = forwardedHeaders(init.headers);
       if (method !== "GET" && method !== "HEAD") method = "GET";
       body = undefined;

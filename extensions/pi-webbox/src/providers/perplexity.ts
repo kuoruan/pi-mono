@@ -65,7 +65,7 @@ export const PERPLEXITY_PROVIDER_META = {
         "Search",
       );
       return {
-        results: toSearchResults(raw.results ?? [], (r) => ({
+        results: toSearchResults(raw.results, (r) => ({
           title: r.title,
           url: r.url,
           snippet: r.snippet,

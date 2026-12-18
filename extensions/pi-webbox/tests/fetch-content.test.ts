@@ -904,6 +904,19 @@ describe("the page fetcher — formats", () => {
     expect(text).not.toContain("Page");
   });
 
+  it("resolves relative Markdown links against the final URL after a redirect", async () => {
+    resolutions.push(["93.184.216.34"], ["1.1.1.1"]);
+    respondWith(
+      new Response(null, { status: 302, headers: { location: "https://cdn.example/next/page" } }),
+      html('<p><a href="/start">Start</a><a href="sibling.html">Sibling</a></p>', "Page"),
+    );
+    const { text } = await pageFetcher.fetch("https://example.com/start", "markdown");
+
+    expect(text).toContain("[Start](https://cdn.example/start)");
+    expect(text).toContain("[Sibling](https://cdn.example/next/sibling.html)");
+    expect(text).not.toContain("[Start](https://example.com/start)");
+  });
+
   it("returns the HTML as received for raw", async () => {
     respondWith(html("<h1>Title</h1>", "Page"));
     const { text } = await pageFetcher.fetch("https://example.com/page", "raw");

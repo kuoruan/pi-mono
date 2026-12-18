@@ -2,6 +2,8 @@
 
 import { describe, expect, it } from "vitest";
 
+import type { SearchDetails } from "#src/tools/web-search.ts";
+
 import { writeConfig } from "./support/config.ts";
 import { type Sent, useProviderServer } from "./support/msw.ts";
 import { createMockCtx } from "./support/pi.ts";
@@ -122,6 +124,156 @@ describe("fastcrw — the request each format makes", () => {
         .get("web_fetch")
         ?.execute?.("tc", { url: "https://x.com" }, undefined, undefined, createMockCtx()),
     ).rejects.toThrow("FastCRW Fetch API error: anti_bot");
+  });
+
+  it("reports a search the vendor flagged as failed and caps its error text", async () => {
+    process.env.FASTCRW_API_KEY = "k";
+    writeConfig({ provider: "fastcrw" });
+    const longError = `${"x".repeat(300)}TAIL`;
+    stub(
+      (u) => u.includes("api.fastcrw.com/v1/search"),
+      () => new Response(JSON.stringify({ success: false, error: longError }), { status: 200 }),
+    );
+    const { captured } = await registerAndCapture();
+
+    const error = await captured.tools
+      .get("web_search")
+      ?.execute?.("tc", { query: "q" }, undefined, undefined, createMockCtx())
+      .catch((caught: unknown) => caught);
+    expect((error as Error).message).toBe(`FastCRW Search API error: ${"x".repeat(300)}…`);
+  });
+
+  it("uses the fallback when the vendor error field is not a string", async () => {
+    process.env.FASTCRW_API_KEY = "k";
+    writeConfig({ provider: "fastcrw" });
+    stub(
+      (u) => u.includes("api.fastcrw.com/v1/search"),
+      () => new Response(JSON.stringify({ success: false, error: { code: 1 } }), { status: 200 }),
+    );
+    const { captured } = await registerAndCapture();
+
+    await expect(
+      captured.tools
+        .get("web_search")
+        ?.execute?.("tc", { query: "q" }, undefined, undefined, createMockCtx()),
+    ).rejects.toThrow("FastCRW Search API error: search failed");
+  });
+
+  it("treats a missing success flag on fetch as failure", async () => {
+    process.env.FASTCRW_API_KEY = "k";
+    writeConfig({ provider: "fastcrw" });
+    stub(
+      (u) => u.includes("api.fastcrw.com/v1/scrape"),
+      () => new Response(JSON.stringify({ data: { markdown: "body" } }), { status: 200 }),
+    );
+    const { captured } = await registerAndCapture();
+
+    await expect(
+      captured.tools
+        .get("web_fetch")
+        ?.execute?.("tc", { url: "https://x.com" }, undefined, undefined, createMockCtx()),
+    ).rejects.toThrow("FastCRW Fetch API error: scrape failed");
+  });
+
+  it("accepts search responses that omit the success field", async () => {
+    process.env.FASTCRW_API_KEY = "k";
+    writeConfig({ provider: "fastcrw" });
+    stub(
+      (u) => u.includes("api.fastcrw.com/v1/search"),
+      () =>
+        new Response(JSON.stringify({ data: [{ title: "T", url: "https://x", snippet: "s" }] }), {
+          status: 200,
+        }),
+    );
+    const { captured } = await registerAndCapture();
+
+    const r = await captured.tools
+      .get("web_search")
+      ?.execute?.("tc", { query: "q" }, undefined, undefined, createMockCtx());
+    expect((r!.details as SearchDetails).results).toEqual([
+      { title: "T", url: "https://x", snippet: "s" },
+    ]);
+  });
+});
+
+describe("search vendor failure envelopes", () => {
+  it("falls back when Firecrawl returns success=false with HTTP 200", async () => {
+    process.env.FIRECRAWL_API_KEY = "firecrawl-key";
+    process.env.TAVILY_API_KEY = "tavily-key";
+    writeConfig({ provider: { search: ["firecrawl", "tavily"] } });
+    stub(
+      (u) => u.includes("api.firecrawl.dev/v2/search"),
+      () => new Response(JSON.stringify({ success: false, error: "blocked" }), { status: 200 }),
+    );
+    const tavily = stub(
+      (u) => u.includes("api.tavily.com/search"),
+      () =>
+        new Response(
+          JSON.stringify({
+            results: [{ title: "Tavily", url: "https://tavily.example", content: "ok" }],
+          }),
+          { status: 200 },
+        ),
+    );
+    const { captured } = await registerAndCapture();
+
+    const r = await captured.tools
+      .get("web_search")
+      ?.execute?.("tc", { query: "q" }, undefined, undefined, createMockCtx());
+    const details = r?.details as SearchDetails;
+    expect(details.backend).toBe("tavily");
+    expect(details.fallbackUsed).toBe(true);
+    expect(tavily).toHaveLength(1);
+  });
+
+  it("survives non-array and null row envelopes from Linkup, Parallel and Tavily", async () => {
+    process.env.LINKUP_API_KEY = "k";
+    writeConfig({ provider: "linkup" });
+    stub(
+      (u) => u.includes("api.linkup.so/v1/search"),
+      () => new Response(JSON.stringify({ results: { bad: true } }), { status: 200 }),
+    );
+    const { captured } = await registerAndCapture();
+    const linkup = await captured.tools
+      .get("web_search")
+      ?.execute?.("tc", { query: "q" }, undefined, undefined, createMockCtx());
+    expect((linkup!.details as SearchDetails).resultCount).toBe(0);
+
+    process.env.PARALLEL_API_KEY = "k";
+    writeConfig({ provider: "parallel" });
+    stub(
+      (u) => u.includes("api.parallel.ai/v1/search"),
+      () =>
+        new Response(
+          JSON.stringify({
+            results: [{ title: "T", url: "https://x", excerpts: "not-an-array" }, null],
+          }),
+          { status: 200 },
+        ),
+    );
+    const { captured: parallelCaptured } = await registerAndCapture();
+    const parallel = await parallelCaptured.tools
+      .get("web_search")
+      ?.execute?.("tc", { query: "q" }, undefined, undefined, createMockCtx());
+    expect((parallel!.details as SearchDetails).results).toEqual([
+      { title: "T", url: "https://x", snippet: "" },
+    ]);
+
+    process.env.TAVILY_API_KEY = "k";
+    writeConfig({ provider: "tavily" });
+    stub(
+      (u) => u.includes("api.tavily.com/extract"),
+      () =>
+        new Response(JSON.stringify({ results: { bad: true }, failed_results: "nope" }), {
+          status: 200,
+        }),
+    );
+    const { captured: tavilyCaptured } = await registerAndCapture();
+    await expect(
+      tavilyCaptured.tools
+        .get("web_fetch")
+        ?.execute?.("tc", { url: "https://x.com" }, undefined, undefined, createMockCtx()),
+    ).rejects.toThrow(/no content returned/);
   });
 });
 

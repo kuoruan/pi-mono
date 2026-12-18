@@ -57,19 +57,19 @@ function deleteAtPath(root: Record<string, unknown>, keys: string[]): boolean {
       return true;
     }
     if (!isRecord(next)) return false;
-    if (childKey in next) {
+    if (Object.hasOwn(next, childKey)) {
       owner = next;
       key = childKey;
       continue;
     }
     const joined = rest.slice(index).join("/");
-    if (joined !== childKey && joined in next) {
+    if (joined !== childKey && Object.hasOwn(next, joined)) {
       delete next[joined];
       return true;
     }
     return false;
   }
-  if (!(key in owner)) return false;
+  if (!Object.hasOwn(owner, key)) return false;
   delete owner[key];
   return true;
 }

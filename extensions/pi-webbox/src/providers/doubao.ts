@@ -85,7 +85,7 @@ export const DOUBAO_PROVIDER_META = {
       // The vendor documents `Snippet` as list-only and `Summary` as the passage
       // meant for a model; `Content` is the page body.
       return {
-        results: toSearchResults(raw.Result?.WebResults ?? [], (row) => ({
+        results: toSearchResults(raw.Result?.WebResults, (row) => ({
           title: row.Title,
           url: row.Url,
           snippet: row.Summary || row.Snippet || row.Content,

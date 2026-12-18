@@ -80,7 +80,7 @@ export const EXA_PROVIDER_META = {
 
       const raw = await readApiJson<ExaRawResponse>(res, EXA_PROVIDER_LABEL, "Search");
       return {
-        results: toSearchResults(raw.results ?? [], (r) => ({
+        results: toSearchResults(raw.results, (r) => ({
           title: r.title,
           url: r.url,
           snippet: r.text,

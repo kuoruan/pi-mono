@@ -73,7 +73,7 @@ export const KAGI_PROVIDER_META = {
 
       const raw = await readApiJson<KagiSearchResponse>(res, KAGI_PROVIDER_LABEL, "Search");
       return {
-        results: toSearchResults(raw.data?.search ?? [], (row) => ({
+        results: toSearchResults(raw.data?.search, (row) => ({
           title: row.title,
           url: row.url,
           snippet: row.snippet,

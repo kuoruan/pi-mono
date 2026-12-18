@@ -308,6 +308,7 @@ interface FetchResponseParams {
   format: FetchFormat;
   finalUrl: string;
   maxDownloadSize: number;
+  signal?: AbortSignal;
 }
 
 /** Facts read from the response headers once, for every content kind. */
@@ -373,7 +374,12 @@ async function readPdfResponse(
     params.maxDownloadSize,
     contentSubject("pdf"),
   );
-  const { text, pageCount } = await extractPdfText(bytes, params.url, params.finalUrl);
+  const { text, pageCount } = await extractPdfText(
+    bytes,
+    params.url,
+    params.finalUrl,
+    params.signal,
+  );
   return {
     text,
     contentType: meta.contentType || undefined,
@@ -414,7 +420,7 @@ async function readTextResponse(
     res: response,
     kind,
     format: params.format,
-    url: params.url,
+    url: params.finalUrl || params.url,
     maxDownloadSize: params.maxDownloadSize,
   });
   // `contentLength` stays what the header said, compressed bytes included:
@@ -554,7 +560,13 @@ export function createPageFetcher(ports: PageNetworkPorts): PageFetcher {
     ): Promise<FetchResponse> {
       const { hop: served, finalUrl } = await fetchUrlOrThrow(url, options);
       try {
-        return await buildPageResponse(served, { url, format, finalUrl, maxDownloadSize });
+        return await buildPageResponse(served, {
+          url,
+          format,
+          finalUrl,
+          maxDownloadSize,
+          signal: options?.signal,
+        });
       } catch (error) {
         // A refused media type and a failed read abandon an unread body.
         await releaseHop(served);

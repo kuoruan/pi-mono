@@ -47,6 +47,38 @@ function normalizeOffset(value: unknown): number {
   return Math.max(Math.floor(value), 0);
 }
 
+interface FoldedText {
+  folded: string;
+  /**
+   * Present only when folding changed the string length; maps each folded code unit to the
+   * original offset where its character starts.
+   */
+  starts?: Uint32Array;
+}
+
+function foldText(text: string): FoldedText {
+  const folded = text.toLowerCase();
+  if (folded.length === text.length) return { folded };
+  const starts = new Uint32Array(folded.length);
+  let foldedIndex = 0;
+  for (let i = 0; i < text.length;) {
+    const codePoint = text.codePointAt(i);
+    if (codePoint === undefined) break;
+    const char = String.fromCodePoint(codePoint);
+    const lowerLength = char.toLowerCase().length;
+    for (let unit = 0; unit < lowerLength && foldedIndex < starts.length; unit++) {
+      starts[foldedIndex++] = i;
+    }
+    i += char.length;
+  }
+  return { folded, starts };
+}
+
+function codePointLengthAt(text: string, offset: number): number {
+  const codePoint = text.codePointAt(offset);
+  return codePoint === undefined ? 1 : codePoint > 0xffff ? 2 : 1;
+}
+
 function findAllMatches(
   text: string,
   needle: string,
@@ -54,7 +86,7 @@ function findAllMatches(
   matches: Array<{ offset: number; line: number; context: string }>;
   truncated: boolean;
 } {
-  const haystack = text.toLowerCase();
+  const { folded, starts } = foldText(text);
   const target = needle.toLowerCase();
   const matches: Array<{ offset: number; line: number; context: string }> = [];
   let from = 0;
@@ -62,23 +94,30 @@ function findAllMatches(
   let scannedTo = 0;
   while (true) {
     if (matches.length >= MAX_MATCHES) {
-      return { matches, truncated: haystack.indexOf(target, from) >= 0 };
+      return { matches, truncated: folded.indexOf(target, from) >= 0 };
     }
-    const offset = haystack.indexOf(target, from);
-    if (offset < 0) break;
+    const foldedOffset = folded.indexOf(target, from);
+    if (foldedOffset < 0) break;
+    const offset = starts?.[foldedOffset] ?? foldedOffset;
+    const lastFoldedOffset = foldedOffset + Math.max(target.length, 1) - 1;
+    const lastOriginalOffset = starts?.[lastFoldedOffset] ?? lastFoldedOffset;
+    const endOriginal =
+      lastOriginalOffset < text.length
+        ? lastOriginalOffset + codePointLengthAt(text, lastOriginalOffset)
+        : text.length;
     for (let i = scannedTo; i < offset && i < text.length; i++) {
       if (text[i] === "\n") line++;
     }
     scannedTo = offset;
     const start = Math.max(0, offset - FIND_CONTEXT_CHARS);
-    const end = Math.min(text.length, offset + needle.length + FIND_CONTEXT_CHARS);
+    const end = Math.min(text.length, endOriginal + FIND_CONTEXT_CHARS);
     const context =
       `${start > 0 ? "..." : ""}${text.slice(start, end)}${end < text.length ? "..." : ""}`.replace(
         /\s+/g,
         " ",
       );
     matches.push({ offset, line, context });
-    from = offset + Math.max(needle.length, 1);
+    from = foldedOffset + Math.max(target.length, 1);
   }
   return { matches, truncated: false };
 }

@@ -12,7 +12,7 @@ import {
   providerRequest,
   toSearchResults,
 } from "#src/providers/vendor.ts";
-import { emptyContentError, readApiJson } from "#src/support/http.ts";
+import { emptyContentError, readApiJson, vendorFailure } from "#src/support/http.ts";
 
 export const FASTCRW_DEFAULT_URL = "https://api.fastcrw.com";
 const FASTCRW_API_KEY_ENV_VAR = "FASTCRW_API_KEY";
@@ -138,6 +138,8 @@ export const FASTCRW_PROVIDER_META = {
       });
 
       const raw = await readApiJson<FastcrwSearchResponse>(res, FASTCRW_PROVIDER_LABEL, "Search");
+      if (raw.success === false)
+        throw vendorFailure(FASTCRW_PROVIDER_LABEL, "Search", raw, "search failed");
       // `snippet` and `description` carry the same line; the
       // Firecrawl-compatible name is preferred.
       return {
@@ -164,11 +166,7 @@ export const FASTCRW_PROVIDER_META = {
       });
 
       const raw = await readApiJson<FastcrwScrapeResponse>(res, FASTCRW_PROVIDER_LABEL, "Fetch");
-      if (!raw.success) {
-        throw new Error(
-          `${FASTCRW_PROVIDER_LABEL} Fetch API error: ${raw.error ?? "scrape failed"}`,
-        );
-      }
+      if (!raw.success) throw vendorFailure(FASTCRW_PROVIDER_LABEL, "Fetch", raw, "scrape failed");
 
       const content = raw.data?.[wants.field];
       if (!content) throw emptyContentError(FASTCRW_PROVIDER_LABEL, url);

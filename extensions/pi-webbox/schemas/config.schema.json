@@ -174,7 +174,7 @@
               "$ref": "#/$defs/proxyPath"
             }
           },
-          "additionalProperties": true
+          "additionalProperties": false
         }
       ]
     },
@@ -299,8 +299,9 @@
       "additionalProperties": true
     },
     "proxyPath": {
-      "description": "\"direct\", \"env\", or an http(s) proxy URL with credentials in its userinfo. Anything else is reported as invalid and fails closed.",
-      "type": "string"
+      "description": "\"direct\", \"env\", or an http(s) proxy URL with credentials in its userinfo. This editor pattern is an approximation; the loader's URL parser is authoritative and rejects invalid values fail-closed.",
+      "type": "string",
+      "pattern": "^\\s*(?:direct|env|[Hh][Tt][Tt][Pp][Ss]?://[^\\s/?#]+(?:[/?#]\\S*)?)\\s*$"
     }
   }
 }

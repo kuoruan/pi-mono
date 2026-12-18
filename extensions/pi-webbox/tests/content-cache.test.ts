@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import type { AgentToolResult } from "@earendil-works/pi-coding-agent";
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { ContentCache, resolveCacheSettings } from "#src/cache/content-cache.ts";
 import { readConfig } from "#src/config/config.ts";
@@ -32,6 +32,10 @@ let cacheRoot: string;
 beforeEach(() => {
   rmSync(resolveCacheSettings({}).dir, { recursive: true, force: true });
   cacheRoot = mkdtempSync(join(tmpdir(), "pi-webbox-cache-test-"));
+});
+
+afterEach(() => {
+  rmSync(cacheRoot, { recursive: true, force: true });
 });
 
 describe("ContentCache", () => {
@@ -148,6 +152,84 @@ describe("ContentCache", () => {
     });
     expect(meta).toBeUndefined();
     expect(await cache.stats()).toEqual({ entries: 0, bytes: 0 });
+  });
+
+  it("serializes concurrent writes of one request key and keeps the last", async () => {
+    const cache = new ContentCache({
+      dir: cacheRoot,
+      ttlMs: 60_000,
+      maxEntries: 10,
+      maxSize: 10_000,
+      now: () => 1000,
+    });
+    const input = { url: "https://example.com/race", format: "text" as const, backend: "http" };
+    const [first, second] = await Promise.all([
+      cache.put({ ...input, text: "first" }),
+      cache.put({ ...input, text: "second" }),
+    ]);
+    expect(first).toBeDefined();
+    expect(second).toBeDefined();
+    expect(await cache.stats()).toEqual({ entries: 1, bytes: 6 });
+    const hit = await cache.lookup({
+      provider: "http",
+      url: "https://example.com/race",
+      format: "text",
+    });
+    expect(hit?.text).toBe("second");
+  });
+
+  it("matches whole-string lowercase context such as Greek final sigma", async () => {
+    writeConfig({ fetch: { cache: { enabled: true } } });
+    const { captured } = await registerAndCapture();
+    respondWith(
+      new Response("prefix ΟΣ suffix", {
+        status: 200,
+        headers: { "content-type": "text/plain" },
+      }),
+    );
+    const fetched = await captured.tools
+      .get("web_fetch")
+      ?.execute?.(
+        "tc",
+        { url: "https://cache.example/greek" },
+        undefined,
+        undefined,
+        createMockCtx(),
+      );
+    const contentId = detailsOf<FetchDetails>(fetched).contentId;
+    const found = await captured.tools
+      .get("web_cached_content")
+      ?.execute?.("tc", { contentId, findText: "ος" }, undefined, undefined, createMockCtx());
+    expect(
+      detailsOf<{ matches: Array<{ offset: number; context: string }> }>(found).matches,
+    ).toEqual([expect.objectContaining({ offset: 7 })]);
+  });
+
+  it("reports original offsets when lowercasing expands a character", async () => {
+    writeConfig({ fetch: { cache: { enabled: true } } });
+    const { captured } = await registerAndCapture();
+    respondWith(
+      new Response("İ\nneedle", {
+        status: 200,
+        headers: { "content-type": "text/plain" },
+      }),
+    );
+    const fetched = await captured.tools
+      .get("web_fetch")
+      ?.execute?.(
+        "tc",
+        { url: "https://cache.example/unicode" },
+        undefined,
+        undefined,
+        createMockCtx(),
+      );
+    const contentId = detailsOf<FetchDetails>(fetched).contentId;
+    const found = await captured.tools
+      .get("web_cached_content")
+      ?.execute?.("tc", { contentId, findText: "needle" }, undefined, undefined, createMockCtx());
+    expect(detailsOf<{ matches: Array<{ line: number; offset: number }> }>(found).matches).toEqual([
+      expect.objectContaining({ line: 2, offset: 2 }),
+    ]);
   });
 
   it("treats corrupt entries as misses and rejects non-UUID ids", async () => {

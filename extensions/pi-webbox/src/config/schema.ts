@@ -132,8 +132,9 @@ const ProviderSelectionSchema = Type.Union([
 export const WebToolsConfigSchema = Type.Object(
   {
     provider: Type.Optional(ProviderSelectionSchema),
-    // Deliberately untyped: a value of the wrong shape must reach `proxySettingsFor`
-    // and fail its path closed, not be salvaged away into `direct`. See ADR 0005.
+    // Deliberately untyped in the loader schema: a value of the wrong shape must
+    // reach `proxySettingsFor` and fail its path closed, not be salvaged away
+    // into `direct`. The published editor schema still types valid shapes. See ADR 0005.
     proxy: Type.Optional(Type.Unknown()),
     apiKeys: Type.Optional(Type.Record(Type.String(), Type.String())),
     baseUrls: Type.Optional(Type.Record(Type.String(), BaseUrlEntrySchema)),

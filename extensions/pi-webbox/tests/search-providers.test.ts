@@ -339,6 +339,30 @@ describe("web_search.execute — searxng", () => {
     expect((r!.details as SearchDetails).results).toHaveLength(3);
   });
 
+  it("ignores malformed rows beyond max_results", async () => {
+    writeConfig({ provider: "searxng" });
+    stub(
+      () => true,
+      () =>
+        new Response(
+          JSON.stringify({
+            results: [
+              { title: "T0", url: "https://r/0", content: "snip 0" },
+              { title: "T1", url: "https://r/1", content: "snip 1" },
+              { title: "T2", url: "https://r/2", content: "snip 2" },
+              { title: 123, url: "https://r/3", content: "snip 3" },
+            ],
+          }),
+          { status: 200 },
+        ),
+    );
+    const { captured } = await registerAndCapture();
+    const r = await captured.tools
+      .get("web_search")
+      ?.execute?.("tc", { query: "x", max_results: 3 }, undefined, undefined, createMockCtx());
+    expect((r!.details as SearchDetails).results).toHaveLength(3);
+  });
+
   it("returns no-results envelope on empty results array", async () => {
     writeConfig({ provider: "searxng" });
     stub(

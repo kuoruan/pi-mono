@@ -6,9 +6,10 @@ import type {
   SearchCallContext,
   SearchResponse,
 } from "#src/catalog/types.ts";
-import { providerApiKey, providerRequest, toSearchResults } from "#src/providers/vendor.ts";
+import { asRows, providerApiKey, providerRequest, toSearchResults } from "#src/providers/vendor.ts";
 import { emptyContentError, readApiJson } from "#src/support/http.ts";
 import { recencyStartDate } from "#src/support/recency.ts";
+import { isNullOrUndef } from "#src/support/values.ts";
 
 const LINKUP_API_URL = "https://api.linkup.so/v1";
 const LINKUP_API_KEY_ENV_VAR = "LINKUP_API_KEY";
@@ -70,7 +71,10 @@ export const LINKUP_PROVIDER_META = {
 
       const raw = await readApiJson<LinkupSearchResponse>(res, LINKUP_PROVIDER_LABEL, "Search");
       // Keep only the page results the search was asked for.
-      const pages = (raw.results ?? []).filter((row) => row.type !== "image" && row.url);
+      const pages = asRows(raw.results).filter(
+        (row): row is LinkupSearchRow =>
+          !isNullOrUndef(row) && row.type !== "image" && Boolean(row.url),
+      );
       return {
         results: toSearchResults(pages, (row) => ({
           title: row.name,

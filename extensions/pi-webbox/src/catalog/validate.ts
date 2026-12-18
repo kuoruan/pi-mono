@@ -56,16 +56,25 @@ function invalidSearch(providerName: string, where: string): Error {
 /**
  * Rejects a search result the tools cannot render.
  *
+ * When `maxResults` is set, only the first that many results are validated and
+ * returned; trailing rows the caller would discard cannot fail the call.
+ *
  * @param providerName - The provider that answered, for the message.
  * @param response - What the provider returned.
+ * @param maxResults - Optional result limit to validate and keep.
  * @returns A validated copy of the response.
  */
-export function validateSearchResponse(providerName: string, response: unknown): SearchResponse {
+export function validateSearchResponse(
+  providerName: string,
+  response: unknown,
+  maxResults?: number,
+): SearchResponse {
   if (!isRecord(response)) throw invalidSearch(providerName, "expected an object");
   const { results } = response;
   if (!Array.isArray(results)) throw invalidSearch(providerName, "results is not an array");
+  const kept = maxResults === undefined ? results : results.slice(0, maxResults);
   const validated: SearchResponse["results"] = [];
-  for (const [index, result] of results.entries()) {
+  for (const [index, result] of kept.entries()) {
     if (!isRecord(result)) {
       throw invalidSearch(providerName, `results[${index}] is not an object`);
     }

@@ -125,12 +125,11 @@ function isNoResultsPage(document: HtmlDocument, visibleText: string): boolean {
  * Parses DuckDuckGo's HTML response into the tool's result shape.
  *
  * @param html - The response body.
- * @param maxResults - The requested result count.
  * @param query - The query the response answers, excluded from challenge text matching.
- * @returns The results the tool reports.
+ * @returns The parsed results.
  * @throws Error when the page is a bot/challenge page or an unrecognized response.
  */
-function parseDuckduckgoResults(html: string, maxResults: number, query: string): SearchResult[] {
+function parseDuckduckgoResults(html: string, query: string): SearchResult[] {
   const document = parseHtml(html);
   const rows = parseDuckduckgoRows(document);
   if (rows.length === 0) {
@@ -143,7 +142,7 @@ function parseDuckduckgoResults(html: string, maxResults: number, query: string)
       );
     }
   }
-  return rows.slice(0, maxResults);
+  return rows;
 }
 
 export const DUCKDUCKGO_PROVIDER_META = {
@@ -152,7 +151,7 @@ export const DUCKDUCKGO_PROVIDER_META = {
   headers: { api: true },
   search: {
     async run(query: string, context: SearchCallContext): Promise<SearchResponse> {
-      const { maxResults, signal } = context;
+      const { signal } = context;
       const request = providerRequest(context);
       const body = new URLSearchParams({ q: query, b: "" }).toString();
       const res = await request(DUCKDUCKGO_SEARCH_URL, {
@@ -167,7 +166,7 @@ export const DUCKDUCKGO_PROVIDER_META = {
       });
       if (!res.ok) throw await apiError(DUCKDUCKGO_PROVIDER_LABEL, "Search", res);
       const html = await readResponseText(res, DUCKDUCKGO_PROVIDER_LABEL, "Search");
-      return { results: parseDuckduckgoResults(html, maxResults, query) };
+      return { results: parseDuckduckgoResults(html, query) };
     },
   },
 } as const satisfies ProviderDefinition;

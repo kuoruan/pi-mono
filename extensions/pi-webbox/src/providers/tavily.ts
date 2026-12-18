@@ -6,9 +6,10 @@ import type {
   SearchResponse,
 } from "#src/catalog/types.ts";
 import { parseAndAssertHttpUrl } from "#src/fetch/url-guard.ts";
-import { providerApiKey, providerRequest, toSearchResults } from "#src/providers/vendor.ts";
+import { asRows, providerApiKey, providerRequest, toSearchResults } from "#src/providers/vendor.ts";
 import { asFetchError, errorCategory } from "#src/support/errors.ts";
 import { emptyContentError, readApiJson } from "#src/support/http.ts";
+import { isNullOrUndef } from "#src/support/values.ts";
 
 const TAVILY_API_URL = "https://api.tavily.com/search";
 const TAVILY_EXTRACT_API_URL = "https://api.tavily.com/extract";
@@ -74,7 +75,7 @@ export const TAVILY_PROVIDER_META = {
 
       const raw = await readApiJson<TavilyRawResponse>(res, TAVILY_PROVIDER_LABEL, "Search");
       return {
-        results: toSearchResults(raw.results ?? [], (r) => ({
+        results: toSearchResults(raw.results, (r) => ({
           title: r.title,
           url: r.url,
           snippet: r.content,
@@ -122,14 +123,18 @@ export const TAVILY_PROVIDER_META = {
         const data = await readApiJson<TavilyExtractResponse>(res, TAVILY_PROVIDER_LABEL, "Fetch");
         const successes = new Map<string, TavilyExtractResult[]>();
         const failures = new Map<string, TavilyFailedResult[]>();
-        for (const row of data.results ?? []) {
-          if (typeof row.url !== "string" || !requested.has(row.url)) continue;
+        for (const row of asRows(data.results)) {
+          if (isNullOrUndef(row) || typeof row.url !== "string" || !requested.has(row.url)) {
+            continue;
+          }
           const existing = successes.get(row.url) ?? [];
           existing.push(row);
           successes.set(row.url, existing);
         }
-        for (const row of data.failed_results ?? []) {
-          if (typeof row.url !== "string" || !requested.has(row.url)) continue;
+        for (const row of asRows(data.failed_results)) {
+          if (isNullOrUndef(row) || typeof row.url !== "string" || !requested.has(row.url)) {
+            continue;
+          }
           const existing = failures.get(row.url) ?? [];
           existing.push(row);
           failures.set(row.url, existing);
