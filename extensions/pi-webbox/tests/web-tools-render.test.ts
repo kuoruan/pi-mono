@@ -1,7 +1,19 @@
-import type { AgentToolResult, ToolRenderResultOptions } from "@earendil-works/pi-coding-agent";
+import type {
+  AgentToolResult,
+  ToolRenderResultOptions,
+  TruncationResult,
+} from "@earendil-works/pi-coding-agent";
+import { stripTerminalSequences, visibleWidth } from "@earendil-works/pi-tui";
 import { describe, expect, it } from "vitest";
 
 import { registerWebTools } from "#src/extension.ts";
+import type {
+  BatchFetchDetails,
+  FetchItemDetails,
+  FetchItemFailure,
+  FetchItemSuccess,
+} from "#src/fetch/tool-adapter.ts";
+import type { BatchSearchDetails, BatchSearchOutcome } from "#src/tools/web-search-output.ts";
 
 import { writeConfig } from "./support/config.ts";
 import { createMockPi } from "./support/pi.ts";
@@ -32,13 +44,26 @@ async function setupAnswer() {
   return answer;
 }
 
-/** Pi-tui keeps a `Text`'s content private; the tests read the field to assert it. */
-interface RenderedText {
-  text: string;
+interface Renderable {
+  render(width: number): string[];
 }
 
-function rendered(node: unknown): string {
-  return (node as RenderedText).text;
+function rendered(node: unknown, width = 200): string {
+  return (node as Renderable)
+    .render(width)
+    .map((line) => stripTerminalSequences(line).trimEnd())
+    .join("\n")
+    .trimEnd();
+}
+
+function renderedFlat(node: unknown, width = 200): string {
+  return rendered(node, width).replace(/\n\s*/g, " ");
+}
+
+function assertFits(node: unknown, width: number): string[] {
+  const lines = (node as Renderable).render(width);
+  for (const line of lines) expect(visibleWidth(line)).toBeLessThanOrEqual(width);
+  return lines;
 }
 
 /**
@@ -259,7 +284,8 @@ describe("web_fetch renderResult", () => {
       theme,
       context(),
     );
-    expect(rendered(node)).toContain("(truncated)");
+    expect(rendered(node)).toContain("truncated");
+    expect(rendered(node)).not.toContain("(truncated)");
   });
 
   it("collapsed: shows both title and (truncated) when both present", async () => {
@@ -275,7 +301,8 @@ describe("web_fetch renderResult", () => {
     );
     const text = rendered(node);
     expect(text).toContain(": T");
-    expect(text).toContain("(truncated)");
+    expect(text).toContain("truncated");
+    expect(text).not.toContain("(truncated)");
   });
 
   it("expanded: previews the body from details, never the formatted text", async () => {
@@ -319,7 +346,7 @@ describe("web_fetch renderResult", () => {
         content: [],
         details: {
           url: "https://x",
-          truncation: { truncated: true },
+          truncation: truncationResult(true),
           fullOutputPath: "/tmp/pi-webbox-fetch-abc/content.txt",
           preview: { lines: ["line 1"], omittedLines: 9 },
         },
@@ -342,6 +369,647 @@ describe("web_fetch renderResult", () => {
       context(),
     );
     expect(rendered(node)).toBe("✓ Fetched");
+  });
+});
+
+function batchSearchResult(queries: BatchSearchOutcome[], details: { backend?: string } = {}) {
+  return {
+    content: [],
+    details: {
+      batch: true,
+      queryCount: queries.length,
+      resultCount: queries.reduce(
+        (total, outcome) => total + (outcome.status === "ok" ? outcome.resultCount : 0),
+        0,
+      ),
+      queries,
+      ...details,
+    } satisfies BatchSearchDetails,
+  };
+}
+
+function truncationResult(truncated: boolean): TruncationResult {
+  return {
+    content: "",
+    truncated,
+    truncatedBy: truncated ? "lines" : null,
+    totalLines: 1,
+    totalBytes: 1,
+    outputLines: 1,
+    outputBytes: 1,
+    lastLinePartial: false,
+    firstLineExceedsLimit: false,
+    maxLines: 2000,
+    maxBytes: 50000,
+  };
+}
+
+function fetchSuccess(overrides: Partial<FetchItemSuccess> = {}): FetchItemSuccess {
+  return { ok: true, url: "https://example.com/a", ...overrides };
+}
+
+function fetchFailure(url: string, error: string): FetchItemFailure {
+  return { ok: false, url, error };
+}
+
+function batchFetchResult(items: FetchItemDetails[]) {
+  const successCount = items.filter((entry) => entry.ok).length;
+  return {
+    content: [],
+    details: {
+      batch: true,
+      items,
+      successCount,
+      failureCount: items.length - successCount,
+    } satisfies BatchFetchDetails,
+  };
+}
+
+describe("web_search summary markers", () => {
+  it("marks a single-query fallback", async () => {
+    const { search } = await setup();
+    const node = search.renderResult?.(
+      {
+        content: [],
+        details: {
+          query: "q",
+          backend: "exa",
+          resultCount: 1,
+          results: [{ title: "T", url: "https://x", snippet: "" }],
+          fallbackUsed: true,
+        },
+      },
+      options(),
+      theme,
+      context(),
+    );
+    expect(rendered(node)).toBe("✓ 1 result · exa · fallback");
+  });
+
+  it("normalizes call queries and result titles to one line", async () => {
+    const { search } = await setup();
+    const call = search.renderCall?.({ query: "line one\nline two" }, theme, context());
+    expect(rendered(call)).toContain('"line one line two"');
+    const node = search.renderResult?.(
+      {
+        content: [],
+        details: {
+          query: "q",
+          backend: "brave",
+          resultCount: 1,
+          results: [{ title: "First\nSecond", url: "https://x", snippet: "" }],
+        },
+      },
+      options({ expanded: true }),
+      theme,
+      context(),
+    );
+    expect(rendered(node)).toContain("• First Second");
+  });
+});
+
+describe("web_search batch rendering", () => {
+  it("shows a compact all-success summary with the shared provider", async () => {
+    const { search } = await setup();
+    const node = search.renderResult?.(
+      batchSearchResult(
+        [
+          { query: "Deno release notes", status: "ok", backend: "brave", resultCount: 3 },
+          { query: "Bun changelog", status: "ok", backend: "brave", resultCount: 4 },
+        ],
+        { backend: "brave" },
+      ),
+      options(),
+      theme,
+      context(),
+    );
+    expect(rendered(node)).toBe("✓ 2 queries · 7 results · brave");
+  });
+
+  it("omits the top-level provider when successful queries use different providers", async () => {
+    const { search } = await setup();
+    const node = search.renderResult?.(
+      batchSearchResult([
+        { query: "Deno release notes", status: "ok", backend: "brave", resultCount: 2 },
+        { query: "Bun changelog", status: "ok", backend: "exa", resultCount: 1 },
+      ]),
+      options(),
+      theme,
+      context(),
+    );
+    expect(rendered(node)).toBe("✓ 2 queries · 3 results");
+  });
+
+  it("shows partial failure as warning and lists each query in input order", async () => {
+    const { search } = await setup();
+    const node = search.renderResult?.(
+      batchSearchResult([
+        { query: "Deno release notes", status: "ok", backend: "brave", resultCount: 3 },
+        {
+          query: "Bun changelog",
+          status: "ok",
+          backend: "exa",
+          resultCount: 2,
+          fallbackUsed: true,
+        },
+        {
+          query: "offline query",
+          status: "error",
+          backend: "brave",
+          error: "HTTP 503 Service Unavailable\nretry later",
+        },
+      ]),
+      options({ expanded: true }),
+      theme,
+      context(),
+    );
+    const text = rendered(node);
+    expect(text).toContain("⚠ 2/3 queries · 5 results · 1 failed");
+    expect(text).toContain("  ✓ Deno release notes · 3 results · brave");
+    expect(text).toContain("  ✓ Bun changelog · 2 results · exa · fallback");
+    expect(text).toContain("  ✗ offline query · HTTP 503 Service Unavailable");
+    expect(text).not.toContain("retry later");
+  });
+
+  it("shows the shared provider when only one successful query remains", async () => {
+    const { search } = await setup();
+    const node = search.renderResult?.(
+      batchSearchResult(
+        [
+          { query: "Deno release notes", status: "ok", backend: "brave", resultCount: 3 },
+          { query: "offline query", status: "error", backend: "brave", error: "HTTP 503" },
+        ],
+        { backend: "brave" },
+      ),
+      options(),
+      theme,
+      context(),
+    );
+    expect(rendered(node)).toBe("⚠ 1/2 queries · 3 results · 1 failed · brave");
+  });
+
+  it("treats zero results as success, not warning", async () => {
+    const { search } = await setup();
+    const node = search.renderResult?.(
+      batchSearchResult(
+        [
+          { query: "empty one", status: "ok", backend: "brave", resultCount: 0 },
+          { query: "empty two", status: "ok", backend: "brave", resultCount: 0 },
+        ],
+        { backend: "brave" },
+      ),
+      options({ expanded: true }),
+      theme,
+      context(),
+    );
+    const text = rendered(node);
+    expect(text).toContain("✓ 2 queries · 0 results · brave");
+    expect(text).toContain("  ✓ empty one · 0 results · brave");
+    expect(text).not.toContain("⚠");
+  });
+
+  it("keeps the host error path for a fully failed batch", async () => {
+    const { search } = await setup();
+    const failed: AgentToolResult<unknown> = {
+      content: [
+        {
+          type: "text",
+          text: 'All queries failed: "one": HTTP 503; "two": HTTP 404',
+        },
+      ],
+      details: undefined,
+      isError: true,
+    };
+    const node = search.renderResult?.(failed, options(), theme, context({ isError: true }));
+    expect(rendered(node)).toBe('✗ All queries failed: "one": HTTP 503; "two": HTTP 404');
+  });
+});
+
+describe("web_fetch batch rendering", () => {
+  it("shows a compact all-success summary without the denominator", async () => {
+    const { fetch } = await setup();
+    const node = fetch.renderResult?.(
+      batchFetchResult([
+        fetchSuccess({ title: "Example A", url: "https://example.com/a", backend: "http" }),
+        fetchSuccess({ title: "Example B", url: "https://docs.example.com/b", backend: "http" }),
+      ]),
+      options(),
+      theme,
+      context(),
+    );
+    expect(rendered(node)).toBe("✓ Fetched 2 URLs");
+  });
+
+  it("shows partial failure as warning and lists items with short errors", async () => {
+    const { fetch } = await setup();
+    const node = fetch.renderResult?.(
+      batchFetchResult([
+        fetchSuccess({ title: "Example A", url: "https://example.com/a", backend: "http" }),
+        fetchSuccess({
+          title: "Example B",
+          url: "https://docs.example.com/b",
+          backend: "jina",
+          fallbackUsed: true,
+        }),
+        fetchFailure("https://missing.example/c", "HTTP 404 Not Found\nprovider details"),
+      ]),
+      options({ expanded: true }),
+      theme,
+      context(),
+    );
+    const text = rendered(node);
+    expect(text).toContain("⚠ Fetched 2/3 URLs · 1 failed");
+    expect(text).toContain("  ✓ Example A · https://example.com/a · http");
+    expect(text).toContain("  ✓ Example B · https://docs.example.com/b · jina · fallback");
+    expect(text).toContain("  ✗ https://missing.example/c · HTTP 404 Not Found");
+    expect(text).not.toContain("provider details");
+  });
+
+  it("shows a fully failed batch as error, never as success", async () => {
+    const { fetch } = await setup();
+    const node = fetch.renderResult?.(
+      batchFetchResult([
+        fetchFailure("https://a.example", "HTTP 404"),
+        fetchFailure("https://b.example", "HTTP 500"),
+        fetchFailure("https://c.example", "HTTP 503"),
+      ]),
+      options(),
+      theme,
+      context(),
+    );
+    const text = rendered(node);
+    expect(text).toBe("✗ Fetched 0/3 URLs · 3 failed");
+    expect(text).not.toContain("✓");
+  });
+
+  it("keeps same-domain pages distinguishable by their full URLs", async () => {
+    const { fetch } = await setup();
+    const node = fetch.renderResult?.(
+      batchFetchResult([
+        fetchSuccess({ title: "Docs", url: "https://example.com/a", backend: "http" }),
+        fetchSuccess({ title: "Docs", url: "https://example.com/b", backend: "http" }),
+      ]),
+      options({ expanded: true }),
+      theme,
+      context(),
+    );
+    const text = rendered(node);
+    expect(text).toContain("https://example.com/a");
+    expect(text).toContain("https://example.com/b");
+  });
+
+  it("shows batch markers without inventing a backend", async () => {
+    const { fetch } = await setup();
+    const node = fetch.renderResult?.(
+      batchFetchResult([
+        fetchSuccess({
+          url: "https://example.com/a",
+          cached: true,
+          truncation: truncationResult(true),
+          pageCount: 1,
+          savedPath: "/tmp/example/content.pdf",
+        }),
+      ]),
+      options({ expanded: true }),
+      theme,
+      context(),
+    );
+    const text = rendered(node);
+    expect(text).toContain("✓ Fetched 1 URL");
+    expect(text).toContain("✓ https://example.com/a · cached · truncated · 1 page · binary");
+    expect(text).not.toContain("undefined");
+  });
+});
+
+describe("web_fetch summary markers", () => {
+  it("shows title and markers in a stable order on a single fetch", async () => {
+    const { fetch } = await setup();
+    const node = fetch.renderResult?.(
+      {
+        content: [],
+        details: {
+          url: "https://example.com/a",
+          title: "Example A",
+          backend: "jina",
+          cached: true,
+          truncation: truncationResult(true),
+        },
+      },
+      options(),
+      theme,
+      context(),
+    );
+    expect(rendered(node)).toBe("✓ Fetched: Example A · jina · cached · truncated");
+  });
+
+  it("does not infer cached or truncated from unrelated fields", async () => {
+    const { fetch } = await setup();
+    const node = fetch.renderResult?.(
+      {
+        content: [],
+        details: {
+          url: "https://example.com/a",
+          contentId: "cache-id",
+          cached: false,
+          truncation: truncationResult(false),
+          preview: { lines: ["line"], omittedLines: 9 },
+          fallbackUsed: false,
+        },
+      },
+      options(),
+      theme,
+      context(),
+    );
+    const text = rendered(node);
+    expect(text).toBe("✓ Fetched");
+    expect(text).not.toContain("cached");
+    expect(text).not.toContain("truncated");
+    expect(text).not.toContain("fallback");
+  });
+
+  it("pluralizes page counts and marks binary results without repeating the path", async () => {
+    const { fetch } = await setup();
+    const onePage = fetch.renderResult?.(
+      {
+        content: [],
+        details: { url: "https://example.com/a", title: "Report", backend: "jina", pageCount: 1 },
+      },
+      options(),
+      theme,
+      context(),
+    );
+    expect(rendered(onePage)).toContain("1 page");
+    const manyPages = fetch.renderResult?.(
+      {
+        content: [],
+        details: { url: "https://example.com/a", title: "Report", backend: "jina", pageCount: 5 },
+      },
+      options(),
+      theme,
+      context(),
+    );
+    expect(rendered(manyPages)).toContain("5 pages");
+    const binary = fetch.renderResult?.(
+      {
+        content: [],
+        details: {
+          url: "https://example.com/file.pdf",
+          backend: "jina",
+          savedPath: "/tmp/pi-webbox-fetch-x/content.pdf",
+          preview: {
+            lines: ["Binary content saved to: /tmp/pi-webbox-fetch-x/content.pdf"],
+            omittedLines: 0,
+          },
+        },
+      },
+      options({ expanded: true }),
+      theme,
+      context(),
+    );
+    const text = rendered(binary);
+    expect(text).toContain("✓ Fetched · jina · binary");
+    expect(text.match(/\/tmp\/pi-webbox-fetch-x\/content\.pdf/g)).toHaveLength(1);
+  });
+});
+
+describe("renderCall singular counts", () => {
+  it("uses singular query and URL labels", async () => {
+    const { search, fetch } = await setup();
+    const searchCall = search.renderCall?.({ queries: ["one"] }, theme, context());
+    expect(rendered(searchCall)).toContain("WebSearch 1 query");
+    expect(rendered(searchCall)).not.toContain("1 queries");
+    const fetchCall = fetch.renderCall?.({ urls: ["https://example.com"] }, theme, context());
+    expect(rendered(fetchCall)).toContain("WebFetch 1 URL");
+    expect(rendered(fetchCall)).not.toContain("1 URLs");
+  });
+});
+
+describe("narrow terminal rendering", () => {
+  it("keeps key summaries on one line at 40, 60, 80 and 120 columns", async () => {
+    const { search, fetch } = await setup();
+    const searchNode = search.renderResult?.(
+      batchSearchResult([
+        { query: "one", status: "ok", backend: "brave", resultCount: 3 },
+        { query: "two", status: "error", backend: "brave", error: "HTTP 503" },
+      ]),
+      options(),
+      theme,
+      context(),
+    );
+    const fetchNode = fetch.renderResult?.(
+      batchFetchResult([
+        fetchFailure("https://a.example", "HTTP 404"),
+        fetchFailure("https://b.example", "HTTP 500"),
+      ]),
+      options(),
+      theme,
+      context(),
+    );
+    for (const width of [40, 60, 80, 120]) {
+      const searchLines = assertFits(searchNode, width);
+      expect(searchLines).toHaveLength(1);
+      expect(searchLines[0]?.trim()).toContain("⚠ 1/2 queries · 3 results · 1 failed");
+      const fetchLines = assertFits(fetchNode, width);
+      expect(fetchLines).toHaveLength(1);
+      expect(fetchLines[0]?.trim()).toContain("✗ Fetched 0/2 URLs · 2 failed");
+    }
+  });
+
+  it("keeps batch search counts and drops the secondary provider first", async () => {
+    const { search } = await setup();
+    const node = search.renderResult?.(
+      batchSearchResult(
+        [
+          { query: "Deno release notes", status: "ok", backend: "brave", resultCount: 3 },
+          { query: "Bun changelog", status: "ok", backend: "brave", resultCount: 2 },
+          { query: "offline query", status: "error", backend: "brave", error: "HTTP 503" },
+        ],
+        { backend: "brave" },
+      ),
+      options(),
+      theme,
+      context(),
+    );
+    assertFits(node, 40);
+    const narrow = renderedFlat(node, 40);
+    expect(narrow).toContain("⚠ 2/3 queries · 5 results · 1 failed");
+    expect(narrow).not.toContain("brave");
+    expect(renderedFlat(node, 60)).toContain("brave");
+  });
+
+  it("keeps single-fetch truncation before cached and provider when width is tight", async () => {
+    const { fetch } = await setup();
+    const node = fetch.renderResult?.(
+      {
+        content: [],
+        details: {
+          url: "https://example.com/a",
+          title: "Example A",
+          backend: "jina",
+          cached: true,
+          truncation: truncationResult(true),
+        },
+      },
+      options(),
+      theme,
+      context(),
+    );
+    assertFits(node, 32);
+    const narrow = renderedFlat(node, 32);
+    expect(narrow).toContain("✓ Fetched: Example A");
+    expect(narrow).toContain("truncated");
+    expect(narrow).not.toContain("cached");
+    expect(narrow).not.toContain("jina");
+    expect(renderedFlat(node, 60)).toContain("jina · cached · truncated");
+  });
+
+  it("shortens long fetch titles while keeping the truncated marker", async () => {
+    const { fetch } = await setup();
+    const longTitle = "A".repeat(100);
+    const node = fetch.renderResult?.(
+      {
+        content: [],
+        details: {
+          url: "https://example.com/a",
+          title: longTitle,
+          backend: "jina",
+          truncation: truncationResult(true),
+        },
+      },
+      options(),
+      theme,
+      context(),
+    );
+    const lines = assertFits(node, 40);
+    expect(lines).toHaveLength(1);
+    expect(lines[0]?.trim()).toContain("✓ Fetched: ");
+    expect(lines[0]?.trim()).toContain("…");
+    expect(lines[0]?.trim()).toContain("truncated");
+    expect(rendered(node, 40)).not.toContain("A".repeat(20));
+  });
+
+  it("clips long single-line errors in batch items and host error rows", async () => {
+    const { search } = await setup();
+    const longError = "E".repeat(500);
+    const expanded = search.renderResult?.(
+      batchSearchResult([{ query: "q", status: "error", backend: "brave", error: longError }]),
+      options({ expanded: true }),
+      theme,
+      context(),
+    );
+    assertFits(expanded, 80);
+    expect(rendered(expanded, 80)).toContain("…");
+    expect(rendered(expanded, 80)).not.toContain("E".repeat(100));
+    const failed: AgentToolResult<unknown> = {
+      content: [{ type: "text", text: longError }],
+      details: undefined,
+      isError: true,
+    };
+    const hostError = search.renderResult?.(failed, options(), theme, context({ isError: true }));
+    assertFits(hostError, 80);
+    expect(rendered(hostError, 80)).toContain("…");
+    expect(rendered(hostError, 80)).not.toContain("E".repeat(100));
+  });
+
+  it("respects item indentation when fitting expanded metadata", async () => {
+    const { fetch } = await setup();
+    const node = fetch.renderResult?.(
+      batchFetchResult([fetchSuccess({ title: "A", url: "https://e.co", backend: "http" })]),
+      options({ expanded: true }),
+      theme,
+      context(),
+    );
+    const lines = assertFits(node, 26);
+    expect(lines).toHaveLength(2);
+    expect(lines[1]?.trimEnd()).toBe("  ✓ A · https://e.co");
+  });
+
+  it("keeps a long batch-fetch title on the same line as a short URL at 40 columns", async () => {
+    const { fetch } = await setup();
+    const node = fetch.renderResult?.(
+      batchFetchResult([fetchSuccess({ title: "A".repeat(100), url: "https://e.co" })]),
+      options({ expanded: true }),
+      theme,
+      context(),
+    );
+    const lines = assertFits(node, 40);
+    expect(lines).toHaveLength(2);
+    const itemLine = lines[1]?.trimEnd() ?? "";
+    expect(itemLine).toContain("…");
+    expect(itemLine).toContain("https://e.co");
+    expect(itemLine).not.toContain("A".repeat(30));
+  });
+
+  it("shows the error reason for a long query at 40 columns", async () => {
+    const { search } = await setup();
+    const node = search.renderResult?.(
+      batchSearchResult([
+        {
+          query: "Q".repeat(100),
+          status: "error",
+          backend: "brave",
+          error: "HTTP 404 Not Found",
+        },
+      ]),
+      options({ expanded: true }),
+      theme,
+      context(),
+    );
+    const lines = assertFits(node, 40).map((line) => stripTerminalSequences(line).trimEnd());
+    expect(lines).toHaveLength(3);
+    expect(lines[1]?.trim()).toMatch(/^✗ Q+…$/);
+    expect(lines[2]?.trim()).toBe("HTTP 404 Not Found");
+  });
+
+  it("keeps the full batch-fetch URL and shows its error reason at 40 columns", async () => {
+    const { fetch } = await setup();
+    const url = `https://example.com/${"a".repeat(100)}`;
+    const node = fetch.renderResult?.(
+      batchFetchResult([fetchFailure(url, "HTTP 404 Not Found")]),
+      options({ expanded: true }),
+      theme,
+      context(),
+    );
+    const lines = assertFits(node, 40);
+    expect(lines.some((line) => line.trim() === "HTTP 404 Not Found")).toBe(true);
+    expect(lines.map((line) => line.trimEnd()).join("")).toContain(url);
+  });
+
+  it("wraps long batch-fetch URLs without losing their path", async () => {
+    const { fetch } = await setup();
+    const url = "https://example.com/very/long/path/to/the/page";
+    const node = fetch.renderResult?.(
+      batchFetchResult([fetchSuccess({ url, backend: "http" })]),
+      options({ expanded: true }),
+      theme,
+      context(),
+    );
+    const lines = assertFits(node, 40);
+    expect(lines.map((line) => line.trimEnd()).join("")).toContain(url);
+  });
+
+  it("uses warning and error theme colors for partial and failed rows", async () => {
+    const coloredTheme = makeTheme({
+      fg: (color, text) => `<${color}>${text}</${color}>`,
+    });
+    const { search, fetch } = await setup();
+    const partialSearch = search.renderResult?.(
+      batchSearchResult([
+        { query: "ok", status: "ok", backend: "brave", resultCount: 1 },
+        { query: "bad", status: "error", backend: "brave", error: "HTTP 503" },
+      ]),
+      options(),
+      coloredTheme,
+      context(),
+    );
+    expect(rendered(partialSearch)).toContain("<warning>");
+    const failedFetch = fetch.renderResult?.(
+      batchFetchResult([fetchFailure("https://example.com/a", "HTTP 404")]),
+      options(),
+      coloredTheme,
+      context(),
+    );
+    expect(rendered(failedFetch)).toContain("<error>");
   });
 });
 

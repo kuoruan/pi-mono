@@ -9,7 +9,6 @@
  */
 
 import { defineTool, type Theme } from "@earendil-works/pi-coding-agent";
-import { Text } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
 
 import type { SearchRecency, SearchResult } from "#src/catalog/types.ts";
@@ -27,7 +26,20 @@ import { hostOf } from "#src/support/url.ts";
 
 import { DEFAULT_WEB_SEARCH_GUIDELINES, DEFAULT_WEB_SEARCH_SNIPPET } from "./defaults.ts";
 import { providerParameter } from "./provider-param.ts";
-import { renderCallLine, renderErrorLine, renderPartialLine, withBackend } from "./render.ts";
+import {
+  fitMetaParts,
+  formatCount,
+  outcomeStatus,
+  renderCallLine,
+  renderErrorItem,
+  renderPartialLine,
+  responsiveErrorLine,
+  responsiveText,
+  shortLine,
+  statusIcon,
+  statusText,
+  type MetaPart,
+} from "./render.ts";
 import {
   formatSearchOutcome,
   isSearchToolDetails,
@@ -145,8 +157,8 @@ export function createWebSearchTool(caller: ProviderCaller) {
     renderCall(args, theme) {
       const queries = Array.isArray(args.queries) ? args.queries : undefined;
       const subject = queries
-        ? `${queries.length} queries`
-        : `"${typeof args.query === "string" ? args.query : ""}"`;
+        ? formatCount(queries.length, "query", "queries")
+        : `"${shortLine(typeof args.query === "string" ? args.query : "")}"`;
       return renderCallLine(
         theme,
         "WebSearch",
@@ -157,40 +169,85 @@ export function createWebSearchTool(caller: ProviderCaller) {
 
     renderResult(result, { expanded, isPartial }, theme, context) {
       if (isPartial) return renderPartialLine(theme, "Searching...");
-      if (context.isError) return renderErrorLine(result, theme);
+      if (context.isError) return responsiveErrorLine(result, theme);
       const details = isSearchToolDetails(result.details) ? result.details : undefined;
-      return new Text(renderSearchSummary(details, expanded, theme), 0, 0);
+      return responsiveText((width) => renderSearchSummary(details, expanded, theme, width));
     },
   });
+}
+
+function searchMetaParts(
+  theme: Theme,
+  backend: string | undefined,
+  fallbackUsed?: boolean,
+): MetaPart[] {
+  const parts: MetaPart[] = [];
+  if (backend) parts.push({ text: theme.fg("muted", backend), priority: 2 });
+  if (fallbackUsed === true) parts.push({ text: theme.fg("muted", "fallback"), priority: 1 });
+  return parts;
 }
 
 function renderSearchSummary(
   details: SearchToolDetails | undefined,
   expanded: boolean,
   theme: Theme,
+  width: number,
 ): string {
+  if (details && "batch" in details) {
+    return renderBatchSearchSummary(details, expanded, theme, width);
+  }
   const count = details?.resultCount ?? 0;
-  const batchCount = details && "batch" in details ? details.queryCount : undefined;
-  const label = `✓ ${count} result${count !== 1 ? "s" : ""}${
-    batchCount !== undefined ? ` across ${batchCount} queries` : ""
-  }`;
-  // For a single call, `backend` is the provider that answered; a batch shows one
-  // only when every successful query used the same provider.
-  const summary = withBackend(theme, theme.fg("success", label), details?.backend);
-  return expanded ? summary + renderExpandedSearch(details, theme) : summary;
+  const base = `${statusIcon(theme, "success")} ${statusText(
+    theme,
+    "success",
+    formatCount(count, "result"),
+  )}`;
+  const summary = fitMetaParts(
+    base,
+    searchMetaParts(theme, details?.backend, details?.fallbackUsed),
+    width,
+  );
+  return expanded ? summary + renderSearchResultsPreview(details?.results ?? [], theme) : summary;
 }
 
-function renderExpandedSearch(details: SearchToolDetails | undefined, theme: Theme): string {
-  if (!details) return "";
-  if ("batch" in details) return renderBatchOutcomes(details.queries, theme);
-  return details.results ? renderSearchResultsPreview(details.results, theme) : "";
+function renderBatchSearchSummary(
+  details: Extract<SearchToolDetails, { batch: true }>,
+  expanded: boolean,
+  theme: Theme,
+  width: number,
+): string {
+  const successCount = details.queries.filter((outcome) => outcome.status === "ok").length;
+  const failureCount = details.queryCount - successCount;
+  const status = outcomeStatus(successCount, failureCount);
+  const label =
+    failureCount === 0
+      ? `${formatCount(details.queryCount, "query", "queries")} · ${formatCount(
+          details.resultCount,
+          "result",
+        )}`
+      : `${successCount}/${details.queryCount} ${
+          details.queryCount === 1 ? "query" : "queries"
+        } · ${formatCount(details.resultCount, "result")} · ${failureCount} failed`;
+  const base = `${statusIcon(theme, status)} ${statusText(theme, status, label)}`;
+  const summary = fitMetaParts(base, searchMetaParts(theme, details.backend), width);
+  return expanded ? summary + renderBatchOutcomes(details.queries, theme, width) : summary;
 }
 
-function renderBatchOutcomes(queries: BatchSearchOutcome[], theme: Theme): string {
+function renderBatchOutcomes(queries: BatchSearchOutcome[], theme: Theme, width: number): string {
   let text = "";
   for (const outcome of queries) {
-    text += `\n  ${theme.fg("muted", `• ${outcome.query}`)}`;
-    if (outcome.status === "error") text += theme.fg("error", `: ${outcome.error}`);
+    const query = shortLine(outcome.query);
+    if (outcome.status === "error") {
+      const item = renderErrorItem(theme, query, outcome.error, { width, truncateSubject: true });
+      text += `\n  ${item}`;
+      continue;
+    }
+    const base = `${statusIcon(theme, "success")} ${theme.fg(
+      "dim",
+      `${query} · ${formatCount(outcome.resultCount, "result")}`,
+    )}`;
+    const parts = searchMetaParts(theme, outcome.backend, outcome.fallbackUsed);
+    text += `\n  ${fitMetaParts(base, parts, Math.max(1, width - 2))}`;
   }
   return text;
 }
@@ -202,7 +259,7 @@ function renderSearchResultsPreview(results: SearchResult[], theme: Theme): stri
   // its host too. Nothing here is an omission the model does not already have.
   for (const r of results) {
     const host = hostOf(r.url);
-    text += `\n  ${theme.fg("dim", `• ${r.title}`)}`;
+    text += `\n  ${theme.fg("dim", `• ${shortLine(r.title)}`)}`;
     if (host) text += theme.fg("muted", ` · ${host}`);
   }
   return text;

@@ -7,7 +7,7 @@
  */
 
 import { defineTool, type Theme } from "@earendil-works/pi-coding-agent";
-import { Text } from "@earendil-works/pi-tui";
+import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
 
 import type { FetchDetails } from "#src/fetch/content.ts";
@@ -23,7 +23,21 @@ import type { ProviderCaller } from "#src/runtime/prepare.ts";
 
 import { DEFAULT_WEB_FETCH_GUIDELINES, DEFAULT_WEB_FETCH_SNIPPET } from "./defaults.ts";
 import { providerParameter } from "./provider-param.ts";
-import { renderCallLine, renderErrorLine, renderPartialLine, withBackend } from "./render.ts";
+import {
+  fitMetaParts,
+  formatCount,
+  outcomeStatus,
+  renderCallLine,
+  renderErrorItem,
+  renderPartialLine,
+  requiredMetaText,
+  responsiveErrorLine,
+  responsiveText,
+  shortLine,
+  statusIcon,
+  statusText,
+  type MetaPart,
+} from "./render.ts";
 
 export type {
   BatchFetchDetails,
@@ -97,7 +111,7 @@ export function createWebFetchTool(caller: ProviderCaller) {
       return renderCallLine(
         theme,
         "WebFetch",
-        urls ? `${urls.length} URLs` : String(args.url ?? ""),
+        urls ? formatCount(urls.length, "URL") : shortLine(String(args.url ?? "")),
         [
           args.format && args.format !== "text" ? ` (${args.format})` : "",
           args.provider ? ` via ${args.provider}` : "",
@@ -108,12 +122,18 @@ export function createWebFetchTool(caller: ProviderCaller) {
 
     renderResult(result, { expanded, isPartial }, theme, context) {
       if (isPartial) return renderPartialLine(theme, "Fetching...");
-      if (context.isError) return renderErrorLine(result, theme);
+      if (context.isError) return responsiveErrorLine(result, theme);
       const details = isFetchToolDetails(result.details) ? result.details : undefined;
-      const text = isBatchFetchDetails(details)
-        ? renderBatchFetchSummary(details, expanded, theme)
-        : renderSingleFetchSummary(isFetchDetails(details) ? details : undefined, expanded, theme);
-      return new Text(text, 0, 0);
+      return responsiveText((width) =>
+        isBatchFetchDetails(details)
+          ? renderBatchFetchSummary(details, expanded, theme, width)
+          : renderSingleFetchSummary(
+              isFetchDetails(details) ? details : undefined,
+              expanded,
+              theme,
+              width,
+            ),
+      );
     },
   });
 }
@@ -122,31 +142,88 @@ function renderBatchFetchSummary(
   details: BatchFetchDetails,
   expanded: boolean,
   theme: Theme,
+  width: number,
 ): string {
-  let text = theme.fg("success", `✓ Fetched ${details.successCount}/${details.items.length} URLs`);
-  if (details.failureCount > 0) text += theme.fg("warning", ` (${details.failureCount} failed)`);
-  if (!expanded) return text;
+  const total = details.items.length;
+  const { successCount, failureCount } = details;
+  const status = outcomeStatus(successCount, failureCount);
+  const noun = total === 1 ? "URL" : "URLs";
+  const label =
+    failureCount === 0
+      ? `Fetched ${formatCount(total, "URL")}`
+      : `Fetched ${successCount}/${total} ${noun} · ${failureCount} failed`;
+  const summary = `${statusIcon(theme, status)} ${statusText(theme, status, label)}`;
+  if (!expanded) return summary;
+  let text = summary;
   for (const item of details.items) {
-    text += item.ok
-      ? `\n  ${theme.fg("dim", `• ${item.url}`)}`
-      : `\n  ${theme.fg("error", `• ${item.url}: ${item.error}`)}`;
+    text += `\n  ${renderBatchFetchItem(item, theme, width)}`;
   }
   return text;
+}
+
+function renderBatchFetchItem(
+  item: BatchFetchDetails["items"][number],
+  theme: Theme,
+  width: number,
+): string {
+  const url = shortLine(item.url);
+  const availableWidth = Math.max(1, width - 2);
+  if (!item.ok) {
+    return renderErrorItem(theme, url, item.error, { width, truncateSubject: false });
+  }
+  const parts = fetchMetaParts(item, theme);
+  const required = requiredMetaText(parts);
+  const title = item.title ? shortLine(item.title) : undefined;
+  const prefix = `${statusIcon(theme, "success")} `;
+  const availableTitle = Math.max(
+    0,
+    availableWidth - visibleWidth(prefix) - visibleWidth(required) - visibleWidth(url) - 3,
+  );
+  const shownTitle =
+    title && availableTitle > 0 ? truncateToWidth(title, availableTitle, "…") : undefined;
+  const base = `${prefix}${theme.fg("dim", shownTitle ? `${shownTitle} · ${url}` : url)}`;
+  return fitMetaParts(base, parts, availableWidth);
 }
 
 function renderSingleFetchSummary(
   details: FetchDetails | undefined,
   expanded: boolean,
   theme: Theme,
+  width: number,
 ): string {
-  // The provider that actually ran: the named per-call provider when the
-  // call passed one, otherwise the bound provider; absent when an
-  // interceptor answered.
-  let text = withBackend(theme, theme.fg("success", "✓ Fetched"), details?.backend);
-  if (details?.title) text += theme.fg("muted", `: ${details.title}`);
-  if (details?.truncation?.truncated) text += theme.fg("warning", " (truncated)");
+  const title = details?.title ? shortLine(details.title) : undefined;
+  const parts = details ? fetchMetaParts(details, theme) : [];
+  const required = requiredMetaText(parts);
+  const prefix = `${statusIcon(theme, "success")} ${statusText(theme, "success", "Fetched")}`;
+  const separator = ": ";
+  const availableTitle = Math.max(
+    1,
+    width - visibleWidth(prefix) - visibleWidth(separator) - visibleWidth(required),
+  );
+  const shownTitle =
+    title && width - visibleWidth(prefix) - visibleWidth(separator) - visibleWidth(required) > 0
+      ? truncateToWidth(title, availableTitle, "…")
+      : undefined;
+  const base = `${prefix}${shownTitle ? theme.fg("muted", `${separator}${shownTitle}`) : ""}`;
+  let text = fitMetaParts(base, parts, width);
   if (expanded) text += renderFetchedContentPreview(details, theme);
   return text;
+}
+
+function fetchMetaParts(details: FetchDetails, theme: Theme): MetaPart[] {
+  const parts: MetaPart[] = [];
+  if (details.backend) parts.push({ text: theme.fg("muted", details.backend), priority: 4 });
+  if (details.fallbackUsed === true)
+    parts.push({ text: theme.fg("muted", "fallback"), priority: 3 });
+  if (details.cached === true) parts.push({ text: theme.fg("muted", "cached"), priority: 2 });
+  if (details.truncation?.truncated) {
+    parts.push({ text: theme.fg("warning", "truncated"), required: true, priority: 0 });
+  }
+  if (details.pageCount !== undefined) {
+    parts.push({ text: theme.fg("muted", formatCount(details.pageCount, "page")), priority: 2 });
+  }
+  if (details.savedPath) parts.push({ text: theme.fg("muted", "binary"), priority: 3 });
+  return parts;
 }
 
 function renderFetchedContentPreview(details: FetchDetails | undefined, theme: Theme): string {
