@@ -196,14 +196,9 @@ function renderSingleFetchSummary(
   const required = requiredMetaText(parts);
   const prefix = `${statusIcon(theme, "success")} ${statusText(theme, "success", "Fetched")}`;
   const separator = ": ";
-  const availableTitle = Math.max(
-    1,
-    width - visibleWidth(prefix) - visibleWidth(separator) - visibleWidth(required),
-  );
-  const shownTitle =
-    title && width - visibleWidth(prefix) - visibleWidth(separator) - visibleWidth(required) > 0
-      ? truncateToWidth(title, availableTitle, "…")
-      : undefined;
+  const titleWidth =
+    width - visibleWidth(prefix) - visibleWidth(separator) - visibleWidth(required);
+  const shownTitle = title && titleWidth > 0 ? truncateToWidth(title, titleWidth, "…") : undefined;
   const base = `${prefix}${shownTitle ? theme.fg("muted", `${separator}${shownTitle}`) : ""}`;
   let text = fitMetaParts(base, parts, width);
   if (expanded) text += renderFetchedContentPreview(details, theme);

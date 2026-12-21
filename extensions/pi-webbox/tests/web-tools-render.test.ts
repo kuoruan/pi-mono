@@ -273,7 +273,7 @@ describe("web_fetch renderResult", () => {
     expect(rendered(node)).toContain(": My Page");
   });
 
-  it("collapsed: shows (truncated) when details.truncation.truncated", async () => {
+  it("collapsed: shows truncated when details.truncation.truncated", async () => {
     const { fetch } = await setup();
     const node = fetch.renderResult?.(
       {
@@ -288,7 +288,7 @@ describe("web_fetch renderResult", () => {
     expect(rendered(node)).not.toContain("(truncated)");
   });
 
-  it("collapsed: shows both title and (truncated) when both present", async () => {
+  it("collapsed: shows both title and truncated when both present", async () => {
     const { fetch } = await setup();
     const node = fetch.renderResult?.(
       {

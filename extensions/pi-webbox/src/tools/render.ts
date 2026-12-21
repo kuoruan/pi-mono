@@ -1,6 +1,6 @@
 /**
- * The shared parts of the tool rows: the call header, the in-flight line, the
- * failure line, and the provider suffix.
+ * Shared pieces of the tool rows: call headers, in-flight and failure lines,
+ * status formatting, metadata fitting, and width-aware rendering.
  *
  * Each tool keeps its own success line and its own expanded preview — that is
  * where the tools genuinely differ — so nothing here tries to be a generic row
