@@ -7,7 +7,7 @@
     "allowImportingTsExtensions": true,
     "paths": {
       "#src/*": ["./src/*"],
-      "#test/*": ["./tests/*"],
+      "#tests/*": ["./tests/*"],
       "#root/*": ["./*"]
     },
     "noEmit": true

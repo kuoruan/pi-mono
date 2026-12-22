@@ -32,7 +32,7 @@
   "type": "module",
   "imports": {
     "#src/*": "./src/*",
-    "#test/*": "./tests/*",
+    "#tests/*": "./tests/*",
     "#root/*": "./*"
   },
   "exports": {

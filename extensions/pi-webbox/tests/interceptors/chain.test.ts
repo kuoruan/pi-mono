@@ -15,11 +15,11 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { getConfigPath, readConfig } from "#src/config/config.ts";
 import { createInterceptorChain } from "#src/fetch/interceptors/index.ts";
-import { writeConfig } from "#test/support/config.ts";
-import { createMockCtx } from "#test/support/pi.ts";
-import { registerAndCapture } from "#test/support/register.ts";
-import { resultText } from "#test/support/tool-result.ts";
-import { respondWith } from "#test/support/transport.ts";
+import { writeConfig } from "#tests/support/config.ts";
+import { createMockCtx } from "#tests/support/pi.ts";
+import { registerAndCapture } from "#tests/support/register.ts";
+import { resultText } from "#tests/support/tool-result.ts";
+import { respondWith } from "#tests/support/transport.ts";
 
 import { createExecFileFake, type FakeExecFile } from "./github-fake.ts";
 

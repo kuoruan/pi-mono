@@ -9,9 +9,9 @@ import { createConfigStore, getExtensionDir, readConfig, writeConfig } from "#sr
 import { resolveMaxDownloadSize } from "#src/config/fetch-limits.ts";
 import { registerWebTools } from "#src/extension.ts";
 import { prepareProvider } from "#src/runtime/prepare.ts";
-import { createTestConfigStore } from "#test/support/config-store.ts";
-import { createMockPi, createMockCtx, runWebboxCommand } from "#test/support/pi.ts";
-import { createTestPageFetcher } from "#test/support/transport.ts";
+import { createTestConfigStore } from "#tests/support/config-store.ts";
+import { createMockPi, createMockCtx, runWebboxCommand } from "#tests/support/pi.ts";
+import { createTestPageFetcher } from "#tests/support/transport.ts";
 
 let cleanupDirs: string[] = [];
 
