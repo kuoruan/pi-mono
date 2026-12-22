@@ -41,7 +41,7 @@
     },
     "baseUrls": {
       "type": "object",
-      "description": "Base URL per provider, keyed by provider name. Only consulted for a provider that declares one: the built-in fastcrw, firecrawl, jina, kimi, minimax, ollama, searxng, and zai, or a module that does. An environment variable wins over this map. A URL that is not http(s) is kept with its source and reported invalid rather than replaced by a lower tier.",
+      "description": "Base URL per provider, keyed by provider name. Only consulted for a provider that declares one: the built-in fastcrw, firecrawl, jina, kimi, minimax, mwmbl, ollama, searxng, and zai, or a module that does. An environment variable wins over this map. A URL that is not http(s) is kept with its source and reported invalid rather than replaced by a lower tier.",
       "additionalProperties": {
         "$ref": "#/$defs/baseUrlEntry"
       }

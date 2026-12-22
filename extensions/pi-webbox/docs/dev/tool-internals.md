@@ -146,11 +146,11 @@ The named provider must satisfy its own declaration — the override does **not*
 An unknown name throws, naming the tool it was passed to and the providers that could have served it:
 
 ```
-Unknown web_search provider: "bravo". Valid providers: brave, duckduckgo, tavily, serper, exa, youcom, jina, firecrawl, fastcrw, perplexity, kagi, parallel, linkup, searxng, ollama, deepseek, kimi, zai, baidu, doubao, minimax.
+Unknown web_search provider: "bravo". Valid providers: brave, duckduckgo, mwmbl, tavily, serper, exa, youcom, jina, firecrawl, fastcrw, perplexity, kagi, parallel, linkup, searxng, ollama, deepseek, kimi, zai, baidu, doubao, minimax.
 Unknown web_fetch provider: "bravo". Valid providers: tavily, serper, exa, youcom, jina, firecrawl, fastcrw, kagi, parallel, linkup, ollama, kimi, zai, http.
 ```
 
-The schema always includes the provider this session bound that tool to, even when it is not ready: a missing key has to surface as an error from the tool that needs it, not as a silently narrower enum. DuckDuckGo, SearXNG and Ollama are offered out of the box, because their declarations are satisfied without setup.
+The schema always includes the provider this session bound that tool to, even when it is not ready: a missing key has to surface as an error from the tool that needs it, not as a silently narrower enum. DuckDuckGo, Mwmbl, SearXNG and Ollama are offered out of the box, because their declarations are satisfied without setup.
 
 ## Truncation and spillover
 

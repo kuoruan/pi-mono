@@ -24,6 +24,7 @@ import { KAGI_PROVIDER_META } from "#src/providers/kagi.ts";
 import { KIMI_PROVIDER_META } from "#src/providers/kimi.ts";
 import { LINKUP_PROVIDER_META } from "#src/providers/linkup.ts";
 import { MINIMAX_PROVIDER_META } from "#src/providers/minimax.ts";
+import { MWMBL_PROVIDER_META } from "#src/providers/mwmbl.ts";
 import { OLLAMA_PROVIDER_META } from "#src/providers/ollama.ts";
 import { PARALLEL_PROVIDER_META } from "#src/providers/parallel.ts";
 import { PERPLEXITY_PROVIDER_META } from "#src/providers/perplexity.ts";
@@ -38,6 +39,7 @@ import { ZAI_PROVIDER_META } from "#src/providers/zai.ts";
 export const BUILTIN_PROVIDERS: readonly ProviderDefinition[] = [
   BRAVE_PROVIDER_META,
   DUCKDUCKGO_PROVIDER_META,
+  MWMBL_PROVIDER_META,
   TAVILY_PROVIDER_META,
   SERPER_PROVIDER_META,
   EXA_PROVIDER_META,

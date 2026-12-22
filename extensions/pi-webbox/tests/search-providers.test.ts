@@ -903,7 +903,7 @@ describe("web_search.execute — per-call provider override", () => {
     const literals = params.properties.provider?.enum ?? [];
     // Providers without required credentials satisfy their declaration out of the
     // box, so they are offered too.
-    expect(literals).toEqual(["exa", "duckduckgo", "jina", "searxng", "ollama"]);
+    expect(literals).toEqual(["exa", "duckduckgo", "mwmbl", "jina", "searxng", "ollama"]);
     expect(params.properties.provider.description).toContain("the call uses exa (config)");
   });
 
@@ -911,7 +911,7 @@ describe("web_search.execute — per-call provider override", () => {
     const { captured } = await registerAndCapture();
     const params = providerEnum(captured);
     const literals = params.properties.provider?.enum ?? [];
-    expect(literals).toEqual(["duckduckgo", "searxng", "ollama"]);
+    expect(literals).toEqual(["duckduckgo", "mwmbl", "searxng", "ollama"]);
     expect(params.properties.provider.description).toContain("the call uses duckduckgo (default)");
   });
 
@@ -933,14 +933,14 @@ describe("web_search provider schema tracks the configured providers (#204)", ()
     writeConfig({ provider: "tavily", apiKeys: { tavily: "tvly-key" } });
     const { captured } = await registerAndCapture();
     const schema = providerSchema(captured);
-    expect(schema.names).toEqual(["tavily", "duckduckgo", "searxng", "ollama"]);
+    expect(schema.names).toEqual(["tavily", "duckduckgo", "mwmbl", "searxng", "ollama"]);
     expect(schema.description).not.toContain("brave");
     expect(schema.description).toContain("the call uses tavily (config)");
   });
 
   it("a /webbox save refreshes the schema without a restart", async () => {
     const { captured } = await registerAndCapture();
-    expect(providerSchema(captured).names).toEqual(["duckduckgo", "searxng", "ollama"]); // nothing configured yet
+    expect(providerSchema(captured).names).toEqual(["duckduckgo", "mwmbl", "searxng", "ollama"]); // nothing configured yet
 
     const ctx = createMockCtx({ hasUI: true });
     const input = ctx.ui.input;
@@ -949,7 +949,7 @@ describe("web_search provider schema tracks the configured providers (#204)", ()
     await runWebboxCommand(captured, "config", ctx);
 
     const schema = providerSchema(captured);
-    expect(schema.names).toEqual(["tavily", "duckduckgo", "searxng", "ollama"]);
+    expect(schema.names).toEqual(["tavily", "duckduckgo", "mwmbl", "searxng", "ollama"]);
     expect(schema.description).toContain("the call uses tavily (config)");
   });
 

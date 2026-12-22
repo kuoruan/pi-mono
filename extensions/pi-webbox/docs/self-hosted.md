@@ -1,6 +1,6 @@
 # Self-hosted providers
 
-These built-in providers can target a self-hosted instance: **Firecrawl**, **Jina** (its search and reader endpoints), **SearXNG**, **Ollama** and **FastCRW**. Each declares a base URL, and `/webbox config` asks only for the fields the declaration names — URL first, then key.
+These built-in providers can target a self-hosted instance: **Mwmbl**, **Firecrawl**, **Jina** (its search and reader endpoints), **SearXNG**, **Ollama** and **FastCRW**. Each declares a base URL, and `/webbox config` asks only for the fields the declaration names — URL first, then key.
 
 ## SearXNG
 
@@ -51,6 +51,16 @@ A `403` here means JSON is still disabled — re-check `~/.searxng/settings.yml`
 ### Fetching
 
 SearXNG can only search, so it cannot fill the fetch slot (`/webbox config` does not offer it there). With a shared string (`"provider": "searxng"`), the fetch slot resolves to the built-in `http` provider, which is the HTTP pipeline plus text/Markdown conversion: URLs returned by `web_search` are readable with no extra setup, and every `format` is honored. In the object form, write `"fetch": "http"` to say the same thing explicitly.
+
+## Mwmbl
+
+[Mwmbl](https://github.com/mwmbl/mwmbl) is an open-source search engine that can be run yourself (Python, PostgreSQL and Redis). Upstream notes that a self-hosted instance only searches data you crawl and store yourself, with its own S3-compatible storage and crawler setup; see the [developer guide](https://book.mwmbl.org/page/developers/) and [deployment notes](https://github.com/mwmbl/mwmbl/wiki/Deployment).
+
+```sh
+export MWMBL_URL=http://localhost:8000
+```
+
+Base-URL resolution: `MWMBL_URL` → `baseUrls.mwmbl` in the config file → the declared default `https://api.mwmbl.org` in [configuration.md](configuration.md#environment-variables). A value that is not an http(s) URL is refused rather than replaced: the call fails with `Provider "mwmbl" needs a valid http(s) base URL. Run /webbox config to configure it.` The provider appends `/api/v2/search/` to the resolved base URL, so point it at the instance root or mounted prefix. The API key remains optional and is sent as `X-API-Key` when set.
 
 ## Ollama
 
@@ -128,4 +138,4 @@ Base-URL resolution: `JINA_SEARCH_URL` → `baseUrls.jina.search` → the declar
 
 ## Note on the host guard
 
-A provider URL pointing at `http://localhost` is intentionally reachable: `FIRECRAWL_API_URL`, `FASTCRW_URL`, `JINA_SEARCH_URL`, `JINA_READER_URL`, `SEARXNG_URL` and `OLLAMA_HOST` are provider endpoints, not pages fetched on the model's behalf, so `web_fetch`'s host guard does not apply to them. See [tool internals](dev/tool-internals.md#host-guard).
+A provider URL pointing at `http://localhost` is intentionally reachable: `FIRECRAWL_API_URL`, `FASTCRW_URL`, `JINA_SEARCH_URL`, `JINA_READER_URL`, `MWMBL_URL`, `SEARXNG_URL` and `OLLAMA_HOST` are provider endpoints, not pages fetched on the model's behalf, so `web_fetch`'s host guard does not apply to them. See [tool internals](dev/tool-internals.md#host-guard).

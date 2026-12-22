@@ -14,7 +14,7 @@ The schema rule that decides whether the parameter is offered at all, and what t
 
 ## The string form and its fallback
 
-`"exa"` speaks for the search and fetch slots. If the shared provider cannot fetch (Brave, DuckDuckGo, Perplexity, SearXNG), the fetch slot resolves to the built-in `http` provider. This happens at selection time, before any request, and `/webbox status` reports it as `source: fallback`. This selection-time substitution is separate from the runtime fallback chains configured as provider lists:
+`"exa"` speaks for the search and fetch slots. If the shared provider cannot fetch (Brave, DuckDuckGo, Mwmbl, Perplexity, SearXNG), the fetch slot resolves to the built-in `http` provider. This happens at selection time, before any request, and `/webbox status` reports it as `source: fallback`. This selection-time substitution is separate from the runtime fallback chains configured as provider lists:
 
 - an unknown name is a slot error;
 - a shared provider that cannot search (the built-in `http`) is a search-slot error while the fetch slot still uses it;

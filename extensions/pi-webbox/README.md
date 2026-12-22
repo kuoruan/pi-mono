@@ -18,7 +18,7 @@ pi install ./extensions/pi-webbox       # or from a checkout
 
 Restart the Pi session, then run `/webbox config` to pick a provider and enter its key; `/webbox` on its own shows what is bound now. Setting the provider's key environment variable skips the command entirely.
 
-`web_search` defaults to DuckDuckGo's keyless HTML endpoint; most other search providers need credentials, while SearXNG and a local Ollama can run without a key. `web_fetch` retrieves the page locally through the built-in `http` provider (no API key; fetches directly over HTTP/HTTPS) unless you name a remote provider that fetches pages for you; that provider may bill the call. `web_answer` is off by default and registered only when `provider.answer` names an answer-capable provider, because each answer spends a model call at the vendor.
+`web_search` defaults to DuckDuckGo's keyless HTML endpoint; most other search providers need credentials, while Mwmbl, SearXNG and a local Ollama can run without a key. `web_fetch` retrieves the page locally through the built-in `http` provider (no API key; fetches directly over HTTP/HTTPS) unless you name a remote provider that fetches pages for you; that provider may bill the call. `web_answer` is off by default and registered only when `provider.answer` names an answer-capable provider, because each answer spends a model call at the vendor.
 
 ## Configure
 
@@ -35,7 +35,7 @@ GitHub issues and pull requests are read through the opt-in GitHub interceptor, 
 
 ## Self-hosting
 
-- [Self-hosted providers](docs/self-hosted.md) — SearXNG, Ollama, Firecrawl, FastCRW and Jina, including a Docker recipe.
+- [Self-hosted providers](docs/self-hosted.md) — Mwmbl, SearXNG, Ollama, Firecrawl, FastCRW and Jina, including a Docker recipe.
 
 ## Developing
 
@@ -45,7 +45,7 @@ GitHub issues and pull requests are read through the opt-in GitHub interceptor, 
 ## Requirements
 
 - Node.js ≥ 22 and a running Pi Agent host.
-- No credentials are needed for the default DuckDuckGo search, SearXNG, or a local Ollama. A keyed provider with no key throws `Provider "…" needs an API key` rather than silently falling back.
+- No credentials are needed for the default DuckDuckGo search, Mwmbl, SearXNG, or a local Ollama. A keyed provider with no key throws `Provider "…" needs an API key` rather than silently falling back.
 - `gh` or `git` only for the opt-in GitHub interceptor. Nothing else in the package shells out.
 
 ## Development

@@ -811,6 +811,7 @@ describe("getVisibleProviderNames", () => {
     expect(visible(config, boundTo(config)).names).toEqual([
       "exa",
       "duckduckgo",
+      "mwmbl",
       "tavily",
       "serper",
       "searxng",
@@ -822,7 +823,7 @@ describe("getVisibleProviderNames", () => {
     const config: WebToolsConfig = { provider: { fetch: "exa" } };
     expect(visible(config, boundTo(config))).toEqual({
       active: { name: "duckduckgo", source: "default" },
-      names: ["duckduckgo", "searxng", "ollama"],
+      names: ["duckduckgo", "mwmbl", "searxng", "ollama"],
     });
   });
 
@@ -833,14 +834,14 @@ describe("getVisibleProviderNames", () => {
     expect(names).not.toContain("fetchonly");
   });
 
-  it("offers only the local providers when the catalog has no other search-capable one", async () => {
+  it("offers only the ready-without-setup providers when other search-capable ones are absent", async () => {
     catalog = await loadProviderModules({
       builtin: [
         ...BUILTIN_PROVIDERS.filter((meta) => meta.name !== "brave" && meta.name !== "duckduckgo"),
         FETCH_ONLY,
       ],
     });
-    expect(visible({}).names).toEqual(["searxng", "ollama"]);
+    expect(visible({}).names).toEqual(["mwmbl", "searxng", "ollama"]);
   });
 
   it("offers nothing when the catalog has no search-capable provider", async () => {
@@ -855,7 +856,7 @@ describe("getVisibleProviderNames", () => {
     const config: WebToolsConfig = { provider: { search: "fetchonly" } };
     const { active, names } = visible(config);
     expect(active).toEqual({ name: "brave", source: "default" });
-    expect(names).toEqual(["brave", "duckduckgo", "searxng", "ollama"]);
+    expect(names).toEqual(["brave", "duckduckgo", "mwmbl", "searxng", "ollama"]);
   });
 
   it("never lists a bogus search provider", () => {
@@ -864,7 +865,7 @@ describe("getVisibleProviderNames", () => {
     const config: WebToolsConfig = { provider: "bogus", apiKeys: { tavily: "a" } };
     const { active, names } = visible(config);
     expect(active).toEqual({ name: "brave", source: "default" });
-    expect(names).toEqual(["brave", "duckduckgo", "tavily", "searxng", "ollama"]);
+    expect(names).toEqual(["brave", "duckduckgo", "mwmbl", "tavily", "searxng", "ollama"]);
   });
 
   it("offers the providers of the capability the call needs", () => {
@@ -882,7 +883,7 @@ describe("getVisibleProviderNames", () => {
   });
 
   it("never returns an empty list while a search provider is usable", () => {
-    expect(visible({}).names).toEqual(["brave", "duckduckgo", "searxng", "ollama"]);
+    expect(visible({}).names).toEqual(["brave", "duckduckgo", "mwmbl", "searxng", "ollama"]);
   });
 });
 
@@ -904,7 +905,7 @@ describe("prepareProvider override validation", () => {
     expect(
       messageOf(() => prepareProvider(catalog, {}, { tool: "search", override: "bogus" })),
     ).toBe(
-      'Unknown web_search provider: "bogus". Valid providers: brave, duckduckgo, tavily, serper, exa, youcom, jina, firecrawl, fastcrw, perplexity, kagi, parallel, linkup, searxng, ollama, deepseek, kimi, zai, baidu, doubao, minimax',
+      'Unknown web_search provider: "bogus". Valid providers: brave, duckduckgo, mwmbl, tavily, serper, exa, youcom, jina, firecrawl, fastcrw, perplexity, kagi, parallel, linkup, searxng, ollama, deepseek, kimi, zai, baidu, doubao, minimax',
     );
     expect(catalog.metas.map((meta) => meta.name)).toContain("http");
   });
@@ -913,7 +914,7 @@ describe("prepareProvider override validation", () => {
     expect(
       messageOf(() => prepareProvider(catalog, {}, { tool: "search", override: "http" })),
     ).toBe(
-      'Unknown web_search provider: "http". Valid providers: brave, duckduckgo, tavily, serper, exa, youcom, jina, firecrawl, fastcrw, perplexity, kagi, parallel, linkup, searxng, ollama, deepseek, kimi, zai, baidu, doubao, minimax',
+      'Unknown web_search provider: "http". Valid providers: brave, duckduckgo, mwmbl, tavily, serper, exa, youcom, jina, firecrawl, fastcrw, perplexity, kagi, parallel, linkup, searxng, ollama, deepseek, kimi, zai, baidu, doubao, minimax',
     );
   });
 
@@ -1213,6 +1214,7 @@ describe("providerStatus", () => {
     const { providers } = providerStatus(catalog, {});
     expect(providers.map((row) => row.name)).toEqual([
       "brave",
+      "mwmbl",
       "tavily",
       "serper",
       "exa",

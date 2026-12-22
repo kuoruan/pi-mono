@@ -21,6 +21,7 @@ import { FIRECRAWL_DEFAULT_URL } from "#src/providers/firecrawl.ts";
 import { JINA_DEFAULT_READER_URL, JINA_DEFAULT_SEARCH_URL } from "#src/providers/jina.ts";
 import { KIMI_DEFAULT_URL } from "#src/providers/kimi.ts";
 import { MINIMAX_DEFAULT_URL } from "#src/providers/minimax.ts";
+import { MWMBL_DEFAULT_URL } from "#src/providers/mwmbl.ts";
 import { OLLAMA_DEFAULT_URL } from "#src/providers/ollama.ts";
 import { SEARXNG_DEFAULT_URL } from "#src/providers/searxng.ts";
 import { ZAI_DEFAULT_URL } from "#src/providers/zai.ts";
@@ -50,6 +51,7 @@ const { stub } = useProviderServer();
 const EXPECTED_ORDER = [
   "brave",
   "duckduckgo",
+  "mwmbl",
   "tavily",
   "serper",
   "exa",
@@ -93,6 +95,7 @@ describe("BUILTIN_PROVIDERS — the built-in catalog", () => {
       Object.fromEntries(BUILTIN_PROVIDERS.map((p) => [p.name, p.connection?.apiKey?.env?.[0]])),
     ).toEqual({
       brave: "BRAVE_SEARCH_API_KEY",
+      mwmbl: "MWMBL_API_KEY",
       tavily: "TAVILY_API_KEY",
       serper: "SERPER_API_KEY",
       exa: "EXA_API_KEY",
@@ -130,6 +133,7 @@ describe("BUILTIN_PROVIDERS — the built-in catalog", () => {
     expect(declared).toEqual([
       // Registration order. Jina searches and reads through separate services, so
       // each half takes its own URL.
+      ["mwmbl", null, ["MWMBL_URL"], MWMBL_DEFAULT_URL],
       ["jina", "search", ["JINA_SEARCH_URL"], JINA_DEFAULT_SEARCH_URL],
       ["jina", "fetch", ["JINA_READER_URL"], JINA_DEFAULT_READER_URL],
       // Firecrawl's default is the cloud API, fastcrw's too; both serve search
@@ -178,6 +182,7 @@ describe("BUILTIN_PROVIDERS — the built-in catalog", () => {
       Object.fromEntries(BUILTIN_PROVIDERS.map((p) => [p.name, p.connection?.apiKey?.required])),
     ).toEqual({
       brave: true,
+      mwmbl: false,
       tavily: true,
       serper: true,
       exa: true,
@@ -219,6 +224,10 @@ describe("prepareProvider — the public construction seam", () => {
     duckduckgo: {
       target: "https://html.duckduckgo.com/html/",
       reply: `<html><body><div class="no-results">No results found</div></body></html>`,
+    },
+    mwmbl: {
+      target: "http://selfhosted.test:9999/api/v2/search/",
+      reply: { results: [] },
     },
     tavily: { target: "https://api.tavily.com/search", reply: { results: [] } },
     serper: { target: "https://google.serper.dev/search", reply: { organic: [] } },
@@ -308,7 +317,7 @@ describe("prepareProvider — the public construction seam", () => {
         refused.push({ name: meta.name, message: (error as Error).message });
       }
     }
-    expect(prepared).toEqual(["duckduckgo", "searxng", "ollama", "http"]);
+    expect(prepared).toEqual(["duckduckgo", "mwmbl", "searxng", "ollama", "http"]);
     expect(refused).toHaveLength(BUILTIN_PROVIDERS.length - prepared.length);
     for (const entry of refused) {
       expect(entry.message).toMatch(new RegExp(`^Provider "${entry.name}" needs `));

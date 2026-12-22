@@ -364,6 +364,7 @@ describe("/webbox command", () => {
       "None (disables web_search)",
       "Brave (no API key)",
       "DuckDuckGo (configured)",
+      "Mwmbl (configured)",
       "Tavily (no API key)",
       "Serper (no API key)",
       "You.com (no API key)",
