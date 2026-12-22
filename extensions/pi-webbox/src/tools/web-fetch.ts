@@ -20,22 +20,24 @@ import {
   type BatchFetchDetails,
 } from "#src/fetch/tool-adapter.ts";
 import type { ProviderCaller } from "#src/runtime/prepare.ts";
+import { hostOf } from "#src/support/url.ts";
 
 import { DEFAULT_WEB_FETCH_GUIDELINES, DEFAULT_WEB_FETCH_SNIPPET } from "./defaults.ts";
 import { providerParameter } from "./provider-param.ts";
 import {
   fitMetaParts,
   formatCount,
-  outcomeStatus,
+  renderBatchCallLine,
+  renderBatchStatusLine,
   renderCallLine,
   renderErrorItem,
   renderPartialLine,
+  renderStatusLine,
   requiredMetaText,
   responsiveErrorLine,
   responsiveText,
   shortLine,
   statusIcon,
-  statusText,
   type MetaPart,
 } from "./render.ts";
 
@@ -108,16 +110,21 @@ export function createWebFetchTool(caller: ProviderCaller) {
 
     renderCall(args, theme) {
       const urls = Array.isArray(args.urls) ? args.urls : undefined;
-      return renderCallLine(
-        theme,
-        "WebFetch",
-        urls ? formatCount(urls.length, "URL") : shortLine(String(args.url ?? "")),
-        [
-          args.format && args.format !== "text" ? ` (${args.format})` : "",
-          args.provider ? ` via ${args.provider}` : "",
-          args.fresh ? " (fresh)" : "",
-        ].join(""),
-      );
+      const suffix = [
+        args.format && args.format !== "text" ? ` (${args.format})` : "",
+        args.provider ? ` via ${args.provider}` : "",
+        args.fresh ? " (fresh)" : "",
+      ].join("");
+      if (!urls) {
+        return renderCallLine(theme, "WebFetch", shortLine(String(args.url ?? "")), suffix);
+      }
+      return renderBatchCallLine(theme, {
+        title: "WebFetch",
+        headline: formatCount(urls.length, "URL"),
+        items: batchFetchHosts(urls),
+        maxShown: 3,
+        suffix,
+      });
     },
 
     renderResult(result, { expanded, isPartial }, theme, context) {
@@ -138,6 +145,16 @@ export function createWebFetchTool(caller: ProviderCaller) {
   });
 }
 
+function batchFetchHosts(urls: readonly unknown[]): string[] {
+  const hosts: string[] = [];
+  for (const entry of urls) {
+    if (typeof entry !== "string") continue;
+    const host = hostOf(entry);
+    if (host && !hosts.includes(host)) hosts.push(host);
+  }
+  return hosts;
+}
+
 function renderBatchFetchSummary(
   details: BatchFetchDetails,
   expanded: boolean,
@@ -146,19 +163,56 @@ function renderBatchFetchSummary(
 ): string {
   const total = details.items.length;
   const { successCount, failureCount } = details;
-  const status = outcomeStatus(successCount, failureCount);
-  const noun = total === 1 ? "URL" : "URLs";
-  const label =
-    failureCount === 0
-      ? `Fetched ${formatCount(total, "URL")}`
-      : `Fetched ${successCount}/${total} ${noun} · ${failureCount} failed`;
-  const summary = `${statusIcon(theme, status)} ${statusText(theme, status, label)}`;
+  const base = renderBatchStatusLine(theme, {
+    successCount,
+    failureCount,
+    successText: "Fetched",
+    partialText: `${successCount}/${total} fetched`,
+  });
+  const summary = fitMetaParts(base, batchFetchMetaParts(details.items, theme), width);
   if (!expanded) return summary;
   let text = summary;
   for (const item of details.items) {
     text += `\n  ${renderBatchFetchItem(item, theme, width)}`;
   }
   return text;
+}
+
+function batchFetchMetaParts(items: BatchFetchDetails["items"], theme: Theme): MetaPart[] {
+  const backends = new Set<string>();
+  let fallback = 0;
+  let cached = 0;
+  let truncated = 0;
+  let binary = 0;
+  for (const item of items) {
+    if (!item.ok) continue;
+    if (item.backend) backends.add(item.backend);
+    if (item.fallbackUsed === true) fallback++;
+    if (item.cached === true) cached++;
+    if (item.truncation?.truncated) truncated++;
+    if (item.savedPath) binary++;
+  }
+  const parts: MetaPart[] = [];
+  if (backends.size === 1) {
+    parts.push({ text: theme.fg("muted", [...backends][0]), priority: 4 });
+  }
+  if (fallback > 0) {
+    parts.push({ text: theme.fg("muted", `${fallback} fallback`), priority: 3 });
+  }
+  if (cached > 0) {
+    parts.push({ text: theme.fg("muted", `${cached} cached`), priority: 2 });
+  }
+  if (truncated > 0) {
+    parts.push({
+      text: theme.fg("warning", `${truncated} truncated`),
+      required: true,
+      priority: 0,
+    });
+  }
+  if (binary > 0) {
+    parts.push({ text: theme.fg("muted", `${binary} binary`), priority: 3 });
+  }
+  return parts;
 }
 
 function renderBatchFetchItem(
@@ -194,12 +248,10 @@ function renderSingleFetchSummary(
   const title = details?.title ? shortLine(details.title) : undefined;
   const parts = details ? fetchMetaParts(details, theme) : [];
   const required = requiredMetaText(parts);
-  const prefix = `${statusIcon(theme, "success")} ${statusText(theme, "success", "Fetched")}`;
-  const separator = ": ";
-  const titleWidth =
-    width - visibleWidth(prefix) - visibleWidth(separator) - visibleWidth(required);
+  const prefix = `${statusIcon(theme, "success")} `;
+  const titleWidth = width - visibleWidth(prefix) - visibleWidth(required);
   const shownTitle = title && titleWidth > 0 ? truncateToWidth(title, titleWidth, "…") : undefined;
-  const base = `${prefix}${shownTitle ? theme.fg("muted", `${separator}${shownTitle}`) : ""}`;
+  const base = renderStatusLine(theme, "success", shownTitle ?? "Fetched");
   let text = fitMetaParts(base, parts, width);
   if (expanded) text += renderFetchedContentPreview(details, theme);
   return text;

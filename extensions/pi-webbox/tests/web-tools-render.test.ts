@@ -44,6 +44,18 @@ async function setupAnswer() {
   return answer;
 }
 
+/**
+ * The cached-content tool, registered when the content cache is enabled.
+ *
+ * @returns The registered `web_cached_content` tool.
+ */
+async function setupCachedContent() {
+  writeConfig({ fetch: { cache: { enabled: true } } });
+  const cached = (await registerAndCapture()).captured.tools.get("web_cached_content");
+  if (!cached) throw new Error("web_cached_content not registered");
+  return cached;
+}
+
 interface Renderable {
   render(width: number): string[];
 }
@@ -270,7 +282,7 @@ describe("web_fetch renderResult", () => {
       theme,
       context(),
     );
-    expect(rendered(node)).toContain(": My Page");
+    expect(rendered(node)).toBe("✓ My Page");
   });
 
   it("collapsed: shows truncated when details.truncation.truncated", async () => {
@@ -300,7 +312,7 @@ describe("web_fetch renderResult", () => {
       context(),
     );
     const text = rendered(node);
-    expect(text).toContain(": T");
+    expect(text).toContain("T");
     expect(text).toContain("truncated");
     expect(text).not.toContain("(truncated)");
   });
@@ -483,7 +495,7 @@ describe("web_search batch rendering", () => {
       theme,
       context(),
     );
-    expect(rendered(node)).toBe("✓ 2 queries · 7 results · brave");
+    expect(rendered(node)).toBe("✓ 7 results · brave");
   });
 
   it("omits the top-level provider when successful queries use different providers", async () => {
@@ -497,7 +509,7 @@ describe("web_search batch rendering", () => {
       theme,
       context(),
     );
-    expect(rendered(node)).toBe("✓ 2 queries · 3 results");
+    expect(rendered(node)).toBe("✓ 3 results");
   });
 
   it("shows partial failure as warning and lists each query in input order", async () => {
@@ -563,7 +575,7 @@ describe("web_search batch rendering", () => {
       context(),
     );
     const text = rendered(node);
-    expect(text).toContain("✓ 2 queries · 0 results · brave");
+    expect(text).toContain("✓ 0 results · brave");
     expect(text).toContain("  ✓ empty one · 0 results · brave");
     expect(text).not.toContain("⚠");
   });
@@ -597,7 +609,7 @@ describe("web_fetch batch rendering", () => {
       theme,
       context(),
     );
-    expect(rendered(node)).toBe("✓ Fetched 2 URLs");
+    expect(rendered(node)).toBe("✓ Fetched · http");
   });
 
   it("shows partial failure as warning and lists items with short errors", async () => {
@@ -618,7 +630,7 @@ describe("web_fetch batch rendering", () => {
       context(),
     );
     const text = rendered(node);
-    expect(text).toContain("⚠ Fetched 2/3 URLs · 1 failed");
+    expect(text).toContain("⚠ 2/3 fetched · 1 failed · 1 fallback");
     expect(text).toContain("  ✓ Example A · https://example.com/a · http");
     expect(text).toContain("  ✓ Example B · https://docs.example.com/b · jina · fallback");
     expect(text).toContain("  ✗ https://missing.example/c · HTTP 404 Not Found");
@@ -638,7 +650,7 @@ describe("web_fetch batch rendering", () => {
       context(),
     );
     const text = rendered(node);
-    expect(text).toBe("✗ Fetched 0/3 URLs · 3 failed");
+    expect(text).toBe("✗ 3 failed");
     expect(text).not.toContain("✓");
   });
 
@@ -675,7 +687,7 @@ describe("web_fetch batch rendering", () => {
       context(),
     );
     const text = rendered(node);
-    expect(text).toContain("✓ Fetched 1 URL");
+    expect(text).toContain("✓ Fetched · 1 cached · 1 truncated · 1 binary");
     expect(text).toContain("✓ https://example.com/a · cached · truncated · 1 page · binary");
     expect(text).not.toContain("undefined");
   });
@@ -699,7 +711,7 @@ describe("web_fetch summary markers", () => {
       theme,
       context(),
     );
-    expect(rendered(node)).toBe("✓ Fetched: Example A · jina · cached · truncated");
+    expect(rendered(node)).toBe("✓ Example A · jina · cached · truncated");
   });
 
   it("does not infer cached or truncated from unrelated fields", async () => {
@@ -772,6 +784,95 @@ describe("web_fetch summary markers", () => {
   });
 });
 
+describe("batch call previews", () => {
+  it("shows deduped fetch hosts and query previews when there is room", async () => {
+    const { search, fetch } = await setup();
+    const fetchCall = fetch.renderCall?.(
+      {
+        urls: [
+          "https://github.com/a",
+          "https://github.com/b",
+          "https://docs.rs/c",
+          "https://example.com/d",
+          "https://nodejs.org/e",
+        ],
+      },
+      theme,
+      context(),
+    );
+    expect(rendered(fetchCall)).toBe("WebFetch 5 URLs · github.com, docs.rs, example.com, +1");
+    const searchCall = search.renderCall?.(
+      { queries: ["deno release", "bun changelog", "node lts"] },
+      theme,
+      context(),
+    );
+    expect(rendered(searchCall)).toBe('WebSearch 3 queries · "deno release", "bun changelog", +1');
+  });
+
+  it("drops the preview before the count on narrow widths", async () => {
+    const { search, fetch } = await setup();
+    const fetchCall = fetch.renderCall?.({ urls: ["https://github.com/a"] }, theme, context());
+    const searchCall = search.renderCall?.({ queries: ["deno release notes"] }, theme, context());
+    expect(rendered(fetchCall, 20)).toBe("WebFetch 1 URL");
+    expect(rendered(searchCall, 20)).toBe("WebSearch 1 query");
+  });
+});
+
+describe("batch summary metadata", () => {
+  it("aggregates shared fetch backend and per-item markers", async () => {
+    const { fetch } = await setup();
+    const node = fetch.renderResult?.(
+      batchFetchResult([
+        fetchSuccess({ url: "https://a.test", backend: "http", cached: true }),
+        fetchSuccess({ url: "https://b.test", backend: "http", fallbackUsed: true }),
+        fetchSuccess({
+          url: "https://c.test",
+          backend: "http",
+          truncation: truncationResult(true),
+          savedPath: "/tmp/c.bin",
+        }),
+      ]),
+      options(),
+      theme,
+      context(),
+    );
+    expect(rendered(node)).toBe(
+      "✓ Fetched · http · 1 fallback · 1 cached · 1 truncated · 1 binary",
+    );
+  });
+
+  it("omits the backend when successful fetch items used different providers", async () => {
+    const { fetch } = await setup();
+    const node = fetch.renderResult?.(
+      batchFetchResult([
+        fetchSuccess({ url: "https://a.test", backend: "http" }),
+        fetchSuccess({ url: "https://b.test", backend: "jina" }),
+      ]),
+      options(),
+      theme,
+      context(),
+    );
+    expect(rendered(node)).toBe("✓ Fetched");
+  });
+
+  it("shows a fully failed search batch as an error summary", async () => {
+    const { search } = await setup();
+    const node = search.renderResult?.(
+      batchSearchResult(
+        [
+          { query: "one", status: "error", backend: "brave", error: "HTTP 503" },
+          { query: "two", status: "error", backend: "brave", error: "HTTP 404" },
+        ],
+        { backend: "brave" },
+      ),
+      options(),
+      theme,
+      context(),
+    );
+    expect(rendered(node)).toBe("✗ 2 failed · brave");
+  });
+});
+
 describe("renderCall singular counts", () => {
   it("uses singular query and URL labels", async () => {
     const { search, fetch } = await setup();
@@ -811,7 +912,7 @@ describe("narrow terminal rendering", () => {
       expect(searchLines[0]?.trim()).toContain("⚠ 1/2 queries · 3 results · 1 failed");
       const fetchLines = assertFits(fetchNode, width);
       expect(fetchLines).toHaveLength(1);
-      expect(fetchLines[0]?.trim()).toContain("✗ Fetched 0/2 URLs · 2 failed");
+      expect(fetchLines[0]?.trim()).toContain("✗ 2 failed");
     }
   });
 
@@ -854,9 +955,9 @@ describe("narrow terminal rendering", () => {
       theme,
       context(),
     );
-    assertFits(node, 32);
-    const narrow = renderedFlat(node, 32);
-    expect(narrow).toContain("✓ Fetched: Example A");
+    assertFits(node, 28);
+    const narrow = renderedFlat(node, 28);
+    expect(narrow).toContain("✓ Example A");
     expect(narrow).toContain("truncated");
     expect(narrow).not.toContain("cached");
     expect(narrow).not.toContain("jina");
@@ -882,10 +983,10 @@ describe("narrow terminal rendering", () => {
     );
     const lines = assertFits(node, 40);
     expect(lines).toHaveLength(1);
-    expect(lines[0]?.trim()).toContain("✓ Fetched: ");
-    expect(lines[0]?.trim()).toContain("…");
-    expect(lines[0]?.trim()).toContain("truncated");
-    expect(rendered(node, 40)).not.toContain("A".repeat(20));
+    const text = rendered(node, 40);
+    expect(text).toMatch(/^✓ A+…/);
+    expect(text).toContain("truncated");
+    expect(text).not.toContain("A".repeat(30));
   });
 
   it("clips long single-line errors in batch items and host error rows", async () => {
@@ -1027,6 +1128,12 @@ describe("web_answer renderCall", () => {
     const text = rendered(answer.renderCall?.({}, theme, context()));
     expect(text).not.toContain("undefined");
   });
+
+  it("normalizes a multiline question to one line", async () => {
+    const answer = await setupAnswer();
+    const node = answer.renderCall?.({ query: "line one\n  line two" }, theme, context());
+    expect(rendered(node)).toBe('WebAnswer "line one line two"');
+  });
 });
 
 describe("web_answer renderResult", () => {
@@ -1056,6 +1163,110 @@ describe("web_answer renderResult", () => {
     expect(rendered(node(0))).toContain("✓ Answered · grok · 0 sources");
     expect(rendered(node(1))).toContain("1 source");
     expect(rendered(node(3))).toContain("3 sources");
+  });
+
+  it("uses the success icon color but keeps the summary text in output color", async () => {
+    const answer = await setupAnswer();
+    const coloredTheme = makeTheme({
+      fg: (color, text) => `<${color}>${text}</${color}>`,
+    });
+    const node = answer.renderResult?.(
+      { content: [], details: { query: "q", backend: "grok", citationCount: 2 } },
+      options(),
+      coloredTheme,
+      context(),
+    );
+    const text = rendered(node);
+    expect(text).toContain("<success>✓</success>");
+    expect(text).toContain("<toolOutput>Answered</toolOutput>");
+    expect(text).toContain("<muted>grok</muted>");
+    expect(text).toContain("<muted>2 sources</muted>");
+    expect(text).not.toContain("<success>✓ Answered</success>");
+  });
+
+  it("drops the provider before the source count when width is tight", async () => {
+    const answer = await setupAnswer();
+    const node = answer.renderResult?.(
+      { content: [], details: { query: "q", backend: "some-long-provider", citationCount: 12 } },
+      options(),
+      theme,
+      context(),
+    );
+    assertFits(node, 28);
+    expect(rendered(node, 28)).toBe("✓ Answered · 12 sources");
+    assertFits(node, 12);
+    expect(rendered(node, 12)).toBe("✓ Answered");
+  });
+});
+
+describe("web_cached_content renderCall", () => {
+  it("normalizes findText to one line", async () => {
+    const cached = await setupCachedContent();
+    const node = cached.renderCall?.(
+      { contentId: "abc", findText: "needle\n  more" },
+      theme,
+      context(),
+    );
+    expect(rendered(node)).toBe('WebCachedContent abc find "needle more"');
+  });
+});
+
+describe("web_cached_content renderResult", () => {
+  const details = {
+    contentId: "abc",
+    url: "https://example.com/page",
+    totalChars: 100,
+    offset: 0,
+    returnedChars: 20,
+    totalLines: 5,
+  };
+
+  it("shows the paged character count and pluralizes matches", async () => {
+    const cached = await setupCachedContent();
+    const page = cached.renderResult?.({ content: [], details }, options(), theme, context());
+    expect(rendered(page)).toBe("✓ Content · 20 of 100 chars");
+    for (const [matchCount, expected] of [
+      [0, "0 matches"],
+      [1, "1 match"],
+      [2, "2 matches"],
+    ] as const) {
+      const found = cached.renderResult?.(
+        { content: [], details: { ...details, matchCount } },
+        options(),
+        theme,
+        context(),
+      );
+      expect(rendered(found)).toBe(`✓ Content · ${expected}`);
+    }
+  });
+
+  it("uses the success icon color and output text color", async () => {
+    const cached = await setupCachedContent();
+    const coloredTheme = makeTheme({
+      fg: (color, text) => `<${color}>${text}</${color}>`,
+    });
+    const node = cached.renderResult?.(
+      { content: [], details: { ...details, matchCount: 2 } },
+      options(),
+      coloredTheme,
+      context(),
+    );
+    const text = rendered(node);
+    expect(text).toContain("<success>✓</success>");
+    expect(text).toContain("<toolOutput>Content</toolOutput>");
+    expect(text).toContain("<muted>2 matches</muted>");
+  });
+
+  it("drops the metadata when the row is too narrow", async () => {
+    const cached = await setupCachedContent();
+    const node = cached.renderResult?.(
+      { content: [], details: { ...details, matchCount: 2 } },
+      options(),
+      theme,
+      context(),
+    );
+    assertFits(node, 14);
+    expect(rendered(node, 14)).toBe("✓ Content");
   });
 });
 

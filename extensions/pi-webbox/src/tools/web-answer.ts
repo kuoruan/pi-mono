@@ -8,7 +8,6 @@
  */
 
 import { defineTool } from "@earendil-works/pi-coding-agent";
-import { Text } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
 
 import { createAnswerCallContext } from "#src/catalog/context.ts";
@@ -19,7 +18,16 @@ import { isRecord } from "#src/support/values.ts";
 
 import { DEFAULT_WEB_ANSWER_GUIDELINES, DEFAULT_WEB_ANSWER_SNIPPET } from "./defaults.ts";
 import { providerParameter } from "./provider-param.ts";
-import { renderCallLine, renderErrorLine, renderPartialLine, withBackend } from "./render.ts";
+import {
+  fitMetaParts,
+  formatCount,
+  renderCallLine,
+  renderErrorLine,
+  renderPartialLine,
+  renderStatusLine,
+  responsiveText,
+  shortLine,
+} from "./render.ts";
 
 /** What a `web_answer` call reports to a renderer or a caller. */
 export interface AnswerDetails {
@@ -131,10 +139,11 @@ export function createWebAnswerTool(caller: ProviderCaller) {
     },
 
     renderCall(args, theme) {
+      const query = typeof args.query === "string" ? args.query : "";
       return renderCallLine(
         theme,
         "WebAnswer",
-        `"${typeof args.query === "string" ? args.query : ""}"`,
+        `"${shortLine(query)}"`,
         args.provider ? ` via ${args.provider}` : "",
       );
     },
@@ -144,12 +153,14 @@ export function createWebAnswerTool(caller: ProviderCaller) {
       if (context.isError) return renderErrorLine(result, theme);
       const details = isAnswerDetails(result.details) ? result.details : undefined;
       const count = details?.citationCount ?? 0;
-      const text = withBackend(theme, theme.fg("success", "✓ Answered"), details?.backend);
-      return new Text(
-        text + theme.fg("muted", ` · ${count} source${count !== 1 ? "s" : ""}`),
-        0,
-        0,
-      );
+      return responsiveText((width) => {
+        const base = renderStatusLine(theme, "success", "Answered");
+        const parts = [
+          ...(details?.backend ? [{ text: theme.fg("muted", details.backend), priority: 2 }] : []),
+          { text: theme.fg("muted", formatCount(count, "source")), priority: 1 },
+        ];
+        return fitMetaParts(base, parts, width);
+      });
     },
   });
 }

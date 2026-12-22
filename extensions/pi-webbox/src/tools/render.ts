@@ -1,10 +1,11 @@
 /**
- * Shared pieces of the tool rows: call headers, in-flight and failure lines,
- * status formatting, metadata fitting, and width-aware rendering.
+ * Shared pieces of the tool rows: call headers and batch previews, status
+ * lines, in-flight and failure lines, metadata fitting, and width-aware
+ * rendering.
  *
- * Each tool keeps its own success line and its own expanded preview — that is
- * where the tools genuinely differ — so nothing here tries to be a generic row
- * builder.
+ * Each tool still supplies its own domain labels, metadata and expanded
+ * preview — that is where the tools genuinely differ — so nothing here tries
+ * to be a generic row builder.
  */
 
 import type { AgentToolResult, Theme } from "@earendil-works/pi-coding-agent";
@@ -27,27 +28,70 @@ export interface MetaPart {
 }
 
 /**
- * The row's header: a bold title, the call's own subject, then any dim suffix
- * (` via jina`, ` (raw)`).
+ * The row's header as a string: a bold title, the call's own subject, then any
+ * dim suffix (` via jina`, ` (raw)`).
  *
  * @param theme - The active theme.
  * @param title - The tool's short name in the row, for example `WebFetch`.
  * @param headline - What this call works on, quoted or not as the tool prefers.
  * @param suffix - Dim text appended after the headline; empty strings are dropped.
- * @returns The header component.
+ * @returns The styled header text.
  */
+function callLineText(theme: Theme, title: string, headline: string, ...suffix: string[]): string {
+  let text = theme.fg("toolTitle", theme.bold(`${title} `));
+  text += theme.fg("accent", headline);
+  for (const part of suffix) {
+    if (part) text += theme.fg("dim", part);
+  }
+  return text;
+}
+
 export function renderCallLine(
   theme: Theme,
   title: string,
   headline: string,
   ...suffix: string[]
 ): Text {
-  let text = theme.fg("toolTitle", theme.bold(`${title} `));
-  text += theme.fg("accent", headline);
-  for (const part of suffix) {
-    if (part) text += theme.fg("dim", part);
+  return new Text(callLineText(theme, title, headline, ...suffix), 0, 0);
+}
+
+export interface BatchCallLineOptions {
+  title: string;
+  headline: string;
+  /** Preview labels, already domain-formatted (for example hosts or quoted queries). */
+  items: readonly string[];
+  /** Most preview labels kept before the remainder is summarized as `+N`. */
+  maxShown: number;
+  suffix?: string;
+}
+
+/**
+ * A batch call row that appends as many preview labels as fit the width, then
+ * drops the preview when even one label does not fit.
+ *
+ * @param theme - The active theme.
+ * @param options - Row labels and preview items.
+ * @returns The width-aware call component.
+ */
+export function renderBatchCallLine(theme: Theme, options: BatchCallLineOptions) {
+  const { title, headline, items, maxShown, suffix = "" } = options;
+  return responsiveText((width) => {
+    const withoutPreview = callLineText(theme, title, headline, suffix);
+    const preview = fitPreviewList(items, maxShown, width - visibleWidth(withoutPreview));
+    if (!preview) return withoutPreview;
+    const base = callLineText(theme, title, headline);
+    return `${base}${theme.fg("muted", ` · ${preview}`)}${suffix ? theme.fg("dim", suffix) : ""}`;
+  });
+}
+
+function fitPreviewList(labels: readonly string[], maxShown: number, width: number): string {
+  if (labels.length === 0) return "";
+  for (let shown = Math.min(maxShown, labels.length); shown >= 1; shown--) {
+    const rest = labels.length - shown;
+    const text = labels.slice(0, shown).join(", ") + (rest > 0 ? `, +${rest}` : "");
+    if (visibleWidth(` · ${text}`) <= width) return text;
   }
-  return new Text(text, 0, 0);
+  return "";
 }
 
 /**
@@ -77,18 +121,6 @@ export function renderErrorLine(result: AgentToolResult<unknown>, theme: Theme):
 }
 
 /**
- * Appends the provider that ran, the way every settled row reports it.
- *
- * @param theme - The active theme.
- * @param text - The success line so far.
- * @param backend - The `details.backend` provider name, when one ran.
- * @returns The line, with the provider name in the muted color when there is one.
- */
-export function withBackend(theme: Theme, text: string, backend: string | undefined): string {
-  return backend ? text + theme.fg("muted", ` · ${backend}`) : text;
-}
-
-/**
  * Formats a status icon in the color that matches its outcome.
  *
  * @param theme - The active theme.
@@ -100,28 +132,54 @@ export function statusIcon(theme: Theme, status: ToolStatus): string {
 }
 
 /**
- * Colors summary text with the status's theme color.
+ * Colors summary text for its outcome: normal output for success, and the
+ * outcome's status color for warnings and errors.
  *
  * @param theme - The active theme.
  * @param status - The outcome to show.
  * @param text - The summary text without the icon.
  * @returns The colored summary text.
  */
-export function statusText(theme: Theme, status: ToolStatus, text: string): string {
-  return theme.fg(status, text);
+function statusText(theme: Theme, status: ToolStatus, text: string): string {
+  return theme.fg(status === "success" ? "toolOutput" : status, text);
 }
 
 /**
- * Chooses the summary status for a batch from its success and failure counts.
+ * Formats one settled row's status icon and summary text.
  *
- * @param successCount - Items that succeeded.
- * @param failureCount - Items that failed.
- * @returns Success, warning, or error.
+ * @param theme - The active theme.
+ * @param status - The outcome to show.
+ * @param text - The summary text without the icon.
+ * @returns The colored status line.
  */
-export function outcomeStatus(successCount: number, failureCount: number): ToolStatus {
-  if (failureCount === 0) return "success";
-  if (successCount === 0) return "error";
-  return "warning";
+export function renderStatusLine(theme: Theme, status: ToolStatus, text: string): string {
+  return `${statusIcon(theme, status)} ${statusText(theme, status, text)}`;
+}
+
+export interface BatchStatusOptions {
+  successCount: number;
+  failureCount: number;
+  /** Summary shown when every item succeeded. */
+  successText: string;
+  /** Summary shown before the failure count when only some items succeeded. */
+  partialText: string;
+}
+
+/**
+ * Formats a batch outcome line: success, a warning with the failure count, or
+ * an error when nothing succeeded.
+ *
+ * @param theme - The active theme.
+ * @param options - Counts and the tool's domain summaries.
+ * @returns The colored batch status line.
+ */
+export function renderBatchStatusLine(theme: Theme, options: BatchStatusOptions): string {
+  const { successCount, failureCount, successText, partialText } = options;
+  if (failureCount === 0) return renderStatusLine(theme, "success", successText);
+  if (successCount === 0) return renderStatusLine(theme, "error", `${failureCount} failed`);
+  const ok = theme.fg("toolOutput", partialText);
+  const failed = theme.fg("warning", `${failureCount} failed`);
+  return `${statusIcon(theme, "warning")} ${ok} · ${failed}`;
 }
 
 /**

@@ -29,15 +29,16 @@ import { providerParameter } from "./provider-param.ts";
 import {
   fitMetaParts,
   formatCount,
-  outcomeStatus,
+  renderBatchCallLine,
+  renderBatchStatusLine,
   renderCallLine,
   renderErrorItem,
   renderPartialLine,
+  renderStatusLine,
   responsiveErrorLine,
   responsiveText,
   shortLine,
   statusIcon,
-  statusText,
   type MetaPart,
 } from "./render.ts";
 import {
@@ -156,15 +157,21 @@ export function createWebSearchTool(caller: ProviderCaller) {
 
     renderCall(args, theme) {
       const queries = Array.isArray(args.queries) ? args.queries : undefined;
-      const subject = queries
-        ? formatCount(queries.length, "query", "queries")
-        : `"${shortLine(typeof args.query === "string" ? args.query : "")}"`;
-      return renderCallLine(
-        theme,
-        "WebSearch",
-        subject,
-        args.provider ? ` via ${args.provider}` : "",
+      const suffix = args.provider ? ` via ${args.provider}` : "";
+      if (!queries) {
+        const subject = `"${shortLine(typeof args.query === "string" ? args.query : "")}"`;
+        return renderCallLine(theme, "WebSearch", subject, suffix);
+      }
+      const labels = queries.flatMap((query) =>
+        typeof query === "string" ? [`"${shortLine(query)}"`] : [],
       );
+      return renderBatchCallLine(theme, {
+        title: "WebSearch",
+        headline: formatCount(queries.length, "query", "queries"),
+        items: labels,
+        maxShown: 2,
+        suffix,
+      });
     },
 
     renderResult(result, { expanded, isPartial }, theme, context) {
@@ -197,11 +204,7 @@ function renderSearchSummary(
     return renderBatchSearchSummary(details, expanded, theme, width);
   }
   const count = details?.resultCount ?? 0;
-  const base = `${statusIcon(theme, "success")} ${statusText(
-    theme,
-    "success",
-    formatCount(count, "result"),
-  )}`;
+  const base = renderStatusLine(theme, "success", formatCount(count, "result"));
   const summary = fitMetaParts(
     base,
     searchMetaParts(theme, details?.backend, details?.fallbackUsed),
@@ -218,17 +221,16 @@ function renderBatchSearchSummary(
 ): string {
   const successCount = details.queries.filter((outcome) => outcome.status === "ok").length;
   const failureCount = details.queryCount - successCount;
-  const status = outcomeStatus(successCount, failureCount);
-  const label =
-    failureCount === 0
-      ? `${formatCount(details.queryCount, "query", "queries")} · ${formatCount(
-          details.resultCount,
-          "result",
-        )}`
-      : `${successCount}/${details.queryCount} ${
-          details.queryCount === 1 ? "query" : "queries"
-        } · ${formatCount(details.resultCount, "result")} · ${failureCount} failed`;
-  const base = `${statusIcon(theme, status)} ${statusText(theme, status, label)}`;
+  const noun = details.queryCount === 1 ? "query" : "queries";
+  const base = renderBatchStatusLine(theme, {
+    successCount,
+    failureCount,
+    successText: formatCount(details.resultCount, "result"),
+    partialText: `${successCount}/${details.queryCount} ${noun} · ${formatCount(
+      details.resultCount,
+      "result",
+    )}`,
+  });
   const summary = fitMetaParts(base, searchMetaParts(theme, details.backend), width);
   return expanded ? summary + renderBatchOutcomes(details.queries, theme, width) : summary;
 }

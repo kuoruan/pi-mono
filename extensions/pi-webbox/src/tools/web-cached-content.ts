@@ -7,19 +7,34 @@
  */
 
 import { defineTool } from "@earendil-works/pi-coding-agent";
-import { Text } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
 
 import type { ContentCache } from "#src/cache/content-cache.ts";
 import type { TextToolResult } from "#src/support/result.ts";
 import { isRecord } from "#src/support/values.ts";
 
-import { renderCallLine, renderErrorLine, renderPartialLine } from "./render.ts";
+import {
+  fitMetaParts,
+  formatCount,
+  renderCallLine,
+  renderErrorLine,
+  renderPartialLine,
+  renderStatusLine,
+  responsiveText,
+  shortLine,
+  type MetaPart,
+} from "./render.ts";
 
 const DEFAULT_LIMIT = 20_000;
 const MAX_LIMIT = 50_000;
 const FIND_CONTEXT_CHARS = 180;
 const MAX_MATCHES = 20;
+
+interface CachedMatch {
+  offset: number;
+  line: number;
+  context: string;
+}
 
 export interface WebCachedContentDetails {
   contentId: string;
@@ -29,7 +44,7 @@ export interface WebCachedContentDetails {
   returnedChars: number;
   totalLines: number;
   matchCount?: number;
-  matches?: Array<{ offset: number; line: number; context: string }>;
+  matches?: CachedMatch[];
   matchesTruncated?: boolean;
 }
 
@@ -83,12 +98,12 @@ function findAllMatches(
   text: string,
   needle: string,
 ): {
-  matches: Array<{ offset: number; line: number; context: string }>;
+  matches: CachedMatch[];
   truncated: boolean;
 } {
   const { folded, starts } = foldText(text);
   const target = needle.toLowerCase();
-  const matches: Array<{ offset: number; line: number; context: string }> = [];
+  const matches: CachedMatch[] = [];
   let from = 0;
   let line = 1;
   let scannedTo = 0;
@@ -277,11 +292,12 @@ export function createWebCachedContentTool(contentCache: ContentCache) {
 
     renderCall(args, theme) {
       const target = typeof args.contentId === "string" ? args.contentId : "";
+      const findText = typeof args.findText === "string" ? shortLine(args.findText) : "";
       return renderCallLine(
         theme,
         "WebCachedContent",
         target,
-        args.findText ? ` find "${args.findText}"` : "",
+        findText ? ` find "${findText}"` : "",
       );
     },
 
@@ -289,16 +305,22 @@ export function createWebCachedContentTool(contentCache: ContentCache) {
       if (isPartial) return renderPartialLine(theme, "Reading...");
       if (context.isError) return renderErrorLine(result, theme);
       const details = isWebCachedContentDetails(result.details) ? result.details : undefined;
-      let text = theme.fg("success", "✓ Content");
-      if (details?.matchCount !== undefined) {
-        text += theme.fg(
-          "muted",
-          `: ${details.matchCount} match${details.matchCount === 1 ? "" : "es"}`,
-        );
-      } else if (details) {
-        text += theme.fg("muted", `: ${details.returnedChars} of ${details.totalChars} chars`);
-      }
-      return new Text(text, 0, 0);
+      return responsiveText((width) => {
+        const base = renderStatusLine(theme, "success", "Content");
+        const parts: MetaPart[] = [];
+        if (details?.matchCount !== undefined) {
+          parts.push({
+            text: theme.fg("muted", formatCount(details.matchCount, "match", "matches")),
+            priority: 1,
+          });
+        } else if (details) {
+          parts.push({
+            text: theme.fg("muted", `${details.returnedChars} of ${details.totalChars} chars`),
+            priority: 1,
+          });
+        }
+        return fitMetaParts(base, parts, width);
+      });
     },
   });
 }
