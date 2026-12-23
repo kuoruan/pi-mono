@@ -7,6 +7,7 @@
 
 import { FetchError } from "#src/support/errors.ts";
 import { targetHeadersFor, isValidHeader, mergeHeaders } from "#src/support/headers.ts";
+import { cloneSearchFilters } from "#src/support/search-filters.ts";
 import { isHttpUrl, originOf } from "#src/support/url.ts";
 import { isRecord } from "#src/support/values.ts";
 
@@ -22,7 +23,7 @@ import type {
   ProviderRuntime,
   ProviderHeaders,
   SearchCallContext,
-  SearchOptions,
+  SearchFilters,
 } from "./types.ts";
 
 const NO_PROVIDER_OPTIONS: ProviderOptions = Object.freeze({});
@@ -79,17 +80,22 @@ function createFetchPage(binding: FetchPageBinding): FetchPage {
   };
 }
 
-export function createSearchCallContext(input: {
+interface ProviderCallInput {
   creds: ProviderCredentials;
   runtime: ProviderRuntime;
-  maxResults: number;
   signal?: AbortSignal;
-  options?: SearchOptions;
   optionsValues?: ProviderOptions;
-}): SearchCallContext {
-  const { creds, runtime, maxResults, signal, options, optionsValues } = input;
+}
+
+interface SearchCallContextInput extends ProviderCallInput {
+  maxResults: number;
+  filters?: SearchFilters;
+}
+
+export function createSearchCallContext(input: SearchCallContextInput): SearchCallContext {
+  const { creds, runtime, maxResults, signal, filters, optionsValues } = input;
   return {
-    ...options,
+    filters: cloneSearchFilters(filters),
     maxResults,
     signal,
     creds: resolveCredentials(creds),
@@ -98,13 +104,11 @@ export function createSearchCallContext(input: {
   };
 }
 
-export function createFetchCallContext(input: {
-  creds: ProviderCredentials;
-  runtime: ProviderRuntime;
+interface FetchCallContextInput extends ProviderCallInput {
   format: FetchFormat;
-  signal?: AbortSignal;
-  optionsValues?: ProviderOptions;
-}): FetchBatchCallContext {
+}
+
+export function createFetchCallContext(input: FetchCallContextInput): FetchBatchCallContext {
   const { creds, runtime, format, signal, optionsValues } = input;
   const resolved = resolveCredentials(creds);
   const fetchPage = createFetchPage({
@@ -123,12 +127,7 @@ export function createFetchCallContext(input: {
   };
 }
 
-export function createAnswerCallContext(input: {
-  creds: ProviderCredentials;
-  runtime: ProviderRuntime;
-  signal?: AbortSignal;
-  optionsValues?: ProviderOptions;
-}): AnswerCallContext {
+export function createAnswerCallContext(input: ProviderCallInput): AnswerCallContext {
   const { creds, runtime, signal, optionsValues } = input;
   return {
     creds: resolveCredentials(creds),

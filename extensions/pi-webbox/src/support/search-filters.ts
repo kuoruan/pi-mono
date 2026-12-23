@@ -1,4 +1,5 @@
-import type { SearchOptions } from "#src/catalog/types.ts";
+import type { SearchFilterKey, SearchFilterPolicy, SearchFilters } from "#src/catalog/types.ts";
+import { hasSearchFilterKeys, SEARCH_FILTER_KEYS } from "#src/catalog/types.ts";
 import { invalidRequestError } from "#src/support/errors.ts";
 
 /** Languages shared by providers that accept the common ISO 639-1 list. */
@@ -101,6 +102,8 @@ interface RegionRule {
 }
 
 export interface SearchFilterRule {
+  /** Extra supported keys not implied by a constraint below. */
+  supported?: readonly SearchFilterKey[];
   language?: LanguageRule;
   region?: RegionRule;
   maxIncludeDomains?: number;
@@ -109,23 +112,65 @@ export interface SearchFilterRule {
 }
 
 export interface SearchFilter {
-  assertOptions(options: SearchOptions): void;
+  /** Search operation filter policy derived from one declaration. */
+  filters: SearchFilterPolicy;
   language(language: string): string;
   region(region: string): string;
 }
 
-function assertDomainLimit(
-  providerName: string,
+/**
+ * Copies a request's normalized filter values so one provider cannot mutate
+ * another provider's copy.
+ *
+ * @param filters - The normalized filters to copy.
+ * @returns A fresh object with copied domain lists.
+ */
+export function cloneSearchFilters(filters: SearchFilters | undefined): SearchFilters {
+  if (!filters) return {};
+  return {
+    ...(filters.recency !== undefined ? { recency: filters.recency } : {}),
+    ...(filters.includeDomains !== undefined
+      ? { includeDomains: [...filters.includeDomains] }
+      : {}),
+    ...(filters.excludeDomains !== undefined
+      ? { excludeDomains: [...filters.excludeDomains] }
+      : {}),
+    ...(filters.language !== undefined ? { language: filters.language } : {}),
+    ...(filters.region !== undefined ? { region: filters.region } : {}),
+  };
+}
+
+function domainLimitReason(
   count: number,
   field: "include_domains" | "exclude_domains",
   max: number | undefined,
-): void {
-  if (max === undefined || count <= max) return;
+): string | undefined {
+  if (max === undefined || count <= max) return undefined;
   const limit = max === 1 ? "one" : String(max);
   const noun = max === 1 ? "entry" : "entries";
-  throw invalidRequestError(
-    `Provider "${providerName}" accepts at most ${limit} ${field} ${noun}.`,
-  );
+  return `accepts at most ${limit} ${field} ${noun}.`;
+}
+
+type ResolvedFilterValue = { value: string } | { reason: string };
+
+function resolveLanguage(rule: LanguageRule | undefined, language: string): ResolvedFilterValue {
+  if (!rule) return { value: language };
+  const aliased = rule.aliases?.[language];
+  if (aliased) return { value: aliased };
+  const value = rule.uppercase ? language.toUpperCase() : language;
+  if (rule.allowed && !rule.allowed.has(value.toLowerCase())) {
+    return { reason: `does not support language code "${language}".` };
+  }
+  return { value };
+}
+
+function resolveRegion(rule: RegionRule | undefined, region: string): ResolvedFilterValue {
+  if (!rule) return { value: region };
+  const value = rule.lowercase ? region.toLowerCase() : region;
+  if (rule.allowed && !rule.allowed.has(value)) {
+    return { reason: `does not support region code "${region}".` };
+  }
+  return { value };
 }
 
 /**
@@ -133,65 +178,73 @@ function assertDomainLimit(
  * Generic format checks stay in the tool layer.
  *
  * @param providerName - The provider id used in error messages.
- * @param rule - This provider's language, region and domain constraints.
+ * @param rule - This provider's supported keys and filter constraints.
  * @returns Mapping and preflight validation for the provider.
  */
-export function defineSearchFilter(
-  providerName: string,
-  rule: SearchFilterRule = {},
-): SearchFilter {
+export function defineSearchFilter(providerName: string, rule: SearchFilterRule): SearchFilter {
   const languageMapping = (language: string): string => {
-    const languageRule = rule.language;
-    if (!languageRule) return language;
-    const aliased = languageRule.aliases?.[language];
-    if (aliased) return aliased;
-    const value = languageRule.uppercase ? language.toUpperCase() : language;
-    if (languageRule.allowed && !languageRule.allowed.has(value.toLowerCase())) {
-      throw invalidRequestError(
-        `Provider "${providerName}" does not support language code "${language}".`,
-      );
+    const resolved = resolveLanguage(rule.language, language);
+    if ("reason" in resolved) {
+      throw invalidRequestError(`Provider "${providerName}" ${resolved.reason}`);
     }
-    return value;
+    return resolved.value;
   };
 
   const regionMapping = (region: string): string => {
-    const regionRule = rule.region;
-    if (!regionRule) return region;
-    const value = regionRule.lowercase ? region.toLowerCase() : region;
-    if (regionRule.allowed && !regionRule.allowed.has(value)) {
-      throw invalidRequestError(
-        `Provider "${providerName}" does not support region code "${region}".`,
-      );
+    const resolved = resolveRegion(rule.region, region);
+    if ("reason" in resolved) {
+      throw invalidRequestError(`Provider "${providerName}" ${resolved.reason}`);
     }
-    return value;
+    return resolved.value;
   };
 
+  const validate = (filters: SearchFilters): string | undefined => {
+    if (
+      rule.forbidIncludeWithExclude &&
+      filters.includeDomains?.length &&
+      filters.excludeDomains?.length
+    ) {
+      return "cannot use include_domains and exclude_domains together.";
+    }
+    const includeReason = domainLimitReason(
+      filters.includeDomains?.length ?? 0,
+      "include_domains",
+      rule.maxIncludeDomains,
+    );
+    if (includeReason) return includeReason;
+    const excludeReason = domainLimitReason(
+      filters.excludeDomains?.length ?? 0,
+      "exclude_domains",
+      rule.maxExcludeDomains,
+    );
+    if (excludeReason) return excludeReason;
+    if (filters.language) {
+      const resolved = resolveLanguage(rule.language, filters.language);
+      if ("reason" in resolved) return resolved.reason;
+    }
+    if (filters.region) {
+      const resolved = resolveRegion(rule.region, filters.region);
+      if ("reason" in resolved) return resolved.reason;
+    }
+    return undefined;
+  };
+
+  const supported = new Set<SearchFilterKey>(rule.supported ?? []);
+  if (rule.language) supported.add("language");
+  if (rule.region) supported.add("region");
+  if (rule.maxIncludeDomains !== undefined || rule.forbidIncludeWithExclude) {
+    supported.add("includeDomains");
+  }
+  if (rule.maxExcludeDomains !== undefined || rule.forbidIncludeWithExclude) {
+    supported.add("excludeDomains");
+  }
+  const ordered = SEARCH_FILTER_KEYS.filter((key) => supported.has(key));
+  if (!hasSearchFilterKeys(ordered)) {
+    throw new Error(`Provider "${providerName}" search filter declaration has no supported keys`);
+  }
+
   return {
-    assertOptions(options) {
-      if (
-        rule.forbidIncludeWithExclude &&
-        options.includeDomains?.length &&
-        options.excludeDomains?.length
-      ) {
-        throw invalidRequestError(
-          `Provider "${providerName}" cannot use include_domains and exclude_domains together.`,
-        );
-      }
-      assertDomainLimit(
-        providerName,
-        options.includeDomains?.length ?? 0,
-        "include_domains",
-        rule.maxIncludeDomains,
-      );
-      assertDomainLimit(
-        providerName,
-        options.excludeDomains?.length ?? 0,
-        "exclude_domains",
-        rule.maxExcludeDomains,
-      );
-      if (options.language) languageMapping(options.language);
-      if (options.region) regionMapping(options.region);
-    },
+    filters: { supported: ordered, validate },
     language: languageMapping,
     region: regionMapping,
   };

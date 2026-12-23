@@ -150,23 +150,22 @@ describe("readConfig — per-field schema salvage", () => {
   });
 });
 
-describe("readConfig — released-shape compatibility", () => {
+describe("readConfig — schema passthrough", () => {
   it("loads a minimal { provider, apiKeys } config unchanged", () => {
     writeRaw(JSON.stringify({ provider: "brave", apiKeys: { brave: "k" } }));
     expect(readConfig()).toEqual({ provider: "brave", apiKeys: { brave: "k" } });
   });
 
-  it("loads the legacy top-level apiKey field", () => {
-    writeRaw(JSON.stringify({ apiKey: "legacy" }));
-    expect(readConfig()).toMatchObject({ apiKey: "legacy" });
+  it("preserves an unknown top-level key", () => {
+    writeRaw(JSON.stringify({ otherField: "keep" }));
+    const cfg = readConfig() as ConfigWithUnknownKey;
+    expect(cfg).toEqual({ otherField: "keep" });
   });
 
-  it("preserves unknown top-level keys (otherField round-trip contract)", () => {
-    // The released /webbox migrate-legacy-apiKey test relies on this:
-    // unknown keys MUST NOT be stripped by the schema reader.
-    writeRaw(JSON.stringify({ apiKey: "k", otherField: "keep" }));
+  it("preserves unknown top-level keys alongside known fields", () => {
+    writeRaw(JSON.stringify({ provider: "brave", otherField: "keep" }));
     const cfg = readConfig() as ConfigWithUnknownKey;
-    expect(cfg.otherField).toBe("keep");
+    expect(cfg).toEqual({ provider: "brave", otherField: "keep" });
   });
 
   it("loads the guidance subtree with web_search + web_fetch", () => {

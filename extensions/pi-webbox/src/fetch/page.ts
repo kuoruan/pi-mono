@@ -17,6 +17,7 @@
 import type {
   FetchFormat,
   FetchResponse,
+  HeaderMap,
   PageFetcher,
   PageRequestOptions,
 } from "#src/catalog/types.ts";
@@ -74,7 +75,7 @@ const MAX_BODY_BYTES = 4 * 1024 * 1024;
 const BODY_TRUNCATION_NOTE = `[Body truncated at ${MAX_BODY_BYTES / (1024 * 1024)}MB while downloading]`;
 /** A stalled error body must not delay the HTTP error indefinitely. */
 const ERROR_BODY_TIMEOUT_MS = 1000;
-const REQUEST_HEADERS: Record<string, string> = {
+const REQUEST_HEADERS: HeaderMap = {
   "User-Agent": USER_AGENT,
   Accept: FETCH_ACCEPT_HEADER,
 };
@@ -211,6 +212,14 @@ async function readBodyBytesWithLimit(
   return out;
 }
 
+/**
+ * Reads a text body. Below the 4 MiB text cap, `maxDownloadSize` is a hard
+ * limit; at or above it, the body is truncated at 4 MiB instead.
+ *
+ * @param res - The response whose body to read.
+ * @param maxDownloadSize - The configured download limit.
+ * @returns The decoded text and whether it was truncated.
+ */
 async function readBodyWithLimit(res: Response, maxDownloadSize: number): Promise<ReadBodyResult> {
   if (!res.body) return { text: "", truncated: false };
   const reader = res.body.getReader();
@@ -248,6 +257,14 @@ async function readBodyWithLimit(res: Response, maxDownloadSize: number): Promis
   }
 }
 
+interface ExtractBodyAsTextParams {
+  res: Response;
+  kind: ContentKind;
+  format: FetchFormat;
+  url: string;
+  maxDownloadSize: number;
+}
+
 /**
  * Turns a response body into the text the tool reports, and the page title when
  * the body was HTML.
@@ -258,15 +275,9 @@ async function readBodyWithLimit(res: Response, maxDownloadSize: number): Promis
  *
  * @param params - The response, its classified content kind, the requested
  *   format, source URL and configured download limit.
- * @returns The text and whether the size cap truncated it.
+ * @returns The text, with any truncation note, and the HTML title when present.
  */
-async function extractBodyAsText(params: {
-  res: Response;
-  kind: ContentKind;
-  format: FetchFormat;
-  url: string;
-  maxDownloadSize: number;
-}): Promise<ExtractedBody> {
+async function extractBodyAsText(params: ExtractBodyAsTextParams): Promise<ExtractedBody> {
   const { res, kind, format, url, maxDownloadSize } = params;
   const { text: body, truncated } = await readBodyWithLimit(res, maxDownloadSize);
   // The note leads, not trails: callers truncate the head of this text, so a
@@ -291,7 +302,10 @@ export interface PageNetworkPorts {
    * resolves the name and pinning the socket would no longer mean anything.
    */
   proxy?: ProxySetting;
-  /** Maximum bytes one download may read. Defaults to 20 MiB. */
+  /**
+   * Maximum bytes one download may read. Defaults to 20 MiB. Text bodies are
+   * truncated at 4 MiB; a lower limit rejects text bodies instead.
+   */
   maxDownloadSize?: number;
 }
 
@@ -330,12 +344,19 @@ async function resolveHopTarget(current: string, ports: PageNetworkPorts): Promi
   return { url: checked.url, addresses: checked.addresses, proxy: undefined };
 }
 
-async function requestHop(params: {
+interface RequestHopParams {
   ports: PageNetworkPorts;
   target: HopTarget;
   options: PageRequestOptions | undefined;
   signal: AbortSignal | undefined;
-}): Promise<TransportResponse> {
+}
+
+interface FetchHop {
+  hop: TransportResponse;
+  finalUrl: string;
+}
+
+async function requestHop(params: RequestHopParams): Promise<TransportResponse> {
   const { ports, target, options, signal } = params;
   // Configured headers are resolved per hop: a redirect can only receive
   // what was configured for the host it lands on.
@@ -491,7 +512,7 @@ export function createPageFetcher(ports: PageNetworkPorts): PageFetcher {
   async function fetchFollowingRedirects(
     url: string,
     options: PageRequestOptions | undefined,
-  ): Promise<{ hop: TransportResponse; finalUrl: string }> {
+  ): Promise<FetchHop> {
     const { signal } = options ?? {};
     let current = url;
     // Each hop is validated *before* its request goes out, and the transport
@@ -531,7 +552,7 @@ export function createPageFetcher(ports: PageNetworkPorts): PageFetcher {
   async function fetchUrlOrThrow(
     url: string,
     options: PageRequestOptions | undefined,
-  ): Promise<{ hop: TransportResponse; finalUrl: string }> {
+  ): Promise<FetchHop> {
     const result = await fetchFollowingRedirects(url, options);
     if (!result.hop.response.ok) {
       const { status, statusText } = result.hop.response;

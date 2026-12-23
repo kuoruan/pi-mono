@@ -9,7 +9,7 @@
  * not silent either. Values never appear in a message.
  */
 
-import type { ProviderHeaders } from "#src/catalog/types.ts";
+import type { HeaderMap, ProviderHeaders } from "#src/catalog/types.ts";
 import { WILDCARD_ORIGIN } from "#src/constants.ts";
 import { isValidHeader } from "#src/support/headers.ts";
 import { isHttpScheme, parseUrl } from "#src/support/url.ts";
@@ -84,7 +84,7 @@ export function hasConfiguredHeaders(headers: ProviderHeaders): boolean {
  * @param values - One configured header map.
  * @returns The usable entries and how many were dropped.
  */
-function splitEntries(values: Readonly<Record<string, string>> | undefined): HeaderEntries {
+function splitEntries(values: HeaderMap | undefined): HeaderEntries {
   const seen = new Set<string>();
   const kept: Array<[string, string]> = [];
   let invalid = 0;

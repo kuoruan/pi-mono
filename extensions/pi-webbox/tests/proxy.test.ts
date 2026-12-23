@@ -116,6 +116,19 @@ describe("noProxyMatch", () => {
     process.env.no_proxy = "example.com";
     expect(noProxyMatch(new URL("https://example.com/x"))).toBe(true);
   });
+
+  it("falls through a blank upper-case name to the lower-case one", () => {
+    process.env.NO_PROXY = "   ";
+    process.env.no_proxy = "example.com";
+    expect(noProxyMatch(new URL("https://example.com/x"))).toBe(true);
+  });
+
+  it("lets a non-blank upper-case name outrank the lower-case one", () => {
+    process.env.NO_PROXY = "only.test";
+    process.env.no_proxy = "example.com";
+    expect(noProxyMatch(new URL("https://example.com/x"))).toBe(false);
+    expect(noProxyMatch(new URL("https://only.test/x"))).toBe(true);
+  });
 });
 
 describe("routeFor", () => {
@@ -141,6 +154,15 @@ describe("routeFor", () => {
 
   it("goes direct in env mode when no variable applies", () => {
     expect(routeFor({ kind: "env" }, new URL("https://example.com/x"))).toEqual({ kind: "direct" });
+  });
+
+  it("falls through a blank upper-case proxy variable to the lower-case one", () => {
+    process.env.HTTPS_PROXY = "";
+    process.env.https_proxy = PROXY;
+    expect(routeFor({ kind: "env" }, new URL("https://example.com/x"))).toEqual({
+      kind: "proxy",
+      url: PROXY,
+    });
   });
 
   it("lets NO_PROXY exempt a request in either proxying mode", () => {

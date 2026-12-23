@@ -4,6 +4,7 @@ import type {
   FetchResponse,
   ProviderDefinition,
   SearchCallContext,
+  SearchFilters,
   SearchResponse,
 } from "#src/catalog/types.ts";
 import { providerApiKey, providerRequest, toSearchResults } from "#src/providers/vendor.ts";
@@ -14,7 +15,7 @@ const EXA_CONTENTS_API_URL = "https://api.exa.ai/contents";
 const EXA_API_KEY_ENV_VAR = "EXA_API_KEY";
 const EXA_PROVIDER_NAME = "exa";
 const EXA_PROVIDER_LABEL = "Exa";
-const EXA_RECENCY_MS: Record<NonNullable<SearchCallContext["recency"]>, number> = {
+const EXA_RECENCY_MS: Record<NonNullable<SearchFilters["recency"]>, number> = {
   day: 24 * 60 * 60 * 1000,
   week: 7 * 24 * 60 * 60 * 1000,
   month: 30 * 24 * 60 * 60 * 1000,
@@ -47,13 +48,12 @@ export const EXA_PROVIDER_META = {
   connection: { apiKey: { required: true, env: [EXA_API_KEY_ENV_VAR] } },
   headers: { api: true },
   search: {
-    features: {
-      recency: true,
-      includeDomains: true,
-      excludeDomains: true,
+    filters: {
+      supported: ["recency", "includeDomains", "excludeDomains"],
     },
     async run(query: string, context: SearchCallContext): Promise<SearchResponse> {
-      const { maxResults, signal, recency, includeDomains, excludeDomains } = context;
+      const { maxResults, signal, filters } = context;
+      const { recency, includeDomains, excludeDomains } = filters;
       const apiKey = providerApiKey(context);
       const request = providerRequest(context);
       const startPublishedDate = recency
@@ -78,7 +78,12 @@ export const EXA_PROVIDER_META = {
         signal,
       });
 
-      const raw = await readApiJson<ExaRawResponse>(res, EXA_PROVIDER_LABEL, "Search");
+      const raw = await readApiJson<ExaRawResponse>(
+        res,
+        EXA_PROVIDER_LABEL,
+        "Search",
+        context.signal,
+      );
       return {
         results: toSearchResults(raw.results, (r) => ({
           title: r.title,
@@ -110,7 +115,12 @@ export const EXA_PROVIDER_META = {
         signal,
       });
 
-      const data = await readApiJson<ExaRawResponse>(res, EXA_PROVIDER_LABEL, "Fetch");
+      const data = await readApiJson<ExaRawResponse>(
+        res,
+        EXA_PROVIDER_LABEL,
+        "Fetch",
+        context.signal,
+      );
       const result = data.results?.[0];
 
       if (!result?.text) {

@@ -22,6 +22,7 @@ import {
   type FetchBatchContext,
   type FetchBinary,
   type FetchCallContext,
+  type FetchContext,
   type FetchFormat,
   type FetchItemOutcome,
   type FetchOperation,
@@ -44,7 +45,9 @@ import {
   type SearchCallContext,
   type SearchContext,
   type SearchOperation,
-  type SearchOptions,
+  type SearchFilterKey,
+  type SearchFilterPolicy,
+  type SearchFilters,
   type SearchResponse,
   type SearchResult,
   type SingleUrlFetchOperation,
@@ -78,7 +81,12 @@ describe("the package's public surface", () => {
     };
     const providerOptions: ProviderOptions = { model: "local-model" };
     const format: FetchFormat = "markdown";
-    const searchOptions: SearchOptions = { recency: "week", includeDomains: ["example.com"] };
+    const searchFilters: SearchFilters = { recency: "week", includeDomains: ["example.com"] };
+    const filterKey: SearchFilterKey = "recency";
+    const filterPolicy: SearchFilterPolicy = {
+      supported: ["recency", "includeDomains"],
+      validate: (filters) => (filters.region === "XX" ? "does not support XX" : undefined),
+    };
     const headerUsage: ProviderHeaderUsage = { api: true };
     const binary: FetchBinary = { bytes: new Uint8Array(), extension: ".bin" };
     const proxy: ProxySetting = { kind: "direct" };
@@ -87,8 +95,9 @@ describe("the package's public surface", () => {
     const fetchResponse: FetchResponse = { text: "body", contentType: "text/plain", binary };
     const runtime: ProviderRuntime = { proxy };
 
-    const baseSearch: SearchContext = { ...searchOptions, maxResults: 3 };
+    const baseSearch: SearchContext = { filters: searchFilters, maxResults: 3 };
     const baseFetch: FetchBatchContext = { format, signal: new AbortController().signal };
+    const baseFetchContext: FetchContext = baseFetch;
     const searchContext: SearchCallContext = {
       ...baseSearch,
       creds: credentials,
@@ -188,8 +197,11 @@ describe("the package's public surface", () => {
     expect(provider.options).toEqual({ model: optionDeclaration });
     expect(answerContext.options).toBe(providerOptions);
     expect(requestOptions.signal).toBe(baseFetch.signal);
+    expect(baseFetchContext.signal).toBe(baseFetch.signal);
     expect(fetcher.fetch).toEqual(expect.any(Function));
-    expect(searchOptions.recency).toBe("week");
+    expect(searchFilters.recency).toBe("week");
+    expect(filterKey).toBe("recency");
+    expect(filterPolicy.supported).toEqual(["recency", "includeDomains"]);
     expect(headerUsage.api).toBe(true);
     expect(binary.extension).toBe(".bin");
     expect(proxy.kind).toBe("direct");

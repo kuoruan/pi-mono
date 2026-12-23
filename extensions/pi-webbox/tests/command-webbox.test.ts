@@ -1308,7 +1308,9 @@ describe("/webbox command — user modules", () => {
     const saved = readConfig();
     expect(saved.baseUrls).toBeUndefined();
     expect(saved.otherField).toBe("existing");
-    expect(notifyMessages(ctx).some(([, level]) => level === "error")).toBe(true);
+    const notices = notifyMessages(ctx);
+    expect(notices.some(([, level]) => level === "error")).toBe(true);
+    expect(notices.some(([msg]) => msg === "Web tools config unchanged")).toBe(false);
   });
 
   it("saves a valid URL and reports the module as configured", async () => {

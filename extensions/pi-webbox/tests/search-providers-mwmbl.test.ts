@@ -39,7 +39,7 @@ describe("MWMBL_PROVIDER_META", () => {
       baseUrl: { required: true, env: ["MWMBL_URL"], default: MWMBL_DEFAULT_URL },
     });
     expect(MWMBL_PROVIDER_META.headers).toEqual({ api: true });
-    expect("features" in MWMBL_PROVIDER_META.search).toBe(false);
+    expect("filters" in MWMBL_PROVIDER_META.search).toBe(false);
     expect("fetch" in MWMBL_PROVIDER_META).toBe(false);
   });
 });

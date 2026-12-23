@@ -108,7 +108,12 @@ export const GROK_PROVIDER_META = {
         signal: context.signal,
       });
 
-      const raw = await readApiJson<GrokResponse>(res, GROK_PROVIDER_LABEL, "Answer");
+      const raw = await readApiJson<GrokResponse>(
+        res,
+        GROK_PROVIDER_LABEL,
+        "Answer",
+        context.signal,
+      );
       return readGrokAnswer(raw);
     },
   },

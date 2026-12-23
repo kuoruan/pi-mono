@@ -2,7 +2,7 @@
  * The config file's schema: what a valid config is.
  *
  * Every field is optional and unknown keys pass through
- * (`additionalProperties: true`) so a config carrying legacy or unrelated keys
+ * (`additionalProperties: true`) so a config carrying unknown or unrelated keys
  * keeps working — the `/webbox` save path rewrites the file and must not drop
  * what it does not understand. Repairing a config that fails this check is
  * `salvage.ts`.

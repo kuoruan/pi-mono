@@ -130,8 +130,8 @@ describe("executeFetch — chunks and ordering", () => {
     );
     const store = vi.fn<FetchCache["store"]>(async () => ({ contentId: "new-id" }));
     const cache = cacheOf({
-      lookup: async (_provider, url) =>
-        url === "https://cached.test/page" ? cached("from cache") : undefined,
+      lookup: async (key) =>
+        key.url === "https://cached.test/page" ? cached("from cache") : undefined,
       store,
     });
     const chain = candidate("first", 4, runMany);
@@ -410,7 +410,7 @@ describe("executeFetch — fallback and chunk failures", () => {
   it("runs the quality hook on cache hits and falls back when the hit is too short", async () => {
     const urls = ["https://cache.test/page"];
     const cache = cacheOf({
-      lookup: async (provider) => (provider === "http" ? cached("<p>x</p>") : undefined),
+      lookup: async (key) => (key.provider === "http" ? cached("<p>x</p>") : undefined),
     });
     const primary = candidate(
       "http",

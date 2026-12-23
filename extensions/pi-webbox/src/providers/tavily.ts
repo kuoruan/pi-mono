@@ -50,13 +50,12 @@ export const TAVILY_PROVIDER_META = {
   connection: { apiKey: { required: true, env: [TAVILY_API_KEY_ENV_VAR] } },
   headers: { api: true },
   search: {
-    features: {
-      recency: true,
-      includeDomains: true,
-      excludeDomains: true,
+    filters: {
+      supported: ["recency", "includeDomains", "excludeDomains"],
     },
     async run(query: string, context: SearchCallContext): Promise<SearchResponse> {
-      const { maxResults, signal, recency, includeDomains, excludeDomains } = context;
+      const { maxResults, signal, filters } = context;
+      const { recency, includeDomains, excludeDomains } = filters;
       const apiKey = providerApiKey(context);
       const request = providerRequest(context);
       const res = await request(TAVILY_API_URL, {
@@ -73,7 +72,12 @@ export const TAVILY_PROVIDER_META = {
         signal,
       });
 
-      const raw = await readApiJson<TavilyRawResponse>(res, TAVILY_PROVIDER_LABEL, "Search");
+      const raw = await readApiJson<TavilyRawResponse>(
+        res,
+        TAVILY_PROVIDER_LABEL,
+        "Search",
+        context.signal,
+      );
       return {
         results: toSearchResults(raw.results, (r) => ({
           title: r.title,
@@ -120,7 +124,12 @@ export const TAVILY_PROVIDER_META = {
           signal: context.signal,
         });
 
-        const data = await readApiJson<TavilyExtractResponse>(res, TAVILY_PROVIDER_LABEL, "Fetch");
+        const data = await readApiJson<TavilyExtractResponse>(
+          res,
+          TAVILY_PROVIDER_LABEL,
+          "Fetch",
+          context.signal,
+        );
         const successes = new Map<string, TavilyExtractResult[]>();
         const failures = new Map<string, TavilyFailedResult[]>();
         for (const row of asRows(data.results)) {

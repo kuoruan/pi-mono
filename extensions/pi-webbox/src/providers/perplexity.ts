@@ -26,16 +26,12 @@ export const PERPLEXITY_PROVIDER_META = {
   connection: { apiKey: { required: true, env: [PERPLEXITY_API_KEY_ENV_VAR] } },
   headers: { api: true },
   search: {
-    features: {
-      recency: true,
-      includeDomains: true,
-      excludeDomains: true,
-      language: true,
-      region: true,
+    filters: {
+      supported: ["recency", "includeDomains", "excludeDomains", "language", "region"],
     },
     async run(query: string, context: SearchCallContext): Promise<SearchResponse> {
-      const { maxResults, signal, recency, includeDomains, excludeDomains, language, region } =
-        context;
+      const { maxResults, signal, filters } = context;
+      const { recency, includeDomains, excludeDomains, language, region } = filters;
       const apiKey = providerApiKey(context);
       const request = providerRequest(context);
       const domainFilter = [
@@ -63,6 +59,7 @@ export const PERPLEXITY_PROVIDER_META = {
         res,
         PERPLEXITY_PROVIDER_LABEL,
         "Search",
+        context.signal,
       );
       return {
         results: toSearchResults(raw.results, (r) => ({

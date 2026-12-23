@@ -13,7 +13,9 @@ import {
   capErrorBody,
   createVendorRequest,
   parseJsonBody,
+  readApiJson,
   readErrorText,
+  readResponseText,
 } from "#src/support/http.ts";
 
 const LABEL = "Acme";
@@ -82,6 +84,109 @@ describe("readErrorText", () => {
   });
 });
 
+describe("abort handling for body reads", () => {
+  it("rejects readResponseText when already aborted", async () => {
+    const controller = new AbortController();
+    controller.abort();
+    const res = new Response(new ReadableStream({ start() {} }), { status: 200 });
+
+    await expect(readResponseText(res, LABEL, KIND, controller.signal)).rejects.toMatchObject({
+      name: "AbortError",
+    });
+  });
+
+  it("rejects readResponseText instead of returning a partial body on abort", async () => {
+    const controller = new AbortController();
+    let cancelled = false;
+    const res = new Response(
+      new ReadableStream({
+        start(stream) {
+          stream.enqueue(new TextEncoder().encode('{"partial":'));
+        },
+        cancel() {
+          cancelled = true;
+        },
+      }),
+      { status: 200 },
+    );
+
+    const pending = readResponseText(res, LABEL, KIND, controller.signal);
+    controller.abort();
+
+    await expect(pending).rejects.toMatchObject({ name: "AbortError" });
+    expect(cancelled).toBe(true);
+  });
+
+  it("rejects apiError on abort instead of reporting the HTTP status", async () => {
+    const controller = new AbortController();
+    controller.abort();
+    const res = new Response("upstream failed", { status: 500 });
+
+    await expect(apiError(LABEL, KIND, res, { signal: controller.signal })).rejects.toMatchObject({
+      name: "AbortError",
+    });
+  });
+
+  it("rejects apiError when abort lands while reading the error body", async () => {
+    const controller = new AbortController();
+    let cancelled = false;
+    const res = new Response(
+      new ReadableStream({
+        start(stream) {
+          stream.enqueue(new TextEncoder().encode("upstream failed"));
+        },
+        cancel() {
+          cancelled = true;
+        },
+      }),
+      { status: 500 },
+    );
+
+    const pending = apiError(LABEL, KIND, res, { signal: controller.signal });
+    controller.abort();
+
+    await expect(pending).rejects.toMatchObject({ name: "AbortError" });
+    expect(cancelled).toBe(true);
+  });
+
+  it("rejects readApiJson on abort instead of parsing the success body", async () => {
+    const controller = new AbortController();
+    controller.abort();
+    const res = new Response('{"ok":true}', { status: 200 });
+
+    await expect(readApiJson(res, LABEL, KIND, controller.signal)).rejects.toMatchObject({
+      name: "AbortError",
+    });
+  });
+
+  it("rejects readApiJson when abort lands mid-body instead of returning partial JSON", async () => {
+    const controller = new AbortController();
+    const res = new Response(
+      new ReadableStream({
+        start(stream) {
+          stream.enqueue(new TextEncoder().encode('{"ok":true}'));
+        },
+      }),
+      { status: 200 },
+    );
+
+    const pending = readApiJson(res, LABEL, KIND, controller.signal);
+    controller.abort();
+
+    await expect(pending).rejects.toMatchObject({ name: "AbortError" });
+  });
+
+  it("rejects readApiJson on abort before reporting a non-2xx status", async () => {
+    const controller = new AbortController();
+    controller.abort();
+    const res = new Response("upstream failed", { status: 500 });
+
+    await expect(readApiJson(res, LABEL, KIND, controller.signal)).rejects.toMatchObject({
+      name: "AbortError",
+    });
+  });
+});
+
 describe("parseJsonBody", () => {
   it("names the provider, the operation and the status when the body is not JSON", async () => {
     const res = new Response("<html>blocked by proxy</html>", {
@@ -140,6 +245,11 @@ describe("parseJsonBody", () => {
       category: "provider-error",
       status: 200,
     });
+  });
+
+  it("returns null for an answer response body", async () => {
+    const res = new Response("null", { status: 200 });
+    await expect(parseJsonBody<Record<string, unknown>>(res, LABEL, "Answer")).resolves.toBeNull();
   });
 });
 

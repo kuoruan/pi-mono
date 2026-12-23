@@ -39,20 +39,20 @@ The default export is the provider; a CommonJS `module.exports = { … }` counts
 
 ## The contract
 
-| Field        | Required | Meaning                                                                                                                           |
-| ------------ | -------- | --------------------------------------------------------------------------------------------------------------------------------- |
-| `name`       | yes      | The name config and the `provider` parameter refer to                                                                             |
-| `label`      | yes      | Display name used in the picker, saved messages, progress text and answer notices                                                 |
-| `connection` | no       | What this provider needs, and where it may come from — see below                                                                  |
-| `headers`    | no       | Which configured header halves this provider reads — `{ api?, target? }`                                                          |
-| `options`    | no       | String options this provider declares, each with optional `env` variables and a `default` — see below                             |
-| `search`     | any op   | `{ features?, validateOptions?, run(query, context) }` returning `{ results: [{ title, url, snippet }] }`                         |
-| `fetch`      | any op   | `{ run(url, format, context) }` or `{ maxBatch, runMany(urls, context) }`, each returning one URL-keyed outcome per requested URL |
-| `answer`     | any op   | `{ run(query, context) }` returning `{ answer, citations: [{ url, title? }] }`                                                    |
+| Field        | Required | Meaning                                                                                                                                                             |
+| ------------ | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `name`       | yes      | The name config and the `provider` parameter refer to                                                                                                               |
+| `label`      | yes      | Display name used in the picker, saved messages, progress text and answer notices                                                                                   |
+| `connection` | no       | What this provider needs, and where it may come from — see below                                                                                                    |
+| `headers`    | no       | Which configured header halves this provider reads — `{ api?, target? }`                                                                                            |
+| `options`    | no       | String options this provider declares, each with optional `env` variables and a `default` — see below                                                               |
+| `search`     | any op   | `{ filters?: { supported, validate? }, run(query, context) }` returning `{ results: [{ title, url, snippet }] }`                                                    |
+| `fetch`      | any op   | `{ run(url, format, context) }` returning a `FetchResponse`, or `{ maxBatch, runMany(urls, context) }` returning one URL-keyed `FetchItemOutcome` per requested URL |
+| `answer`     | any op   | `{ run(query, context) }` returning `{ answer, citations: [{ url, title? }] }`                                                                                      |
 
 A module that declares no operation is rejected. Which slots your module can fill follows from which operations it declares: a `search` operation is offered for the search slot, a `fetch` operation for the fetch slot, an `answer` operation for the answer slot, and declaring several makes it a candidate for each.
 
-The operations are plain declarations, not methods. The loader reads and snapshots each operation's fields once at load — `run`, `features`, `validateOptions`, `runMany`, `maxBatch` and `quality` as applicable — and binds its functions to the exported provider as `this`, so a plain object can read its own fields and a class instance's private fields and prototype methods work as written. The old flat forms (`search(query, ctx)`, `fetch(url, format, ctx)`, `answer(query, ctx)`), the old `{ maxBatch, run }` fetch declaration, the old `fetch` / `fetchMany` method names, and the removed `defineSearchOperation` / `defineFetchOperation` / `defineAnswerOperation` helpers are not accepted; rename `fetch` to `run` and `fetchMany` to `runMany`, and remove the helper imports.
+The operations are plain declarations, not methods. The loader reads and snapshots each operation's fields once at load — `run`, `filters`, `runMany`, `maxBatch` and `quality` as applicable — and binds its functions to the exported provider as `this`, so a plain object can read its own fields and a class instance's private fields and prototype methods work as written.
 
 Each call receives `creds` (`{ apiKey?, baseUrl?, headers? }`), `runtime` (the load's page fetcher and proxy setting), and `options` (the declared string options resolved for this provider). `creds` is resolved for the capability being built: a call prepares your adapter once, for one tool, so `baseUrl` is that tool's endpoint even when you declared a separate one for the other. `apiKey`, `baseUrl` and `options` resolve through the same environment, config and default rules the built-in providers use. Your module never reads the config file or the environment itself — that is how `/webbox status` and the tools stay in agreement.
 
@@ -117,31 +117,33 @@ Only declared options are resolved and placed in `context.options`; an unresolve
 
 ### Search operations and filters
 
-`web_search` passes `recency` (`"day"`, `"week"`, `"month"` or `"year"`), `includeDomains`, `excludeDomains`, `language` (two-letter ISO 639-1 code preference) and `region` (two-letter ISO 3166-1 alpha-2 code) in the search context only when the model supplied them. Declare the filters your search operation natively implements; an undeclared filter is rejected before `run` executes instead of being silently ignored:
+`web_search` passes `recency` (`"day"`, `"week"`, `"month"` or `"year"`), `includeDomains`, `excludeDomains`, `language` (two-letter ISO 639-1 code preference) and `region` (two-letter ISO 3166-1 alpha-2 code) in `context.filters` only when the model supplied them; otherwise `context.filters` is `{}`. The context's filter values are a fresh copy for each provider call, so mutating them does not affect other providers in a chain. Declare the filters your search operation natively implements and enforce vendor-specific constraints before any request is sent:
 
 ```ts
 export default {
   name: "my-search",
   label: "My Search",
   search: {
-    features: {
-      recency: true,
-      includeDomains: true,
-      excludeDomains: true,
-      language: true,
-      region: true,
+    filters: {
+      supported: ["recency", "includeDomains", "excludeDomains", "language", "region"],
+      validate(filters) {
+        if (filters.includeDomains?.length && filters.excludeDomains?.length) {
+          return "cannot use include_domains and exclude_domains together.";
+        }
+        return undefined;
+      },
     },
-    validateOptions(options) {
-      // Reject vendor-specific combinations before any request is sent.
-    },
-    async run(query, { recency, includeDomains, excludeDomains, language, region, signal }) {
+    async run(query, { filters, signal }) {
+      const { recency, includeDomains, excludeDomains, language, region } = filters;
       // map only the filters you declared to your API's native parameters
     },
   },
 };
 ```
 
-Each declared field must be a boolean. Omit `features` if your provider supports no filters. Built-in providers follow the same declaration rule.
+`filters.supported` is a non-empty array of distinct filter keys from `recency`, `includeDomains`, `excludeDomains`, `language` and `region`. An undeclared filter is rejected before `run` executes with `Provider "<name>" does not support <field> filtering.` instead of being silently ignored. Omit `filters` if your provider supports none.
+
+`filters.validate(filters)` runs synchronously during preflight with a fresh copy after the generic support check. Return `undefined` to allow the request, or a string reason to reject it as an invalid request before any request is sent; the host prefixes the reason with `Provider "<name>" `. A return value other than a string or `undefined`, a thrown error, or an asynchronous result is a contract error. `this` is bound to the exported provider, and the policy's `supported` keys are snapshotted at load. Built-in providers follow the same declaration rule.
 
 The search result is checked when `run` resolves, before it reaches the tool, but only the first `max_results` rows are validated and returned; malformed rows beyond that limit are ignored. The retained prefix must be `{ results: [...] }` with an array of `{ title, url, snippet }` strings. An empty array is a valid answer — it becomes "No results found". Anything else in the retained prefix (a missing `results`, `null`, a wrong type) is a contract error naming your provider and the offending field; the payload is never echoed back. A rejected request is an execution failure and is reported as one — the module's own error message is what surfaces.
 
@@ -258,7 +260,7 @@ A binary response arrives as `FetchResponse.binary` with an empty `text`; return
 
 Cancellation is always this call's `signal`, so a delegation cannot outlive the tool call. Each hop receives only the `target` headers configured for the origin it lands on; the `api` set is never sent, so delegating does not carry your credential to a page. Headers you pass apply only to the page you asked for and, like the configured `target` set, do not follow a redirect to another origin.
 
-A header name or value that cannot be sent throws `fetchPage: unusable request header "<name>"` instead of being dropped. The legacy `fetchPage()` and `fetchPage("markdown")` forms are rejected with a `TypeError` rather than silently losing the target or format; pass a valid URL and, when needed, an options object. Do not replace it with a bare `fetch(url)` when you want the page itself: that bypasses the guard built for these URLs and skips conversion.
+A header name or value that cannot be sent throws `fetchPage: unusable request header "<name>"` instead of being dropped. Pass a valid URL and, when needed, an options object; an invalid URL or non-object options throws a `TypeError`. Do not replace it with a bare `fetch(url)` when you want the page itself: that bypasses the guard built for these URLs and skips conversion.
 
 ### Answer operations
 
@@ -280,7 +282,7 @@ That is deliberate. A replacement would attach the built-in's credentials and se
 - The directory is scanned once, at extension load. `.ts`, `.mts`, `.js` and `.mjs` are imported; `*.d.ts`, dotfiles, `_`-prefixed files and `node_modules` are not. Files load in filename order.
 - Modules are TypeScript compiled at load by `jiti`, the same loader Pi uses for its own extensions, with the module cache off so an edited provider is re-read on the next load.
 - Editing a provider takes effect at the next start; a module you delete stops being registered then too.
-- A module that fails to import, does not export an object, is missing `name` or `label`, declares no operation, has an invalid operation (missing `run` or `runMany`, invalid `maxBatch`, non-object `features`, non-function `validateOptions` or `quality`, invalid `options` declaration, legacy flat method, old `fetch` / `fetchMany` method names, or old `{ maxBatch, run }` fetch declaration), or reuses a name that is already taken is **skipped** and recorded. `/webbox status` lists it with the reason; the tools keep working with everything else.
+- A module that fails to import, does not export an object, is missing `name` or `label`, declares no operation, has an invalid operation (missing `run` or `runMany`, invalid `maxBatch`, invalid `filters` policy such as an empty/duplicate/unknown `supported` key or non-function `validate`, non-function `quality`, invalid `options` declaration), or reuses a name that is already taken is **skipped** and recorded. `/webbox status` lists it with the reason; the tools keep working with everything else.
 
 ```
 Skipped provider modules:

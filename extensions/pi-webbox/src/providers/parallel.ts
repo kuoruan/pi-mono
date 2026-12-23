@@ -17,6 +17,7 @@ const PARALLEL_PROVIDER_NAME = "parallel";
 const PARALLEL_PROVIDER_LABEL = "Parallel";
 
 const parallelFilter = defineSearchFilter(PARALLEL_PROVIDER_NAME, {
+  supported: ["recency", "includeDomains", "excludeDomains"],
   region: {
     lowercase: true,
     allowed: new Set([...SHARED_LOCATIONS, "gr"]),
@@ -62,15 +63,10 @@ export const PARALLEL_PROVIDER_META = {
   connection: { apiKey: { required: true, env: [PARALLEL_API_KEY_ENV_VAR] } },
   headers: { api: true },
   search: {
-    features: {
-      recency: true,
-      includeDomains: true,
-      excludeDomains: true,
-      region: true,
-    },
-    validateOptions: (options) => parallelFilter.assertOptions(options),
+    filters: parallelFilter.filters,
     async run(query: string, context: SearchCallContext): Promise<SearchResponse> {
-      const { maxResults, signal, recency, includeDomains, excludeDomains, region } = context;
+      const { maxResults, signal, filters } = context;
+      const { recency, includeDomains, excludeDomains, region } = filters;
       const apiKey = providerApiKey(context);
       const request = providerRequest(context);
       const sourcePolicy = {
@@ -94,7 +90,12 @@ export const PARALLEL_PROVIDER_META = {
         signal,
       });
 
-      const raw = await readApiJson<ParallelSearchResponse>(res, PARALLEL_PROVIDER_LABEL, "Search");
+      const raw = await readApiJson<ParallelSearchResponse>(
+        res,
+        PARALLEL_PROVIDER_LABEL,
+        "Search",
+        context.signal,
+      );
       // Each row carries a list of excerpts rather than one snippet, so they are
       // joined in reading order.
       return {
@@ -136,7 +137,12 @@ export const PARALLEL_PROVIDER_META = {
         signal: context.signal,
       });
 
-      const raw = await readApiJson<ParallelExtractResponse>(res, PARALLEL_PROVIDER_LABEL, "Fetch");
+      const raw = await readApiJson<ParallelExtractResponse>(
+        res,
+        PARALLEL_PROVIDER_LABEL,
+        "Fetch",
+        context.signal,
+      );
       const page = asRows(raw.results)[0];
       const content = page?.full_content;
       if (!content) {

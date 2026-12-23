@@ -130,9 +130,9 @@ describe("web_search filters", () => {
         name: "localized",
         label: "Localized",
         search: {
-          features: { language: true, region: true },
+          filters: { supported: ["language", "region"] },
           async run(query, context) {
-            return { results: [{ title: query, url: "https://example.com/", snippet: context.language + ":" + context.region }] };
+            return { results: [{ title: query, url: "https://example.com/", snippet: context.filters.language + ":" + context.filters.region }] };
           },
         },
       };`,
@@ -184,10 +184,10 @@ describe("web_search batch queries", () => {
         name: "flaky",
         label: "Flaky",
         search: {
-          features: { recency: true, includeDomains: true },
+          filters: { supported: ["recency", "includeDomains"] },
           async run(query, context) {
             if (query === "bad") throw new Error("boom");
-            return { results: [{ title: query, url: "https://example.com/" + query, snippet: context.recency ?? "" }] };
+            return { results: [{ title: query, url: "https://example.com/" + query, snippet: context.filters.recency ?? "" }] };
           },
         },
       };`,
@@ -376,5 +376,153 @@ describe("web_search batch queries", () => {
       backend: "duckduckgo",
       resultCount: 0,
     });
+  });
+});
+
+describe("web_search filter policies", () => {
+  it("runs a custom provider's validate policy before the provider and passes a copy", async () => {
+    mkdirSync(MODULES_DIR, { recursive: true });
+    writeFileSync(
+      join(MODULES_DIR, "gated.js"),
+      `let runs = 0;
+      export default {
+        name: "gated",
+        label: "Gated",
+        search: {
+          filters: {
+            supported: ["region", "includeDomains"],
+            validate(filters) {
+              if (filters.region?.toLowerCase() === "xx") return 'does not support region code "xx".';
+              filters.includeDomains?.push("mutated.example");
+              return undefined;
+            },
+          },
+          async run(query, context) {
+            runs += 1;
+            return { results: [{ title: query, url: "https://example.com/", snippet: context.filters.includeDomains?.join(",") ?? "" }] };
+          },
+        },
+      };`,
+    );
+    writeConfig({ provider: "gated" });
+    const { captured } = await registerAndCapture();
+
+    await expect(
+      searchTool(captured)?.execute?.(
+        "tc",
+        { query: "pi", region: "xx" },
+        undefined,
+        undefined,
+        createMockCtx(),
+      ),
+    ).rejects.toThrow('Provider "gated" does not support region code "xx".');
+
+    const result = await searchTool(captured)?.execute?.(
+      "tc",
+      { query: "pi", include_domains: ["example.com"] },
+      undefined,
+      undefined,
+      createMockCtx(),
+    );
+    expect(resultText(result)).toContain("example.com");
+    expect(resultText(result)).not.toContain("mutated.example");
+  });
+
+  it("rejects non-string and thrown validate results as call-boundary contract errors", async () => {
+    mkdirSync(MODULES_DIR, { recursive: true });
+    writeConfig({ provider: "badcheck" });
+    writeFileSync(
+      join(MODULES_DIR, "badcheck.js"),
+      `export default {
+        name: "badcheck",
+        label: "Bad Check",
+        search: {
+          filters: { supported: ["region"], validate() { return true; } },
+          async run() { return { results: [] }; },
+        },
+      };`,
+    );
+    const brokenLoad = await registerAndCapture();
+    await expect(
+      searchTool(brokenLoad.captured)?.execute?.(
+        "tc",
+        { query: "pi", region: "us" },
+        undefined,
+        undefined,
+        createMockCtx(),
+      ),
+    ).rejects.toThrow('Provider "badcheck" filter validation must return a string or undefined');
+
+    writeFileSync(
+      join(MODULES_DIR, "badcheck.js"),
+      `export default {
+        name: "badcheck",
+        label: "Bad Check",
+        search: {
+          filters: { supported: ["region"], validate() { throw new Error("boom"); } },
+          async run() { return { results: [] }; },
+        },
+      };`,
+    );
+    const throwingLoad = await registerAndCapture();
+    await expect(
+      searchTool(throwingLoad.captured)?.execute?.(
+        "tc",
+        { query: "pi", region: "us" },
+        undefined,
+        undefined,
+        createMockCtx(),
+      ),
+    ).rejects.toThrow(
+      'Provider "badcheck" filter validation must return a string or undefined, not throw',
+    );
+
+    writeFileSync(
+      join(MODULES_DIR, "badcheck.js"),
+      `export default {
+        name: "badcheck",
+        label: "Bad Check",
+        search: {
+          filters: { supported: ["region"], async validate() { throw new Error("async boom"); } },
+          async run() { return { results: [] }; },
+        },
+      };`,
+    );
+    const asyncLoad = await registerAndCapture();
+    await expect(
+      searchTool(asyncLoad.captured)?.execute?.(
+        "tc",
+        { query: "pi", region: "us" },
+        undefined,
+        undefined,
+        createMockCtx(),
+      ),
+    ).rejects.toThrow(
+      'Provider "badcheck" filter validation must return a string or undefined synchronously',
+    );
+  });
+
+  it("checks unsupported built-in filters in canonical host order", async () => {
+    writeConfig({ provider: "duckduckgo" });
+    const sent = stub(
+      (url) => url.includes("html.duckduckgo.com"),
+      () => new Response("", { status: 200 }),
+    );
+    const { captured } = await registerAndCapture();
+    await expect(
+      searchTool(captured)?.execute?.(
+        "tc",
+        {
+          query: "q",
+          include_domains: ["example.com"],
+          recency: "day",
+          region: "us",
+        },
+        undefined,
+        undefined,
+        createMockCtx(),
+      ),
+    ).rejects.toThrow(/Provider "duckduckgo" does not support recency filtering/);
+    expect(sent).toHaveLength(0);
   });
 });

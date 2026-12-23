@@ -4,6 +4,7 @@ import type {
   FetchResponse,
   ProviderDefinition,
   SearchCallContext,
+  SearchFilters,
   SearchResponse,
 } from "#src/catalog/types.ts";
 import { providerApiKey, providerRequest, toSearchResults } from "#src/providers/vendor.ts";
@@ -16,7 +17,7 @@ const SERPER_SCRAPE_URL = "https://scrape.serper.dev";
 const SERPER_API_KEY_ENV_VAR = "SERPER_API_KEY";
 const SERPER_PROVIDER_NAME = "serper";
 const SERPER_PROVIDER_LABEL = "Serper";
-const SERPER_TIME_RANGE: Record<NonNullable<SearchCallContext["recency"]>, string> = {
+const SERPER_TIME_RANGE: Record<NonNullable<SearchFilters["recency"]>, string> = {
   day: "qdr:d",
   week: "qdr:w",
   month: "qdr:m",
@@ -24,6 +25,7 @@ const SERPER_TIME_RANGE: Record<NonNullable<SearchCallContext["recency"]>, strin
 };
 
 const serperFilter = defineSearchFilter(SERPER_PROVIDER_NAME, {
+  supported: ["recency"],
   language: { aliases: { zh: "zh-cn" } },
   region: { lowercase: true },
 });
@@ -71,14 +73,10 @@ export const SERPER_PROVIDER_META = {
   connection: { apiKey: { required: true, env: [SERPER_API_KEY_ENV_VAR] } },
   headers: { api: true },
   search: {
-    features: {
-      recency: true,
-      language: true,
-      region: true,
-    },
-    validateOptions: (options) => serperFilter.assertOptions(options),
+    filters: serperFilter.filters,
     async run(query: string, context: SearchCallContext): Promise<SearchResponse> {
-      const { maxResults, signal, recency, language, region } = context;
+      const { maxResults, signal, filters } = context;
+      const { recency, language, region } = filters;
       const apiKey = providerApiKey(context);
       const request = providerRequest(context);
       const res = await request(SERPER_API_URL, {
@@ -97,7 +95,12 @@ export const SERPER_PROVIDER_META = {
         signal,
       });
 
-      const raw = await readApiJson<SerperRawResponse>(res, SERPER_PROVIDER_LABEL, "Search");
+      const raw = await readApiJson<SerperRawResponse>(
+        res,
+        SERPER_PROVIDER_LABEL,
+        "Search",
+        context.signal,
+      );
       return {
         results: toSearchResults(raw.organic, (r) => ({
           title: r.title,
@@ -125,7 +128,12 @@ export const SERPER_PROVIDER_META = {
         signal: context.signal,
       });
 
-      const raw = await readApiJson<SerperScrapeResponse>(res, SERPER_PROVIDER_LABEL, "Fetch");
+      const raw = await readApiJson<SerperScrapeResponse>(
+        res,
+        SERPER_PROVIDER_LABEL,
+        "Fetch",
+        context.signal,
+      );
       const content = raw[wants.field];
       if (!content) throw emptyContentError(SERPER_PROVIDER_LABEL, url);
 

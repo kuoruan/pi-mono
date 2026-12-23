@@ -20,7 +20,7 @@ import { createJiti } from "jiti";
 import { getExtensionDir } from "#src/config/config.ts";
 import { isNullOrUndef } from "#src/support/values.ts";
 
-import { validateProviderModule } from "./module-contract.ts";
+import { readProviderModule } from "./module-contract.ts";
 import type { ProviderCatalog, ProviderDefinition, ProviderDiagnostic } from "./types.ts";
 
 const PROVIDERS_DIR_NAME = "providers";
@@ -112,24 +112,25 @@ export async function loadProviderModules(
   const accepted: ProviderDefinition[] = [];
   const seen = new Set(builtin.map((meta) => meta.name));
   for (const file of files) {
-    let validated: ProviderDefinition | string;
+    let read: ReturnType<typeof readProviderModule>;
     try {
-      validated = validateProviderModule(defaultExport(await importModule(join(dir, file))));
+      read = readProviderModule(defaultExport(await importModule(join(dir, file))));
     } catch {
       diagnostics.push({ file, reason: "import failed" });
       continue;
     }
 
-    if (typeof validated === "string") {
-      diagnostics.push({ file, reason: validated });
+    if (!read.ok) {
+      diagnostics.push({ file, reason: read.reason });
       continue;
     }
-    if (seen.has(validated.name)) {
-      diagnostics.push({ file, reason: `duplicate provider name "${validated.name}"` });
+    const provider = read.value;
+    if (seen.has(provider.name)) {
+      diagnostics.push({ file, reason: `duplicate provider name "${provider.name}"` });
       continue;
     }
-    seen.add(validated.name);
-    accepted.push(validated);
+    seen.add(provider.name);
+    accepted.push(provider);
   }
 
   return { metas: [...builtin, ...accepted], diagnostics };

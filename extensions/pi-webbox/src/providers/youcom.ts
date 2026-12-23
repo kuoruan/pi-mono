@@ -22,6 +22,7 @@ const YOUCOM_PROVIDER_NAME = "youcom";
 const YOUCOM_PROVIDER_LABEL = "You.com";
 
 const youcomFilter = defineSearchFilter(YOUCOM_PROVIDER_NAME, {
+  supported: ["recency", "includeDomains", "excludeDomains"],
   language: {
     allowed: new Set([...SHARED_LANGUAGES, "el"]),
     uppercase: true,
@@ -56,17 +57,10 @@ export const YOUCOM_PROVIDER_META = {
   connection: { apiKey: { required: true, env: [YOUCOM_API_KEY_ENV_VAR, YDC_API_KEY_ENV_VAR] } },
   headers: { api: true },
   search: {
-    features: {
-      recency: true,
-      includeDomains: true,
-      excludeDomains: true,
-      language: true,
-      region: true,
-    },
-    validateOptions: (options) => youcomFilter.assertOptions(options),
+    filters: youcomFilter.filters,
     async run(query: string, context: SearchCallContext): Promise<SearchResponse> {
-      const { maxResults, signal, recency, includeDomains, excludeDomains, language, region } =
-        context;
+      const { maxResults, signal, filters } = context;
+      const { recency, includeDomains, excludeDomains, language, region } = filters;
       const apiKey = providerApiKey(context);
       const request = providerRequest(context);
       const languageParameter = language ? youcomFilter.language(language) : undefined;
@@ -89,7 +83,12 @@ export const YOUCOM_PROVIDER_META = {
         signal,
       });
 
-      const raw = await readApiJson<YouComSearchResponse>(res, YOUCOM_PROVIDER_LABEL, "Search");
+      const raw = await readApiJson<YouComSearchResponse>(
+        res,
+        YOUCOM_PROVIDER_LABEL,
+        "Search",
+        context.signal,
+      );
       return {
         results: toSearchResults(raw.results?.web, (r) => ({
           title: r.title,
@@ -125,6 +124,7 @@ export const YOUCOM_PROVIDER_META = {
         res,
         YOUCOM_PROVIDER_LABEL,
         "Fetch",
+        context.signal,
       );
       const item = raw[0];
 

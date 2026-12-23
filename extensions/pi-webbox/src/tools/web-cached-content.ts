@@ -21,7 +21,7 @@ import {
   renderPartialLine,
   renderStatusLine,
   responsiveText,
-  shortLine,
+  collapseToOneLine,
   type MetaPart,
 } from "./render.ts";
 
@@ -94,13 +94,12 @@ function codePointLengthAt(text: string, offset: number): number {
   return codePoint === undefined ? 1 : codePoint > 0xffff ? 2 : 1;
 }
 
-function findAllMatches(
-  text: string,
-  needle: string,
-): {
+interface MatchSearchResult {
   matches: CachedMatch[];
   truncated: boolean;
-} {
+}
+
+function findAllMatches(text: string, needle: string): MatchSearchResult {
   const { folded, starts } = foldText(text);
   const target = needle.toLowerCase();
   const matches: CachedMatch[] = [];
@@ -254,7 +253,7 @@ export function createWebCachedContentTool(contentCache: ContentCache) {
       ),
     }),
 
-    async execute(_toolCallId, params, _signal, onUpdate, _ctx) {
+    async execute(_toolCallId, params, _signal, onUpdate) {
       const contentId = typeof params.contentId === "string" ? params.contentId : "";
       const hasPagination = params.offset !== undefined || params.limit !== undefined;
       const findText = typeof params.findText === "string" ? params.findText : undefined;
@@ -292,7 +291,7 @@ export function createWebCachedContentTool(contentCache: ContentCache) {
 
     renderCall(args, theme) {
       const target = typeof args.contentId === "string" ? args.contentId : "";
-      const findText = typeof args.findText === "string" ? shortLine(args.findText) : "";
+      const findText = typeof args.findText === "string" ? collapseToOneLine(args.findText) : "";
       return renderCallLine(
         theme,
         "WebCachedContent",

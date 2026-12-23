@@ -12,14 +12,14 @@ import {
   providerRequest,
   toSearchResults,
 } from "#src/providers/vendor.ts";
-import { classifyHttpStatus, FetchError } from "#src/support/errors.ts";
+import { FetchError } from "#src/support/errors.ts";
 import {
-  capErrorBody,
+  apiError,
   emptyContentError,
   parseJsonBody,
-  readErrorText,
+  type HttpStatusHints,
 } from "#src/support/http.ts";
-import { isLoopbackUrl } from "#src/support/url.ts";
+import { isLocalBaseUrl } from "#src/support/url.ts";
 import { isRecord } from "#src/support/values.ts";
 
 export const OLLAMA_DEFAULT_URL = "http://localhost:11434";
@@ -37,7 +37,7 @@ const LOCAL_FETCH_PATH = "/api/experimental/web_fetch";
 
 // A reachable Ollama can still refuse the call; the hint names the fix. Statuses
 // with nothing specific to say get no hint.
-const STATUS_HINTS: Partial<Record<number, string>> = {
+const STATUS_HINTS: HttpStatusHints = {
   401: " (run `ollama signin` to authenticate)",
   404: " (the Ollama instance may not support this web endpoint; ensure you are running a recent version)",
 };
@@ -91,15 +91,6 @@ function ollamaHeaders(apiKey: string): Record<string, string> {
   return headers;
 }
 
-async function formatError(kind: string, res: Response): Promise<Error> {
-  const body = await readErrorText(res);
-  return new FetchError(
-    classifyHttpStatus(res.status),
-    `${OLLAMA_PROVIDER_LABEL} ${kind} API error (${res.status})${STATUS_HINTS[res.status] ?? ""}: ${capErrorBody(body)}`,
-    { status: res.status },
-  );
-}
-
 // Rewrites the one connection failure worth explaining — a local Ollama that
 // is not running answers ECONNREFUSED, which Node reports as a bare
 // `TypeError: fetch failed`. Every other error passes through untouched.
@@ -126,7 +117,7 @@ export const OLLAMA_PROVIDER_META = {
       const baseUrl = providerBaseUrl(context);
       const apiKey = providerApiKey(context);
       const request = providerRequest(context);
-      const local = isLoopbackUrl(baseUrl);
+      const local = isLocalBaseUrl(baseUrl);
       return withConnectionHint(baseUrl, async () => {
         const path = local ? LOCAL_SEARCH_PATH : CLOUD_SEARCH_PATH;
         const res = await request(`${baseUrl}${path}`, {
@@ -135,8 +126,17 @@ export const OLLAMA_PROVIDER_META = {
           body: JSON.stringify({ query, max_results: maxResults }),
           signal,
         });
-        if (!res.ok) throw await formatError("Search", res);
-        const raw = await parseJsonBody<OllamaSearchResponse>(res, OLLAMA_PROVIDER_LABEL, "Search");
+        if (!res.ok)
+          throw await apiError(OLLAMA_PROVIDER_LABEL, "Search", res, {
+            hints: STATUS_HINTS,
+            signal: context.signal,
+          });
+        const raw = await parseJsonBody<OllamaSearchResponse>(
+          res,
+          OLLAMA_PROVIDER_LABEL,
+          "Search",
+          context.signal,
+        );
         return {
           results: toSearchResults(raw.results, (r) => ({
             title: r.title,
@@ -157,7 +157,7 @@ export const OLLAMA_PROVIDER_META = {
       const baseUrl = providerBaseUrl(context);
       const apiKey = providerApiKey(context);
       const request = providerRequest(context);
-      const local = isLoopbackUrl(baseUrl);
+      const local = isLocalBaseUrl(baseUrl);
       return withConnectionHint(baseUrl, async () => {
         const path = local ? LOCAL_FETCH_PATH : CLOUD_FETCH_PATH;
         const res = await request(`${baseUrl}${path}`, {
@@ -166,8 +166,17 @@ export const OLLAMA_PROVIDER_META = {
           body: JSON.stringify({ url }),
           signal,
         });
-        if (!res.ok) throw await formatError("Fetch", res);
-        const data = await parseJsonBody<OllamaFetchResponse>(res, OLLAMA_PROVIDER_LABEL, "Fetch");
+        if (!res.ok)
+          throw await apiError(OLLAMA_PROVIDER_LABEL, "Fetch", res, {
+            hints: STATUS_HINTS,
+            signal: context.signal,
+          });
+        const data = await parseJsonBody<OllamaFetchResponse>(
+          res,
+          OLLAMA_PROVIDER_LABEL,
+          "Fetch",
+          context.signal,
+        );
         if (!data.content) {
           throw emptyContentError(OLLAMA_PROVIDER_LABEL, url);
         }

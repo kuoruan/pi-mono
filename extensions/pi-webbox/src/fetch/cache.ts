@@ -4,33 +4,32 @@
  * place.
  */
 
-import type { CachedContent, ContentCache } from "#src/cache/content-cache.ts";
-import type { FetchFormat, FetchResponse } from "#src/catalog/types.ts";
+import type { CachedContent, ContentCache, ContentCacheKey } from "#src/cache/content-cache.ts";
+import type { FetchResponse } from "#src/catalog/types.ts";
 import type { WebToolsConfig } from "#src/config/schema.ts";
 
+interface StoredContent {
+  contentId: string;
+}
+
 export interface FetchCache {
-  lookup(provider: string, url: string, format: FetchFormat): Promise<CachedContent | undefined>;
-  store(input: {
-    provider: string;
-    url: string;
-    format: FetchFormat;
-    response: FetchResponse;
-  }): Promise<{ contentId: string } | undefined>;
-  isCacheable: (provider: string, url: string) => boolean;
+  lookup(key: ContentCacheKey): Promise<CachedContent | undefined>;
+  store(key: ContentCacheKey, response: FetchResponse): Promise<StoredContent | undefined>;
+  isCacheable: (key: ContentCacheKey) => boolean;
 }
 
 export function createFetchCache(
   cache: ContentCache | null,
-  config: WebToolsConfig,
+  config: Pick<WebToolsConfig, "headers">,
 ): FetchCache | undefined {
   if (!cache) return undefined;
   return {
-    lookup: (provider, url, format) => cache.lookup({ provider, url, format }),
-    store: async ({ provider, url, format, response }) => {
+    lookup: (key) => cache.lookup(key),
+    store: async (key, response) => {
       const meta = await cache.put({
-        url,
-        format,
-        backend: provider,
+        url: key.url,
+        format: key.format,
+        backend: key.provider,
         title: response.title,
         contentType: response.contentType,
         contentLength: response.contentLength,
@@ -41,8 +40,8 @@ export function createFetchCache(
       });
       return meta ? { contentId: meta.contentId } : undefined;
     },
-    isCacheable: (provider, target) => {
-      const parsed = new URL(target);
+    isCacheable: ({ provider, url }) => {
+      const parsed = new URL(url);
       if (parsed.username || parsed.password) return false;
       const targetHeaders = config.headers?.[provider]?.target;
       return !targetHeaders || Object.keys(targetHeaders).length === 0;

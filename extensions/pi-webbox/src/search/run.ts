@@ -6,7 +6,13 @@
 
 import { createSearchCallContext } from "#src/catalog/context.ts";
 import { findProvider } from "#src/catalog/registry.ts";
-import type { ProviderCatalog, SearchOptions, SearchResponse } from "#src/catalog/types.ts";
+import type {
+  ProviderCatalog,
+  SearchFilterKey,
+  SearchFilters,
+  SearchResponse,
+} from "#src/catalog/types.ts";
+import { SEARCH_FILTER_KEYS } from "#src/catalog/types.ts";
 import { validateSearchResponse } from "#src/catalog/validate.ts";
 import {
   attemptSummary,
@@ -25,6 +31,7 @@ import {
   type ProviderAttempt,
   resolutionError,
 } from "#src/support/errors.ts";
+import { cloneSearchFilters } from "#src/support/search-filters.ts";
 
 import {
   parseSearchRequest,
@@ -34,14 +41,20 @@ import {
 
 const BATCH_CONCURRENCY = 3;
 
+export interface SearchProgressDetails {
+  query: string;
+  backend: string;
+  resultCount: number;
+}
+
 export interface SearchProgress {
   text: string;
-  details: { query: string; backend: string; resultCount: number };
+  details: SearchProgressDetails;
 }
 
 export type SearchProgressCallback = (progress: SearchProgress) => void;
 
-interface SearchQuerySuccess {
+export interface SearchQuerySuccess {
   ok: true;
   query: string;
   response: SearchResponse;
@@ -50,7 +63,7 @@ interface SearchQuerySuccess {
   fallbackUsed: boolean;
 }
 
-interface SearchQueryFailure {
+export interface SearchQueryFailure {
   ok: false;
   query: string;
   error: unknown;
@@ -62,20 +75,21 @@ interface SearchQueryFailure {
 /** One query's structured execution result. */
 export type SearchQueryRun = SearchQuerySuccess | SearchQueryFailure;
 
-/** The structured result of one `web_search` call. */
-export interface SearchRunOutcome {
-  kind: "single" | "batch";
+interface SearchRunBase {
   /** The primary provider name that the call resolved to. */
   providerName: string;
   /** The primary provider's display label. */
   providerLabel: string;
-  /** One entry for a single call, or one per batch query. */
-  queries: SearchQueryRun[];
 }
+
+/** The structured result of one `web_search` call. */
+export type SearchRunOutcome =
+  | (SearchRunBase & { kind: "single"; query: SearchQuerySuccess })
+  | (SearchRunBase & { kind: "batch"; queries: SearchQueryRun[] });
 
 interface SearchExecutionContext {
   maxResults: number;
-  options: SearchOptions;
+  filters: SearchFilters;
   primary: PreparedSearchProvider;
   providerName: string;
   chainNames: string[];
@@ -83,31 +97,56 @@ interface SearchExecutionContext {
   prepare(name: string): PreparedSearchProvider;
 }
 
-function assertSearchOptionsSupported(
+const FILTER_FIELD_LABELS: Record<SearchFilterKey, string> = {
+  recency: "recency",
+  includeDomains: "include_domains",
+  excludeDomains: "exclude_domains",
+  language: "language",
+  region: "region",
+};
+
+function preflightSearchFilters(
   catalog: ProviderCatalog,
   providerName: string,
-  options: SearchOptions,
+  filters: SearchFilters,
 ): void {
-  const features = findProvider(catalog, providerName)?.search?.features ?? {};
-  if (options.recency && !features.recency) {
-    throw invalidRequestError(`Provider "${providerName}" does not support recency filtering.`);
+  const policy = findProvider(catalog, providerName)?.search?.filters;
+  const supported = new Set<SearchFilterKey>(policy?.supported ?? []);
+  for (const key of SEARCH_FILTER_KEYS) {
+    if (filters[key] === undefined) continue;
+    if (!supported.has(key)) {
+      throw invalidRequestError(
+        `Provider "${providerName}" does not support ${FILTER_FIELD_LABELS[key]} filtering.`,
+      );
+    }
   }
-  if (options.includeDomains?.length && !features.includeDomains) {
-    throw invalidRequestError(
-      `Provider "${providerName}" does not support include_domains filtering.`,
+  if (!policy?.validate) return;
+  let reason: unknown;
+  try {
+    reason = policy.validate(cloneSearchFilters(filters));
+  } catch (error) {
+    throw new TypeError(
+      `Provider "${providerName}" filter validation must return a string or undefined, not throw`,
+      {
+        cause: error,
+      },
     );
   }
-  if (options.excludeDomains?.length && !features.excludeDomains) {
-    throw invalidRequestError(
-      `Provider "${providerName}" does not support exclude_domains filtering.`,
+  if (reason !== undefined && typeof reason !== "string") {
+    if (
+      typeof reason === "object" &&
+      reason !== null &&
+      "then" in reason &&
+      typeof reason.then === "function"
+    ) {
+      void Promise.resolve(reason).catch(() => {});
+    }
+    throw new TypeError(
+      `Provider "${providerName}" filter validation must return a string or undefined synchronously`,
     );
   }
-  if (options.language && !features.language) {
-    throw invalidRequestError(`Provider "${providerName}" does not support language filtering.`);
-  }
-  if (options.region && !features.region) {
-    throw invalidRequestError(`Provider "${providerName}" does not support region filtering.`);
-  }
+  if (reason === undefined) return;
+  throw invalidRequestError(`Provider "${providerName}" ${reason}`);
 }
 
 function searchFailureSummary(query: string, attempts: ProviderAttempt[]): string {
@@ -121,12 +160,11 @@ function prepareSearchContext(
   const resolution = caller.resolveSearchChain({ override: request.override });
   const { primary, providerName, chainNames, hasFallback, prepare } = resolution;
   for (const name of chainNames) {
-    assertSearchOptionsSupported(caller.catalog, name, request.options);
-    findProvider(caller.catalog, name)?.search?.validateOptions?.(request.options);
+    preflightSearchFilters(caller.catalog, name, request.filters);
   }
   return {
     maxResults: request.maxResults,
-    options: request.options,
+    filters: request.filters,
     primary,
     providerName,
     chainNames,
@@ -135,11 +173,15 @@ function prepareSearchContext(
   };
 }
 
+type AttemptProviderResult =
+  | { ok: true; provider: PreparedSearchProvider }
+  | { ok: false; failure: FetchError };
+
 function resolveAttemptProvider(
   ctx: SearchExecutionContext,
   name: string,
   index: number,
-): { ok: true; provider: PreparedSearchProvider } | { ok: false; failure: FetchError } {
+): AttemptProviderResult {
   if (index === 0) return { ok: true, provider: ctx.primary };
   try {
     return { ok: true, provider: ctx.prepare(name) };
@@ -148,14 +190,22 @@ function resolveAttemptProvider(
   }
 }
 
-function terminalSearchFailure(options: {
+interface TerminalSearchFailureOptions {
   ctx: SearchExecutionContext;
   query: string;
   index: number;
   failure: FetchError;
   rawError: unknown;
   attempts: ProviderAttempt[] | undefined;
-}): { error: unknown } | undefined {
+}
+
+interface TerminalSearchFailure {
+  error: unknown;
+}
+
+function terminalSearchFailure(
+  options: TerminalSearchFailureOptions,
+): TerminalSearchFailure | undefined {
   const { ctx, query, index, failure, rawError, attempts } = options;
   if (!ctx.hasFallback) return { error: rawError };
   if (!isFallbackEligible(failure.category) || index === ctx.chainNames.length - 1) {
@@ -200,7 +250,7 @@ async function runSearchOnce(
           createSearchCallContext({
             maxResults: ctx.maxResults,
             signal,
-            options: ctx.options,
+            filters: ctx.filters,
             creds: resolved.provider.creds,
             runtime: resolved.provider.runtime,
             optionsValues: resolved.provider.options,
@@ -263,7 +313,7 @@ export async function runSearch(
   const request = parseSearchRequest(params);
   const ctx = prepareSearchContext(caller, request);
 
-  if (request.queries !== undefined) {
+  if (request.kind === "batch") {
     onProgress?.({
       text: `Searching ${ctx.primary.definition.label} for ${request.queries.length} queries...`,
       details: {
@@ -294,17 +344,16 @@ export async function runSearch(
     };
   }
 
-  if (request.rawQuery === undefined) throw new Error("Provide query or queries.");
   onProgress?.({
-    text: `Searching ${ctx.primary.definition.label} for "${request.rawQuery}"...`,
-    details: { query: request.rawQuery, backend: ctx.providerName, resultCount: 0 },
+    text: `Searching ${ctx.primary.definition.label} for "${request.query}"...`,
+    details: { query: request.query, backend: ctx.providerName, resultCount: 0 },
   });
-  const run = await runSearchOnce(ctx, request.rawQuery, signal);
+  const run = await runSearchOnce(ctx, request.query, signal);
   if (!run.ok) throw run.error;
   return {
     kind: "single",
     providerName: ctx.providerName,
     providerLabel: ctx.primary.definition.label,
-    queries: [run],
+    query: run,
   };
 }

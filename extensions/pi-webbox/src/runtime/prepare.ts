@@ -11,7 +11,6 @@ import type {
   FetchBatchContext,
   FetchItemOutcome,
   FetchOperation,
-  FetchQualityCheck,
   PageFetcher,
   ProviderCatalog,
   ProviderCredentials,
@@ -22,6 +21,7 @@ import type {
   SearchOperation,
 } from "#src/catalog/types.ts";
 import { isBatchFetchOperation } from "#src/catalog/types.ts";
+import type { ConfigEnvironment } from "#src/config/config.ts";
 import {
   missingRequirementMessage,
   providerHeadersFor,
@@ -45,7 +45,7 @@ export interface VisibleProviderNamesOptions {
   config: WebToolsConfig;
   active: ActiveProvider;
   tool: ProviderTool;
-  env?: Readonly<Record<string, string | undefined>>;
+  env?: ConfigEnvironment;
 }
 
 /**
@@ -94,7 +94,7 @@ export interface PrepareProviderOptions<T extends ProviderTool = ProviderTool> {
   /** The page fetcher this load lends a provider that fetches pages. */
   pageFetcher?: PageFetcher;
   /** Environment view used to resolve declared credentials. */
-  env?: Readonly<Record<string, string | undefined>>;
+  env?: ConfigEnvironment;
 }
 
 interface PreparedBase {
@@ -117,11 +117,6 @@ export interface NormalizeFetchOptions {
   optionsValues?: ProviderOptions;
 }
 
-/** A fetch operation with per-call context construction applied. */
-export interface NormalizedFetchProvider extends FetchChainCandidate {
-  quality?: FetchQualityCheck;
-}
-
 /**
  * Wraps a provider's fetch operation into the engine's normalized candidate.
  *
@@ -135,7 +130,7 @@ export interface NormalizedFetchProvider extends FetchChainCandidate {
 export function normalizeFetchCandidate(
   operation: FetchOperation,
   options: NormalizeFetchOptions,
-): NormalizedFetchProvider {
+): FetchChainCandidate {
   const { name, creds = {}, runtime = {}, optionsValues } = options;
   const contextFor = (context: FetchBatchContext) =>
     createFetchCallContext({
@@ -173,12 +168,7 @@ export function normalizeFetchCandidate(
 
 export interface PreparedFetchProvider extends PreparedBase {
   operation: FetchOperation;
-  maxBatch: number;
-  quality?: FetchQualityCheck;
-  runMany: (
-    urls: readonly string[],
-    context: FetchBatchContext,
-  ) => Promise<readonly FetchItemOutcome[]>;
+  candidate: FetchChainCandidate;
 }
 
 export interface PreparedAnswerProvider extends PreparedBase {
@@ -263,19 +253,13 @@ function prepareFetchProvider(
   const base = resolveCallBase(catalog, config, "fetch", options);
   const operation = base.definition.fetch;
   if (!operation) throw new Error(`Provider "${base.providerName}" cannot fetch`);
-  const normalized = normalizeFetchCandidate(operation, {
+  const candidate = normalizeFetchCandidate(operation, {
     name: base.providerName,
     creds: base.creds,
     runtime: base.runtime,
     optionsValues: base.options,
   });
-  return {
-    ...base,
-    operation,
-    maxBatch: normalized.maxBatch,
-    ...(normalized.quality ? { quality: normalized.quality } : {}),
-    runMany: normalized.runMany,
-  };
+  return { ...base, operation, candidate };
 }
 
 function prepareAnswerProvider(
@@ -306,7 +290,6 @@ export function prepareProvider(
 
 /** The search chain chosen for one call, with its config snapshot. */
 export interface SearchChainResolution {
-  callConfig: WebToolsConfig;
   primary: PreparedSearchProvider;
   providerName: string;
   chainNames: string[];
@@ -359,7 +342,7 @@ export class ProviderCaller {
    *
    * @returns The load's environment view.
    */
-  get env(): Readonly<Record<string, string | undefined>> {
+  get env(): ConfigEnvironment {
     return this.session.env;
   }
 
@@ -451,7 +434,6 @@ export class ProviderCaller {
         ? [providerName]
         : [providerName, ...providerChainOf(live).slice(1)];
     return {
-      callConfig,
       primary,
       providerName,
       chainNames,
@@ -488,12 +470,7 @@ export class ProviderCaller {
         pageFetcher: this.pageFetcher,
         env: this.env,
       });
-      return {
-        name: prepared.providerName,
-        maxBatch: prepared.maxBatch,
-        ...(prepared.quality ? { quality: prepared.quality } : {}),
-        runMany: prepared.runMany,
-      };
+      return prepared.candidate;
     });
     return { callConfig, chain };
   }

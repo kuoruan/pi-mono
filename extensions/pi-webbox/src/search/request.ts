@@ -3,7 +3,7 @@
  * before provider selection or network work.
  */
 
-import type { SearchOptions, SearchRecency } from "#src/catalog/types.ts";
+import type { SearchFilters, SearchRecency } from "#src/catalog/types.ts";
 
 export interface SearchExecutionParams {
   query?: unknown;
@@ -87,23 +87,25 @@ interface SearchFilterInput {
   region?: unknown;
 }
 
-function normalizeSearchOptions(params: SearchFilterInput): SearchOptions {
-  const options: SearchOptions = {};
+function normalizeSearchFilters(params: SearchFilterInput): SearchFilters {
+  let recency: SearchRecency | undefined;
   if (params.recency !== undefined) {
     if (!isSearchRecency(params.recency)) {
       throw new Error(`recency must be one of: ${RECENCY_VALUES.join(", ")}`);
     }
-    options.recency = params.recency;
+    recency = params.recency;
   }
   const includeDomains = normalizeFilterDomains(params.include_domains, "include_domains");
-  if (includeDomains) options.includeDomains = includeDomains;
   const excludeDomains = normalizeFilterDomains(params.exclude_domains, "exclude_domains");
-  if (excludeDomains) options.excludeDomains = excludeDomains;
   const language = normalizeLanguage(params.language);
-  if (language) options.language = language;
   const region = normalizeRegion(params.region);
-  if (region) options.region = region;
-  return options;
+  return {
+    ...(recency !== undefined ? { recency } : {}),
+    ...(includeDomains !== undefined ? { includeDomains } : {}),
+    ...(excludeDomains !== undefined ? { excludeDomains } : {}),
+    ...(language !== undefined ? { language } : {}),
+    ...(region !== undefined ? { region } : {}),
+  };
 }
 
 function normalizeBatchQueries(value: unknown): string[] | undefined {
@@ -123,14 +125,26 @@ function normalizeBatchQueries(value: unknown): string[] | undefined {
   return queries;
 }
 
-/** A validated `web_search` request ready for chain preparation. */
-export interface ParsedSearchRequest {
+interface ParsedSearchBase {
   maxResults: number;
-  rawQuery: string | undefined;
-  queries: string[] | undefined;
-  options: SearchOptions;
+  filters: SearchFilters;
   override: string | undefined;
 }
+
+/** A validated single-query `web_search` request ready for chain preparation. */
+export interface ParsedSingleSearchRequest extends ParsedSearchBase {
+  kind: "single";
+  query: string;
+}
+
+/** A validated batch `web_search` request ready for chain preparation. */
+export interface ParsedBatchSearchRequest extends ParsedSearchBase {
+  kind: "batch";
+  queries: string[];
+}
+
+/** A validated `web_search` request ready for chain preparation. */
+export type ParsedSearchRequest = ParsedSingleSearchRequest | ParsedBatchSearchRequest;
 
 /**
  * Parses and validates request parameters, normalizing batch queries before
@@ -154,7 +168,7 @@ export function parseSearchRequest(params: SearchExecutionParams): ParsedSearchR
   if (rawQuery === "") {
     throw new Error("query must not be empty.");
   }
-  const options = normalizeSearchOptions({
+  const filters = normalizeSearchFilters({
     recency: params.recency,
     include_domains: params.include_domains,
     exclude_domains: params.exclude_domains,
@@ -164,5 +178,8 @@ export function parseSearchRequest(params: SearchExecutionParams): ParsedSearchR
   // The parameter is absent when no provider can search, so the static
   // parameter type cannot promise a string here.
   const override = typeof params.provider === "string" ? params.provider : undefined;
-  return { maxResults, rawQuery, queries, options, override };
+  const base = { maxResults, filters, override };
+  if (queries !== undefined) return { ...base, kind: "batch", queries };
+  if (rawQuery === undefined) throw new Error("Provide query or queries.");
+  return { ...base, kind: "single", query: rawQuery };
 }

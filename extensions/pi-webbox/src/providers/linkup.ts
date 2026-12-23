@@ -41,13 +41,12 @@ export const LINKUP_PROVIDER_META = {
   connection: { apiKey: { required: true, env: [LINKUP_API_KEY_ENV_VAR] } },
   headers: { api: true },
   search: {
-    features: {
-      recency: true,
-      includeDomains: true,
-      excludeDomains: true,
+    filters: {
+      supported: ["recency", "includeDomains", "excludeDomains"],
     },
     async run(query: string, context: SearchCallContext): Promise<SearchResponse> {
-      const { maxResults, signal, recency, includeDomains, excludeDomains } = context;
+      const { maxResults, signal, filters } = context;
+      const { recency, includeDomains, excludeDomains } = filters;
       const apiKey = providerApiKey(context);
       const request = providerRequest(context);
       const res = await request(`${LINKUP_API_URL}/search`, {
@@ -69,7 +68,12 @@ export const LINKUP_PROVIDER_META = {
         signal,
       });
 
-      const raw = await readApiJson<LinkupSearchResponse>(res, LINKUP_PROVIDER_LABEL, "Search");
+      const raw = await readApiJson<LinkupSearchResponse>(
+        res,
+        LINKUP_PROVIDER_LABEL,
+        "Search",
+        context.signal,
+      );
       // Keep only the page results the search was asked for.
       const pages = asRows(raw.results).filter(
         (row): row is LinkupSearchRow =>
@@ -108,7 +112,12 @@ export const LINKUP_PROVIDER_META = {
         signal: context.signal,
       });
 
-      const raw = await readApiJson<LinkupFetchResponse>(res, LINKUP_PROVIDER_LABEL, "Fetch");
+      const raw = await readApiJson<LinkupFetchResponse>(
+        res,
+        LINKUP_PROVIDER_LABEL,
+        "Fetch",
+        context.signal,
+      );
       // The media type Linkup reports is short (`html`), not a MIME type, and only
       // HTML is worth handing back unprocessed; anything else keeps its Markdown.
       if (wantsRaw && raw.rawContent && raw.contentType === "html") {

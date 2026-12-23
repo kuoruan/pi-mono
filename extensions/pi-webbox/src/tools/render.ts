@@ -19,6 +19,13 @@ const STATUS_SYMBOL: Record<ToolStatus, string> = {
   error: "✗",
 };
 
+/** Shared inputs for rendering one collapsed or expanded result summary. */
+export interface SummaryRenderContext {
+  expanded: boolean;
+  theme: Theme;
+  width: number;
+}
+
 export interface MetaPart {
   text: string;
   /** Required parts are always kept; optional parts are dropped by priority when narrow. */
@@ -201,7 +208,7 @@ export function formatCount(count: number, singular: string, plural = `${singula
  * @param text - The raw text.
  * @returns The collapsed single-line text.
  */
-export function shortLine(text: string): string {
+export function collapseToOneLine(text: string): string {
   return text.replace(/\s+/g, " ").trim();
 }
 
@@ -212,13 +219,37 @@ export function shortLine(text: string): string {
  * @param message - The full error message.
  * @returns The short error text, or an empty string when there is none.
  */
-export function shortError(message: string): string {
+function shortError(message: string): string {
   const first = message
     .trim()
     .split(/\r?\n/)
     .map((line) => line.trim())
     .find((line) => line.length > 0);
-  return first ? shortLine(first) : "";
+  return first ? collapseToOneLine(first) : "";
+}
+
+/**
+ * Truncates plain text to a visual width without introducing ANSI resets around
+ * the ellipsis. Pi's own `truncateToWidth` closes with a bare reset, which
+ * clears the host-injected tool row background on the ellipsis and trailing
+ * padding. Callers theme the returned string as a whole.
+ *
+ * @param text - Plain text without ANSI styling.
+ * @param width - Available visual columns.
+ * @param ellipsis - Marker appended when clipped.
+ * @returns The original text or its clipped prefix plus the marker.
+ */
+export function truncatePlain(text: string, width: number, ellipsis = "…"): string {
+  if (width <= 0) return "";
+  if (visibleWidth(text) <= width) return text;
+  const markerWidth = visibleWidth(ellipsis);
+  if (markerWidth >= width) {
+    return markerWidth === width
+      ? ellipsis
+      : truncateToWidth(ellipsis, width, "").replaceAll("\x1b[0m", "");
+  }
+  const clipped = truncateToWidth(text, width - markerWidth, "");
+  return `${clipped.endsWith("\x1b[0m") ? clipped.slice(0, -4) : clipped}${ellipsis}`;
 }
 
 export interface ErrorItemOptions {
@@ -251,8 +282,8 @@ export function renderErrorItem(
   if (visibleWidth(full) <= contentWidth) {
     return `${icon} ${theme.fg("error", full)}`;
   }
-  const shownSubject = truncateSubject ? truncateToWidth(subject, contentWidth, "…") : subject;
-  const shownError = truncateToWidth(error, contentWidth, "…");
+  const shownSubject = truncateSubject ? truncatePlain(subject, contentWidth) : subject;
+  const shownError = truncatePlain(error, contentWidth);
   return `${icon} ${theme.fg("error", shownSubject)}\n    ${theme.fg("error", shownError)}`;
 }
 
@@ -315,7 +346,7 @@ export function responsiveErrorLine(result: AgentToolResult<unknown>, theme: The
   return responsiveText((width) => {
     const block = result.content.find((entry) => entry.type === "text");
     const message = (block?.type === "text" ? shortError(block.text) : "") || "Failed";
-    const clipped = truncateToWidth(message, Math.max(1, width - 2), "…");
+    const clipped = truncatePlain(message, Math.max(1, width - 2));
     return theme.fg("error", `✗ ${clipped}`);
   });
 }

@@ -45,15 +45,15 @@ export const KAGI_PROVIDER_META = {
   connection: { apiKey: { required: true, env: [KAGI_API_KEY_ENV_VAR] } },
   headers: { api: true },
   search: {
-    features: {
-      recency: true,
-      region: true,
+    filters: {
+      supported: ["recency", "region"],
     },
     async run(query: string, context: SearchCallContext): Promise<SearchResponse> {
-      const { maxResults, signal, recency, region } = context;
+      const { maxResults, signal, filters } = context;
+      const { recency, region } = filters;
       const apiKey = providerApiKey(context);
       const request = providerRequest(context);
-      const filters = {
+      const requestFilters = {
         ...(recency ? { after: recencyStartDate(recency) } : {}),
         ...(region ? { region } : {}),
       };
@@ -66,12 +66,17 @@ export const KAGI_PROVIDER_META = {
         body: JSON.stringify({
           query,
           limit: maxResults,
-          ...(Object.keys(filters).length ? { filters } : {}),
+          ...(Object.keys(requestFilters).length ? { filters: requestFilters } : {}),
         }),
         signal,
       });
 
-      const raw = await readApiJson<KagiSearchResponse>(res, KAGI_PROVIDER_LABEL, "Search");
+      const raw = await readApiJson<KagiSearchResponse>(
+        res,
+        KAGI_PROVIDER_LABEL,
+        "Search",
+        context.signal,
+      );
       return {
         results: toSearchResults(raw.data?.search, (row) => ({
           title: row.title,
@@ -108,7 +113,12 @@ export const KAGI_PROVIDER_META = {
         signal: context.signal,
       });
 
-      const raw = await readApiJson<KagiExtractResponse>(res, KAGI_PROVIDER_LABEL, "Fetch");
+      const raw = await readApiJson<KagiExtractResponse>(
+        res,
+        KAGI_PROVIDER_LABEL,
+        "Fetch",
+        context.signal,
+      );
       const page = raw.data?.[0];
       // A page the vendor could not read comes back as a 200 with the reason on
       // the page itself, not as an API error.

@@ -11,7 +11,7 @@ import type { extractText, getDocumentProxy } from "unpdf";
 
 import { errorMessage, FetchError, isAbortError } from "#src/support/errors.ts";
 
-export const PDF_SIGNATURE = "%PDF-";
+const PDF_SIGNATURE = "%PDF-";
 
 const PDF_SIGNATURE_DECODER = new TextDecoder("latin1");
 // CJK radicals and compatibility ideographs only: normalizing the whole text

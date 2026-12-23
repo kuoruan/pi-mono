@@ -45,7 +45,7 @@ function reportFor(action: string): ReportRenderer | undefined {
   return REPORTS_BY_ACTION.get(action);
 }
 
-export function registerWebSearchConfigCommand(pi: ExtensionAPI, session: WebboxSession): void {
+export function registerWebboxCommand(pi: ExtensionAPI, session: WebboxSession): void {
   pi.registerCommand(WEB_TOOLS_COMMAND_NAME, {
     description:
       "Configure the search, fetch and answer providers used by web_search, web_fetch and web_answer",
@@ -99,7 +99,8 @@ export function registerWebSearchConfigCommand(pi: ExtensionAPI, session: Webbox
         ctx.ui.notify(outcome.message, "error");
         return;
       }
-      persistConfig({ session, ctx, next: outcome.config, savedMessage: outcome.message });
+      if (outcome.kind === "refused") return;
+      persistConfig({ session, ctx, next: outcome.config, summary: outcome.summary });
     },
   });
 }
@@ -110,8 +111,8 @@ interface PersistConfigOptions {
   ctx: ExtensionCommandContext;
   /** The config to write. */
   next: WebToolsConfig;
-  /** The success notification for this branch. */
-  savedMessage: string;
+  /** The saved selection summary for this branch. */
+  summary: string;
 }
 
 /**
@@ -122,10 +123,10 @@ interface PersistConfigOptions {
  * to the session, which applies a same-set save and reports a changed tool set
  * as needing a restart.
  *
- * @param options - The save's session, context, config and success message.
+ * @param options - The save's session, context, config and summary.
  */
 function persistConfig(options: PersistConfigOptions): void {
-  const { session, ctx, next, savedMessage } = options;
+  const { session, ctx, next, summary } = options;
   if (!session.store.write(next)) {
     ctx.ui.notify(
       `Failed to save web tools config to ${session.store.paths.configFile} — the file could not be written`,
@@ -134,6 +135,7 @@ function persistConfig(options: PersistConfigOptions): void {
     return;
   }
 
+  const savedMessage = `Saved: ${summary} to ${session.store.paths.configFile}`;
   const change = session.applySavedConfig(next);
   if (change.toolsChanged) {
     ctx.ui.notify(`${savedMessage}. Restart Pi for the tool set to change`, "info");

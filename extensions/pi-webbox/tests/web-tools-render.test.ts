@@ -989,6 +989,45 @@ describe("narrow terminal rendering", () => {
     expect(text).not.toContain("A".repeat(30));
   });
 
+  it("keeps the host row background intact across truncated ellipses", async () => {
+    const ansiTheme = makeTheme({
+      fg: (_color, text) => `\x1b[32m${text}\x1b[39m`,
+    });
+    const { fetch, search } = await setup();
+    const node = fetch.renderResult?.(
+      {
+        content: [],
+        details: {
+          url: "https://example.com/a",
+          title: "A".repeat(100),
+          backend: "jina",
+          truncation: truncationResult(true),
+        },
+      },
+      options(),
+      ansiTheme,
+      context(),
+    );
+    const titleLine = node?.render(40)[0] ?? "";
+    expect(titleLine).toContain("…");
+    expect(titleLine).not.toContain("\x1b[0m");
+
+    const failed: AgentToolResult<unknown> = {
+      content: [{ type: "text", text: "E".repeat(500) }],
+      details: undefined,
+      isError: true,
+    };
+    const hostError = search.renderResult?.(
+      failed,
+      options(),
+      ansiTheme,
+      context({ isError: true }),
+    );
+    const errorLine = hostError?.render(80)[0] ?? "";
+    expect(errorLine).toContain("…");
+    expect(errorLine).not.toContain("\x1b[0m");
+  });
+
   it("clips long single-line errors in batch items and host error rows", async () => {
     const { search } = await setup();
     const longError = "E".repeat(500);

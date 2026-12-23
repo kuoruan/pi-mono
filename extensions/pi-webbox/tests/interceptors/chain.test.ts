@@ -130,10 +130,10 @@ describe("interceptor opt-in resolution", () => {
     });
   });
 
-  it("ignores removed maxRepoSizeMB and cloneTimeoutSeconds config keys", () => {
+  it("ignores unknown github config keys", () => {
     writeConfig({
       interceptors: {
-        github: { maxRepoSizeMB: 42, cloneTimeoutSeconds: 7 } as never,
+        github: { unknownSize: 42, unknownTimeout: 7 } as never,
       },
     });
 

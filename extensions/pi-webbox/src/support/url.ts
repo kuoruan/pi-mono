@@ -159,7 +159,7 @@ function stripTrailingDot(hostname: string): string {
  * @returns True for a loopback host; an unparseable URL counts as one, so the
  *   local defaults stay the default.
  */
-export function isLoopbackUrl(value: string): boolean {
+export function isLocalBaseUrl(value: string): boolean {
   const hostname = parseUrl(value)?.hostname;
   if (hostname === undefined) return true;
   return (

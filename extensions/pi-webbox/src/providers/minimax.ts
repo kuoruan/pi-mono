@@ -61,7 +61,12 @@ export const MINIMAX_PROVIDER_META = {
         signal,
       });
 
-      const raw = await readApiJson<MinimaxSearchResponse>(res, MINIMAX_PROVIDER_LABEL, "Search");
+      const raw = await readApiJson<MinimaxSearchResponse>(
+        res,
+        MINIMAX_PROVIDER_LABEL,
+        "Search",
+        context.signal,
+      );
       // The API may answer with more rows than `count` when it has them; the
       // tool trims the final list to the caller's size.
       return {

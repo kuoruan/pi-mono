@@ -276,9 +276,9 @@ describe("resolveGitHubOptions", () => {
     });
   });
 
-  it("ignores the removed size and timeout keys and keeps defaults", () => {
+  it("ignores unknown size and timeout keys and keeps defaults", () => {
     const r = resolveGitHubOptions(
-      { maxRepoSizeMB: 1000, cloneTimeoutSeconds: 2, clonePath: "/x" } as never,
+      { unknownSize: 1000, unknownTimeout: 2, clonePath: "/x" } as never,
       false,
     );
     expect(r).toEqual({ ...DEFAULTS, enabled: true, clonePath: "/x" });
@@ -924,27 +924,27 @@ describe("fetchViaApi paths (gh mocked to return API responses)", () => {
     expect(r!.text).toContain("Repository cloned to:");
   });
 
-  it("checkRepoSize: returns null when gh unavailable", async () => {
+  it("readRepoSizeKB: returns null when gh unavailable", async () => {
     makeGhUnavailable();
-    const size = await make().checkRepoSize("owner", "repo");
+    const size = await make().readRepoSizeKB("owner", "repo");
     expect(size).toBeNull();
   });
 
-  it("checkRepoSize: returns null on gh api error", async () => {
+  it("readRepoSizeKB: returns null on gh api error", async () => {
     makeGhAvailableApisFail();
-    const size = await make().checkRepoSize("owner", "repo");
+    const size = await make().readRepoSizeKB("owner", "repo");
     expect(size).toBeNull();
   });
 
-  it("checkRepoSize: returns numeric KB value", async () => {
+  it("readRepoSizeKB: returns numeric KB value", async () => {
     makeGhApiMock({ ".size": "12345" });
-    const size = await make().checkRepoSize("owner", "repo");
+    const size = await make().readRepoSizeKB("owner", "repo");
     expect(size).toBe(12345);
   });
 
-  it("checkRepoSize: returns null for non-numeric output", async () => {
+  it("readRepoSizeKB: returns null for non-numeric output", async () => {
     makeGhApiMock({ ".size": "not-a-number" });
-    const size = await make().checkRepoSize("owner", "repo");
+    const size = await make().readRepoSizeKB("owner", "repo");
     expect(size).toBeNull();
   });
 

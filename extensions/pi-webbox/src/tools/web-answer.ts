@@ -26,7 +26,7 @@ import {
   renderPartialLine,
   renderStatusLine,
   responsiveText,
-  shortLine,
+  collapseToOneLine,
 } from "./render.ts";
 
 /** What a `web_answer` call reports to a renderer or a caller. */
@@ -143,7 +143,7 @@ export function createWebAnswerTool(caller: ProviderCaller) {
       return renderCallLine(
         theme,
         "WebAnswer",
-        `"${shortLine(query)}"`,
+        `"${collapseToOneLine(query)}"`,
         args.provider ? ` via ${args.provider}` : "",
       );
     },

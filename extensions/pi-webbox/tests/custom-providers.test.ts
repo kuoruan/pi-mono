@@ -20,7 +20,11 @@ import type {
   SearchCallContext,
 } from "#src/catalog/types.ts";
 import { defineProvider, isBatchFetchOperation } from "#src/catalog/types.ts";
-import { validateAnswerResponse, validateSearchResponse } from "#src/catalog/validate.ts";
+import {
+  validateAnswerResponse,
+  validateFetchResponse,
+  validateSearchResponse,
+} from "#src/catalog/validate.ts";
 import { resolveProviderByName } from "#src/config/provider-resolution.ts";
 import type { FetchContentResult } from "#src/fetch/content.ts";
 import { executeFetch } from "#src/fetch/engine.ts";
@@ -209,6 +213,7 @@ describe("loadProviderModules — the module contract", () => {
       {
         query: "pi",
         context: {
+          filters: {},
           maxResults: 3,
           signal: undefined,
           creds: { apiKey: "secret", baseUrl: "https://echo.test" },
@@ -316,7 +321,9 @@ describe("loadProviderModules — the module contract", () => {
         options: {},
       },
     });
-    expect(prepareProvider(result, {}, { tool: "fetch", bound: "single" }).maxBatch).toBe(1);
+    expect(prepareProvider(result, {}, { tool: "fetch", bound: "single" }).candidate.maxBatch).toBe(
+      1,
+    );
   });
 
   it("takes a bare module object as the export when there is no default", async () => {
@@ -391,14 +398,42 @@ describe("loadProviderModules — skips and diagnostics", () => {
     ],
     ["missing-search-run", { name: "x", label: "X", search: {} }, /search\.run must be a function/],
     [
-      "bad-search-features",
-      { name: "x", label: "X", search: { run: searchRun, features: 1 } },
-      /search\.features must be an object when set/,
+      "bad-search-filters",
+      { name: "x", label: "X", search: { run: searchRun, filters: 1 } },
+      /search\.filters must be an object when set/,
     ],
     [
-      "bad-search-feature",
-      { name: "x", label: "X", search: { run: searchRun, features: { recency: "yes" } } },
-      /search\.features\.recency must be a boolean when set/,
+      "bad-search-filters-supported-type",
+      { name: "x", label: "X", search: { run: searchRun, filters: { supported: "recency" } } },
+      /search\.filters\.supported must be a non-empty array of filter keys/,
+    ],
+    [
+      "bad-search-filters-supported-empty",
+      { name: "x", label: "X", search: { run: searchRun, filters: { supported: [] } } },
+      /search\.filters\.supported must be a non-empty array of filter keys/,
+    ],
+    [
+      "bad-search-filters-supported-unknown",
+      { name: "x", label: "X", search: { run: searchRun, filters: { supported: ["bogus"] } } },
+      /search\.filters\.supported entries must be one of: recency, includeDomains, excludeDomains, language, region/,
+    ],
+    [
+      "bad-search-filters-supported-duplicate",
+      {
+        name: "x",
+        label: "X",
+        search: { run: searchRun, filters: { supported: ["recency", "recency"] } },
+      },
+      /search\.filters\.supported must not repeat "recency"/,
+    ],
+    [
+      "bad-search-filters-validate",
+      {
+        name: "x",
+        label: "X",
+        search: { run: searchRun, filters: { supported: ["recency"], validate: true } },
+      },
+      /search\.filters\.validate must be a function when set/,
     ],
     [
       "bad-answer",
@@ -637,6 +672,48 @@ describe("loadProviderModules — skips and diagnostics", () => {
     },
   );
 
+  it("rejects a filter key array whose iterator yields nothing", async () => {
+    const supported = ["recency"];
+    Object.defineProperty(supported, Symbol.iterator, {
+      value: function* () {},
+    });
+    writeModules(["empty-iterator.ts"]);
+    const result = await loadProviderModules({
+      builtin: [],
+      importModule: importFrom({
+        "empty-iterator.ts": {
+          default: { name: "x", label: "X", search: { run: searchRun, filters: { supported } } },
+        },
+      }),
+    });
+    expect(result.metas).toEqual([]);
+    expect(result.diagnostics).toHaveLength(1);
+    expect(result.diagnostics[0]?.reason).toBe(
+      "search.filters.supported must be a non-empty array of filter keys",
+    );
+  });
+
+  it("snapshots only declared fields from a module with unknown extra fields", async () => {
+    writeModules(["extra-fields.ts"]);
+    const result = await loadProviderModules({
+      builtin: [],
+      importModule: importFrom({
+        "extra-fields.ts": {
+          default: {
+            name: "x",
+            label: "X",
+            extraProviderField: "ignored",
+            search: { run: searchRun, extraOperationField: "ignored" },
+          },
+        },
+      }),
+    });
+    expect(result.diagnostics).toEqual([]);
+    expect(result.metas).toHaveLength(1);
+    expect(Object.keys(result.metas[0] ?? {})).toEqual(["name", "label", "search"]);
+    expect(Object.keys(result.metas[0]?.search ?? {})).toEqual(["run"]);
+  });
+
   it("contains a throwing property read to its own file", async () => {
     // Reading the export is part of the per-file boundary: a getter that throws
     // must not abort the modules after it.
@@ -693,6 +770,68 @@ describe("loadProviderModules — skips and diagnostics", () => {
     ).resolves.toEqual({ results: [] });
     expect(reads.get("search")).toBe(1);
     expect(reads.get("run")).toBe(1);
+  });
+
+  it("reads search.filters once and binds validate to the provider", async () => {
+    writeModules(["filtered.ts"]);
+    const reads = new Map<string, number>();
+    const counted = (field: string, value: unknown) => ({
+      enumerable: true,
+      get() {
+        reads.set(field, (reads.get(field) ?? 0) + 1);
+        return value;
+      },
+    });
+    const policy: Record<string, unknown> = {};
+    const validate = function (this: { marker: string }, filters: { region?: string }) {
+      return `${this.marker}:${filters.region ?? "none"}`;
+    };
+    Object.defineProperty(policy, "supported", counted("supported", ["region"]));
+    Object.defineProperty(policy, "validate", counted("validate", validate));
+    const provider = {
+      name: "filtered",
+      label: "Filtered",
+      marker: "mine",
+      search: { run: searchRun, filters: policy },
+    };
+    const result = await loadProviderModules({
+      builtin: [],
+      importModule: importFrom({ "filtered.ts": { default: provider } }),
+    });
+
+    expect(result.metas).toHaveLength(1);
+    const filters = result.metas[0]?.search?.filters;
+    expect(filters?.supported).toEqual(["region"]);
+    expect(filters?.validate?.({ region: "us" })).toBe("mine:us");
+    expect(reads.get("supported")).toBe(1);
+    expect(reads.get("validate")).toBe(1);
+  });
+
+  it("reads connection.apiKey.required once", async () => {
+    writeModules(["key-once.ts"]);
+    let reads = 0;
+    const apiKey = Object.defineProperty({ env: ["ONCE_KEY"] }, "required", {
+      enumerable: true,
+      get() {
+        reads++;
+        if (reads > 1) throw new Error("required read twice");
+        return true;
+      },
+    });
+    const provider = {
+      name: "key-once",
+      label: "Key Once",
+      connection: { apiKey },
+      search: { run: async () => ({ results: [] }) },
+    };
+    const result = await loadProviderModules({
+      builtin: [],
+      importModule: importFrom({ "key-once.ts": { default: provider } }),
+    });
+
+    expect(result.metas).toHaveLength(1);
+    expect(result.metas[0]?.connection?.apiKey?.required).toBe(true);
+    expect(reads).toBe(1);
   });
 
   it("snapshots a single-URL fetch operation once", async () => {
@@ -1093,6 +1232,59 @@ describe("a module that answers", () => {
     );
   });
 
+  it("snapshots response fields once and forwards extra fields", () => {
+    let citationReads = 0;
+    const answer = { answer: "a" } as Record<string, unknown>;
+    Object.defineProperty(answer, "citations", {
+      enumerable: true,
+      get() {
+        citationReads++;
+        if (citationReads > 1) throw new Error("citations read twice");
+        return [{ url: "https://a.test" }];
+      },
+    });
+    Object.defineProperty(answer, "extra", {
+      enumerable: true,
+      get() {
+        return "kept";
+      },
+    });
+    expect(validateAnswerResponse("answering", answer)).toEqual({
+      answer: "a",
+      citations: [{ url: "https://a.test" }],
+      extra: "kept",
+    });
+    expect(citationReads).toBe(1);
+
+    let resultReads = 0;
+    const search = {} as Record<string, unknown>;
+    Object.defineProperty(search, "results", {
+      enumerable: true,
+      get() {
+        resultReads++;
+        if (resultReads > 1) throw new Error("results read twice");
+        return [{ title: "t", url: "https://a.test", snippet: "s" }];
+      },
+    });
+    expect(validateSearchResponse("shape", search)).toEqual({
+      results: [{ title: "t", url: "https://a.test", snippet: "s" }],
+    });
+    expect(resultReads).toBe(1);
+
+    let binaryReads = 0;
+    const fetched = { text: "ok" } as Record<string, unknown>;
+    Object.defineProperty(fetched, "binary", {
+      enumerable: true,
+      get() {
+        binaryReads++;
+        if (binaryReads > 1) throw new Error("binary read twice");
+        return undefined;
+      },
+    });
+    expect(validateFetchResponse("shape", fetched)).toEqual({ text: "ok" });
+    expect(binaryReads).toBe(1);
+  });
+
   it("drops duplicate answer citations and rejects an empty URL", () => {
     expect(
       validateAnswerResponse("answering", {
@@ -1368,6 +1560,7 @@ describe("a user provider's injected input", () => {
     expect(calls[0]).toEqual({
       query: "q",
       context: {
+        filters: {},
         maxResults: 3,
         signal: undefined,
         creds: { apiKey: undefined, baseUrl: undefined },
@@ -1874,10 +2067,10 @@ describe("a module's fetchPage scoping", () => {
     expect(transportCalls).toHaveLength(0);
   });
 
-  it("rejects the old string argument rather than silently losing the format", async () => {
+  it("rejects a string where options must be an object rather than defaulting the format", async () => {
     const provider = await loadFetchProvider(async (urls, { fetchPage }) => {
       const response = await (
-        fetchPage as unknown as (url: string, legacy: string) => Promise<{ text: string }>
+        fetchPage as unknown as (url: string, options: string) => Promise<{ text: string }>
       )(urls[0]!, "raw");
       return [{ ok: true as const, url: urls[0]!, response }];
     });

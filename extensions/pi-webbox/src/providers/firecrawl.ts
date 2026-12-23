@@ -4,6 +4,7 @@ import type {
   FetchResponse,
   ProviderDefinition,
   SearchCallContext,
+  SearchFilters,
   SearchResponse,
 } from "#src/catalog/types.ts";
 import {
@@ -20,7 +21,7 @@ const FIRECRAWL_API_KEY_ENV_VAR = "FIRECRAWL_API_KEY";
 const FIRECRAWL_URL_ENV_VAR = "FIRECRAWL_API_URL";
 const FIRECRAWL_PROVIDER_NAME = "firecrawl";
 const FIRECRAWL_PROVIDER_LABEL = "Firecrawl";
-const FIRECRAWL_TIME_RANGE: Record<NonNullable<SearchCallContext["recency"]>, string> = {
+const FIRECRAWL_TIME_RANGE: Record<NonNullable<SearchFilters["recency"]>, string> = {
   day: "qdr:d",
   week: "qdr:w",
   month: "qdr:m",
@@ -28,6 +29,7 @@ const FIRECRAWL_TIME_RANGE: Record<NonNullable<SearchCallContext["recency"]>, st
 };
 
 const firecrawlFilter = defineSearchFilter(FIRECRAWL_PROVIDER_NAME, {
+  supported: ["recency", "region"],
   forbidIncludeWithExclude: true,
 });
 
@@ -81,15 +83,10 @@ export const FIRECRAWL_PROVIDER_META = {
   },
   headers: { api: true },
   search: {
-    features: {
-      recency: true,
-      includeDomains: true,
-      excludeDomains: true,
-      region: true,
-    },
-    validateOptions: (options) => firecrawlFilter.assertOptions(options),
+    filters: firecrawlFilter.filters,
     async run(query: string, context: SearchCallContext): Promise<SearchResponse> {
-      const { maxResults, signal, recency, includeDomains, excludeDomains, region } = context;
+      const { maxResults, signal, filters } = context;
+      const { recency, includeDomains, excludeDomains, region } = filters;
       const baseUrl = providerBaseUrl(context);
       const apiKey = providerApiKey(context);
       const request = providerRequest(context);
@@ -114,6 +111,7 @@ export const FIRECRAWL_PROVIDER_META = {
         res,
         FIRECRAWL_PROVIDER_LABEL,
         "Search",
+        context.signal,
       );
       if (raw.success === false)
         throw vendorFailure(FIRECRAWL_PROVIDER_LABEL, "Search", raw, "search failed");
@@ -150,6 +148,7 @@ export const FIRECRAWL_PROVIDER_META = {
         res,
         FIRECRAWL_PROVIDER_LABEL,
         "Fetch",
+        context.signal,
       );
 
       if (!raw.success)

@@ -50,7 +50,12 @@ export const DEEPSEEK_PROVIDER_META = {
         signal,
       });
 
-      const raw = await readApiJson<DeepSeekSearchResponse>(res, DEEPSEEK_PROVIDER_LABEL, "Search");
+      const raw = await readApiJson<DeepSeekSearchResponse>(
+        res,
+        DEEPSEEK_PROVIDER_LABEL,
+        "Search",
+        context.signal,
+      );
       // `summary` is the passage written for a model; `snippet` is the short one
       // for a result list, kept when no summary came back.
       return {

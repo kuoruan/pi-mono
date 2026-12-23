@@ -21,7 +21,8 @@ function invalidAnswer(providerName: string, where: string): Error {
  */
 export function validateAnswerResponse(providerName: string, response: unknown): AnswerResponse {
   if (!isRecord(response)) throw invalidAnswer(providerName, "expected an object");
-  const { answer, citations } = response;
+  const input = { ...response };
+  const { answer, citations } = input;
   if (typeof answer !== "string") throw invalidAnswer(providerName, "answer is not a string");
   if (!Array.isArray(citations)) {
     throw invalidAnswer(providerName, "citations is not an array");
@@ -46,7 +47,7 @@ export function validateAnswerResponse(providerName: string, response: unknown):
     seenUrls.add(url);
     validated.push(title === undefined ? { url } : { url, title });
   }
-  return { ...response, answer, citations: validated };
+  return { ...input, answer, citations: validated };
 }
 
 function invalidSearch(providerName: string, where: string): Error {
@@ -70,7 +71,8 @@ export function validateSearchResponse(
   maxResults?: number,
 ): SearchResponse {
   if (!isRecord(response)) throw invalidSearch(providerName, "expected an object");
-  const { results } = response;
+  const input = { ...response };
+  const { results } = input;
   if (!Array.isArray(results)) throw invalidSearch(providerName, "results is not an array");
   const kept = maxResults === undefined ? results : results.slice(0, maxResults);
   const validated: SearchResponse["results"] = [];
@@ -90,7 +92,7 @@ export function validateSearchResponse(
     }
     validated.push({ title, url, snippet });
   }
-  return { ...response, results: validated };
+  return { ...input, results: validated };
 }
 
 function invalidFetchResponse(providerName: string, where: string): Error {
@@ -106,6 +108,7 @@ function invalidFetchResponse(providerName: string, where: string): Error {
  */
 export function validateFetchResponse(providerName: string, response: unknown): FetchResponse {
   if (!isRecord(response)) throw invalidFetchResponse(providerName, "expected an object");
+  const input = { ...response };
   const {
     text,
     title,
@@ -115,7 +118,7 @@ export function validateFetchResponse(providerName: string, response: unknown): 
     pageCount,
     finalUrl,
     binary,
-  } = response;
+  } = input;
   if (typeof text !== "string") throw invalidFetchResponse(providerName, "text is not a string");
   if (title !== undefined && typeof title !== "string") {
     throw invalidFetchResponse(providerName, "title is not a string");
@@ -148,17 +151,17 @@ export function validateFetchResponse(providerName: string, response: unknown): 
     }
     validatedBinary = { bytes, extension };
   }
-  const validated: FetchResponse = { ...response, text };
-  if (title !== undefined) validated.title = title;
-  if (contentType !== undefined) validated.contentType = contentType;
-  if (contentLength !== undefined) validated.contentLength = contentLength;
-  if (originalContentType !== undefined) validated.originalContentType = originalContentType;
-  if (pageCount !== undefined) validated.pageCount = pageCount;
-  if (finalUrl !== undefined) validated.finalUrl = finalUrl;
-  if (validatedBinary !== undefined) {
-    validated.binary = validatedBinary;
-  }
-  return validated;
+  return {
+    ...input,
+    text,
+    ...(title !== undefined ? { title } : {}),
+    ...(contentType !== undefined ? { contentType } : {}),
+    ...(contentLength !== undefined ? { contentLength } : {}),
+    ...(originalContentType !== undefined ? { originalContentType } : {}),
+    ...(pageCount !== undefined ? { pageCount } : {}),
+    ...(finalUrl !== undefined ? { finalUrl } : {}),
+    ...(validatedBinary !== undefined ? { binary: validatedBinary } : {}),
+  };
 }
 
 function invalidFetchOutcomes(providerName: string, where: string): Error {

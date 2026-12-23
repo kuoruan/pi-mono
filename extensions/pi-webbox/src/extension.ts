@@ -16,9 +16,13 @@ import type { ExtensionAPI, ToolDefinition } from "@earendil-works/pi-coding-age
 import { loadProviderModules } from "#src/catalog/module-loader.ts";
 import { BUILTIN_PROVIDERS } from "#src/catalog/registry.ts";
 import type { PageFetcher } from "#src/catalog/types.ts";
-import { registerWebSearchConfigCommand } from "#src/commands/webbox.ts";
+import { registerWebboxCommand } from "#src/commands/webbox.ts";
 import { createConfigStore, type ConfigStore } from "#src/config/config.ts";
-import { createInterceptorChain, type InterceptorChain } from "#src/fetch/interceptors/index.ts";
+import {
+  createInterceptorChain,
+  type ConsumerOptIn,
+  type InterceptorChain,
+} from "#src/fetch/interceptors/index.ts";
 import { ProviderCaller } from "#src/runtime/prepare.ts";
 import { createSession, type WebboxSession } from "#src/session.ts";
 import { createWebAnswerTool } from "#src/tools/web-answer.ts";
@@ -47,9 +51,7 @@ export interface RegisterOptions {
    * write the config file. The user's `interceptors` config still wins: it is
    * read after this and overrides it in either direction. Default OFF.
    */
-  interceptors?: {
-    github?: boolean;
-  };
+  interceptors?: ConsumerOptIn;
   /**
    * The page fetcher this load uses instead of the production one. It is the
    * only way to keep the *page pipeline* off the real network: that pipeline
@@ -109,7 +111,7 @@ export async function registerWebTools(pi: ExtensionAPI, opts?: RegisterOptions)
   if (session.providers.answer) {
     registerSchemaTool(pi, session, () => createWebAnswerTool(caller));
   }
-  registerWebSearchConfigCommand(pi, session);
+  registerWebboxCommand(pi, session);
 }
 
 /**

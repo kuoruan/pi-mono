@@ -32,7 +32,7 @@ import { createSystemPageFetcher } from "#src/fetch/page.ts";
  * The provider each registered tool uses, with the tier that decided it. Keyed
  * by capability, so one list defines the slots (`PROVIDER_TOOLS`).
  */
-export type SessionProviders = Readonly<Partial<Record<ProviderTool, ActiveProvider>>>;
+export type SessionProviders = Readonly<Record<ProviderTool, ActiveProvider | undefined>>;
 
 /** What a config, once resolved, would change about the running load. */
 export interface SessionChange {
@@ -53,9 +53,11 @@ export interface SessionChange {
  * @returns The provider behind each slot that has one.
  */
 export function bindingsOf(scope: ToolScope): SessionProviders {
-  const bindings: Partial<Record<ProviderTool, ActiveProvider>> = {};
-  for (const tool of PROVIDER_TOOLS) bindings[tool] = activeProviderOf(scope[tool]);
-  return Object.freeze(bindings);
+  return Object.freeze({
+    search: activeProviderOf(scope.search),
+    fetch: activeProviderOf(scope.fetch),
+    answer: activeProviderOf(scope.answer),
+  });
 }
 
 function diffSession(

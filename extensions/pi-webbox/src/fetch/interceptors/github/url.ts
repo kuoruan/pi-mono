@@ -135,13 +135,18 @@ function githubPathSegments(url: string): string[] | null {
   return parsed.pathname.split("/").filter(Boolean).map(decodeSegment);
 }
 
+interface OwnerRepo {
+  owner: string;
+  repo: string;
+}
+
 /**
  * Reads the owner and repository names from the leading path segments.
  *
  * @param segments - The decoded path segments.
  * @returns The validated owner/repo pair, or `null` when either is unsafe.
  */
-function parseOwnerRepo(segments: string[]): { owner: string; repo: string } | null {
+function parseOwnerRepo(segments: string[]): OwnerRepo | null {
   const [owner, repoName] = segments;
   if (isNullOrUndef(owner) || isNullOrUndef(repoName)) return null;
   const repo = repoName.replace(/\.git$/, "");

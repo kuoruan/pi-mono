@@ -1,4 +1,9 @@
-import type { ProviderDefinition, SearchCallContext, SearchResponse } from "#src/catalog/types.ts";
+import type {
+  ProviderDefinition,
+  SearchCallContext,
+  SearchFilters,
+  SearchResponse,
+} from "#src/catalog/types.ts";
 import { providerApiKey, providerRequest, toSearchResults } from "#src/providers/vendor.ts";
 import { readApiJson } from "#src/support/http.ts";
 import { defineSearchFilter } from "#src/support/search-filters.ts";
@@ -9,7 +14,7 @@ const DOUBAO_API_URL = "https://open.feedcoopapi.com/search_api";
 const DOUBAO_API_KEY_ENV_VAR = "DOUBAO_API_KEY";
 const DOUBAO_PROVIDER_NAME = "doubao";
 const DOUBAO_PROVIDER_LABEL = "Doubao";
-const DOUBAO_TIME_RANGE: Record<NonNullable<SearchCallContext["recency"]>, string> = {
+const DOUBAO_TIME_RANGE: Record<NonNullable<SearchFilters["recency"]>, string> = {
   day: "OneDay",
   week: "OneWeek",
   month: "OneMonth",
@@ -17,6 +22,7 @@ const DOUBAO_TIME_RANGE: Record<NonNullable<SearchCallContext["recency"]>, strin
 };
 
 const doubaoFilter = defineSearchFilter(DOUBAO_PROVIDER_NAME, {
+  supported: ["recency", "includeDomains"],
   maxExcludeDomains: 5,
 });
 
@@ -45,19 +51,15 @@ export const DOUBAO_PROVIDER_META = {
   connection: { apiKey: { required: true, env: [DOUBAO_API_KEY_ENV_VAR] } },
   headers: { api: true },
   search: {
-    features: {
-      recency: true,
-      includeDomains: true,
-      excludeDomains: true,
-    },
-    validateOptions: (options) => doubaoFilter.assertOptions(options),
+    filters: doubaoFilter.filters,
     /**
      * @param query - The search query.
      * @param context - The search options, credentials and cancellation.
      * @returns The results the tool reports.
      */
     async run(query: string, context: SearchCallContext): Promise<SearchResponse> {
-      const { maxResults, signal, recency, includeDomains, excludeDomains } = context;
+      const { maxResults, signal, filters } = context;
+      const { recency, includeDomains, excludeDomains } = filters;
       const apiKey = providerApiKey(context);
       const request = providerRequest(context);
       const filter = {
@@ -81,7 +83,12 @@ export const DOUBAO_PROVIDER_META = {
         signal,
       });
 
-      const raw = await readApiJson<DoubaoSearchResponse>(res, DOUBAO_PROVIDER_LABEL, "Search");
+      const raw = await readApiJson<DoubaoSearchResponse>(
+        res,
+        DOUBAO_PROVIDER_LABEL,
+        "Search",
+        context.signal,
+      );
       // The vendor documents `Snippet` as list-only and `Summary` as the passage
       // meant for a model; `Content` is the page body.
       return {

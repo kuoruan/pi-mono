@@ -8,7 +8,7 @@
  * `authorization` replaces the adapter's `Authorization` instead of sending a duplicate.
  */
 
-import type { ProviderHeaders } from "#src/catalog/types.ts";
+import type { HeaderMap, ProviderHeaders } from "#src/catalog/types.ts";
 import { WILDCARD_ORIGIN } from "#src/constants.ts";
 
 /**
@@ -46,6 +46,11 @@ export function isValidHeader(name: string, value: string): boolean {
   return value.trim() !== "";
 }
 
+interface HeaderPair {
+  name: string;
+  value: string;
+}
+
 /**
  * Puts `custom` over `base`, matching names case-insensitively.
  *
@@ -58,10 +63,10 @@ export function isValidHeader(name: string, value: string): boolean {
  * @returns A new header map.
  */
 export function mergeHeaders(
-  base: Readonly<Record<string, string>>,
-  custom: Readonly<Record<string, string>> | undefined,
+  base: HeaderMap,
+  custom: HeaderMap | undefined,
 ): Record<string, string> {
-  const merged = new Map<string, { name: string; value: string }>();
+  const merged = new Map<string, HeaderPair>();
   for (const [name, value] of Object.entries(base)) {
     merged.set(name.toLowerCase(), { name, value });
   }
@@ -79,9 +84,6 @@ export function mergeHeaders(
  * @param origin - The origin of the request about to be made.
  * @returns The headers to add, possibly empty.
  */
-export function targetHeadersFor(
-  headers: ProviderHeaders | undefined,
-  origin: string,
-): Readonly<Record<string, string>> {
+export function targetHeadersFor(headers: ProviderHeaders | undefined, origin: string): HeaderMap {
   return mergeHeaders(headers?.target[WILDCARD_ORIGIN] ?? {}, headers?.target[origin] ?? {});
 }

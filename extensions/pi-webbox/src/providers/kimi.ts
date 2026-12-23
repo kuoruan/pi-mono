@@ -27,6 +27,7 @@ const KIMI_PROVIDER_LABEL = "Kimi";
 const KIMI_MAX_RESULTS = 20;
 
 const kimiFilter = defineSearchFilter(KIMI_PROVIDER_NAME, {
+  supported: ["recency"],
   maxIncludeDomains: 5,
 });
 
@@ -56,18 +57,15 @@ export const KIMI_PROVIDER_META = {
   },
   headers: { api: true },
   search: {
-    features: {
-      recency: true,
-      includeDomains: true,
-    },
-    validateOptions: (options) => kimiFilter.assertOptions(options),
+    filters: kimiFilter.filters,
     /**
      * @param query - The search query.
      * @param context - The search options, credentials and cancellation.
      * @returns The results the tool reports.
      */
     async run(query: string, context: SearchCallContext): Promise<SearchResponse> {
-      const { maxResults, signal, recency, includeDomains } = context;
+      const { maxResults, signal, filters } = context;
+      const { recency, includeDomains } = filters;
       const baseUrl = providerBaseUrl(context);
       const apiKey = providerApiKey(context);
       const request = providerRequest(context);
@@ -89,7 +87,12 @@ export const KIMI_PROVIDER_META = {
         signal,
       });
 
-      const raw = await readApiJson<KimiSearchResponse>(res, KIMI_PROVIDER_LABEL, "Search");
+      const raw = await readApiJson<KimiSearchResponse>(
+        res,
+        KIMI_PROVIDER_LABEL,
+        "Search",
+        context.signal,
+      );
       // `text` is the page body, sent only when the request asked for it; the
       // summary is what a result carries otherwise.
       return {
@@ -129,7 +132,12 @@ export const KIMI_PROVIDER_META = {
         signal: context.signal,
       });
 
-      const raw = await readApiJson<KimiFetchResponse>(res, KIMI_PROVIDER_LABEL, "Fetch");
+      const raw = await readApiJson<KimiFetchResponse>(
+        res,
+        KIMI_PROVIDER_LABEL,
+        "Fetch",
+        context.signal,
+      );
       if (!raw.markdown) throw emptyContentError(KIMI_PROVIDER_LABEL, url);
       return {
         text: raw.markdown,

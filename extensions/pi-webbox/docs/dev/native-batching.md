@@ -82,7 +82,7 @@ The current `SearchOperation.run(query, context)` contract therefore remains sin
 
 ### One provider definition for built-ins and user modules
 
-Built-in providers and user-authored modules share one `ProviderDefinition` shape. The presence of an operation is the capability; `headers` optionally declares which configured header halves the provider reads, and `options` optionally declares string options with environment variables and defaults.
+Built-in providers and user-authored modules share one `ProviderDefinition` shape. A definition must declare at least one operation; `headers` optionally declares which configured header halves the provider reads, and `options` optionally declares string options with environment variables and defaults.
 
 ```ts
 interface ProviderOptionDeclaration {
@@ -98,6 +98,27 @@ interface ProviderCallContext {
   options: ProviderOptions;
 }
 
+interface SearchFilters {
+  readonly recency?: SearchRecency;
+  readonly includeDomains?: readonly string[];
+  readonly excludeDomains?: readonly string[];
+  readonly language?: string;
+  readonly region?: string;
+}
+
+type SearchFilterKey = keyof SearchFilters;
+
+interface SearchFilterPolicy {
+  readonly supported: readonly [SearchFilterKey, ...SearchFilterKey[]];
+  validate?(filters: SearchFilters): string | undefined;
+}
+
+interface SearchContext {
+  readonly filters: SearchFilters;
+  readonly maxResults: number;
+  readonly signal?: AbortSignal;
+}
+
 interface SearchCallContext extends SearchContext, ProviderCallContext {}
 interface FetchCallContext extends FetchContext, ProviderCallContext {
   fetchPage: FetchPage;
@@ -106,8 +127,7 @@ interface FetchBatchCallContext extends FetchCallContext, FetchBatchContext {}
 interface AnswerCallContext extends AnswerContext, ProviderCallContext {}
 
 interface SearchOperation {
-  readonly features?: SearchFeatures;
-  validateOptions?(options: SearchOptions): void;
+  readonly filters?: SearchFilterPolicy;
   run(query: string, context: SearchCallContext): Promise<SearchResponse>;
 }
 
@@ -119,6 +139,8 @@ type FetchQualityCheck = (
 interface SingleUrlFetchOperation {
   run(url: string, format: FetchFormat, context: FetchCallContext): Promise<FetchResponse>;
   quality?: FetchQualityCheck;
+  readonly maxBatch?: never;
+  readonly runMany?: never;
 }
 
 interface BatchFetchOperation {
@@ -128,6 +150,7 @@ interface BatchFetchOperation {
     context: FetchBatchCallContext,
   ): Promise<readonly FetchItemOutcome[]>;
   quality?: FetchQualityCheck;
+  readonly run?: never;
 }
 
 type FetchOperation = SingleUrlFetchOperation | BatchFetchOperation;
@@ -136,25 +159,38 @@ interface AnswerOperation {
   run(query: string, context: AnswerCallContext): Promise<AnswerResponse>;
 }
 
-interface ProviderDefinition {
+type ProviderDefinition = {
   readonly name: string;
   readonly label: string;
   readonly connection?: ProviderConnection;
   readonly headers?: ProviderHeaderUsage;
   readonly options?: Readonly<Record<string, ProviderOptionDeclaration>>;
-  readonly search?: SearchOperation;
-  readonly fetch?: FetchOperation;
-  readonly answer?: AnswerOperation;
-}
+} & (
+  | {
+      readonly search: SearchOperation;
+      readonly fetch?: FetchOperation;
+      readonly answer?: AnswerOperation;
+    }
+  | {
+      readonly search?: SearchOperation;
+      readonly fetch: FetchOperation;
+      readonly answer?: AnswerOperation;
+    }
+  | {
+      readonly search?: SearchOperation;
+      readonly fetch?: FetchOperation;
+      readonly answer: AnswerOperation;
+    }
+);
 ```
 
 `ProviderRuntime` carries the load's guarded `pageFetcher` and resolved `proxy` setting. The context factories in `src/catalog/context.ts` build every call context: they normalize `creds` and `options`, and `createFetchPage` binds `fetchPage` to the provider's configured `target` headers and the call's format and signal, validates the URL, options, headers and format, and throws a `configuration` `FetchError` when the load supplied no page fetcher. `fetchPage(url, options)` takes its target explicitly, so a batch call cannot lose the URL or leak headers across origins.
 
-`src/runtime/prepare.ts`'s `prepareProvider(catalog, config, { tool, bound?, override?, pageFetcher?, env? })` checks the provider has that capability, resolves its connection, readiness and declared options, and returns `{ providerName, definition, operation, creds, runtime, options, maxBatch, runMany }` (`maxBatch` is `1` and `runMany` wraps `run` for a single-URL operation). Built-in providers export `*_PROVIDER_META` as `ProviderDefinition` values: `http` declares the single-URL `run` shape and its short-HTML `quality` hook, while Tavily declares `maxBatch: 20` with `runMany`. No provider constructor, `bind`, or `capabilities` boolean is part of the contract.
+`src/runtime/prepare.ts`'s `prepareProvider(catalog, config, { tool, bound?, override?, pageFetcher?, env? })` checks the provider has that capability, resolves its connection, readiness and declared options, and returns `{ providerName, definition, creds, runtime, options, operation }`; for fetch it also returns `candidate: { name, maxBatch, quality?, runMany }`, normalizing a single-URL `run` operation to `maxBatch: 1` and wrapping `run`. Built-in providers export `*_PROVIDER_META` as `ProviderDefinition` values: `http` declares the single-URL `run` shape and its short-HTML `quality` hook, while Tavily declares `maxBatch: 20` with `runMany`. No provider constructor, `bind`, or `capabilities` boolean is part of the contract.
 
 A provider implementing search and fetch shares one connection declaration and option declarations and may reuse helpers, but each operation is independent. Validation of returned search, answer and fetch envelopes happens once at the host boundary (`src/catalog/validate.ts` for search/answer responses and fetch outcomes, with the tool or engine checking URL coverage) before a success attempt is recorded; provider errors keep their existing messages and the payload is not echoed.
 
-User modules default-export the same `ProviderDefinition` shape. The loader in `src/catalog/module-loader.ts` and its contract validator in `src/catalog/module-contract.ts` read and snapshot each operation's fields once under a per-file boundary, binds its functions to the exported provider object, rejects invalid shapes with a fixed diagnostic, and skips duplicate names. `defineProvider()` remains the only public identity helper. Old method names (`fetch` / `fetchMany`), the old `{ maxBatch, run }` fetch declaration, flat method forms, and `defineSearchOperation` / `defineFetchOperation` / `defineAnswerOperation` helpers are removed without a compatibility layer; use `run` and `runMany`.
+User modules default-export the same `ProviderDefinition` shape. The loader in `src/catalog/module-loader.ts` and its contract validator in `src/catalog/module-contract.ts` read and snapshot each operation's fields once under a per-file boundary, binds its functions to the exported provider object, rejects invalid shapes with a fixed diagnostic, and skips duplicate names. `defineProvider()` remains the only public identity helper.
 
 ### Outcome invariants
 
@@ -263,14 +299,14 @@ fetchPage(
 ): Promise<FetchResponse>
 ```
 
-`url` is required and must be a valid HTTP(S) URL; `format` defaults to the call's format. The old `fetchPage()` and `fetchPage("markdown")` forms are rejected with an explicit TypeError rather than silently defaulting; the string form is rejected by checking that options, when present, is an object and that the first argument is a valid HTTP(S) URL. `fetchPage` still uses the guarded local HTTP pipeline, the provider's configured `target` headers for each URL origin, and the call's cancellation signal; extra headers must pass the existing header validation. The loader snapshots the fetch operation including its optional `quality` hook; the host validates returned outcomes and each `FetchResponse` through the shared validator before accepting a success. Provider modules declare either the single-URL `run` shape or the batch `maxBatch` + `runMany` shape, not both.
+`url` is required and must be a valid HTTP(S) URL; `format` defaults to the call's format. An options argument, when present, must be an object; an invalid URL or non-object options throws a `TypeError`. `fetchPage` uses the guarded local HTTP pipeline, the provider's configured `target` headers for each URL origin, and the call's cancellation signal; extra headers must pass the existing header validation. The loader snapshots the fetch operation including its optional `quality` hook; the host validates returned outcomes and each `FetchResponse` through the shared validator before accepting a success. Provider modules declare either the single-URL `run` shape or the batch `maxBatch` + `runMany` shape, not both.
 
 ## No configuration switch
 
 Native batching is automatic for a multi-URL call when the selected provider adapter declares `maxBatch > 1`. There is no `fetch.nativeBatch` config key. Native batching is an adapter transport choice, not an independent user policy, so there is no policy to configure:
 
 - Providers without a verified native multi-URL endpoint declare the single-URL `run` shape and run with `maxBatch: 1`.
-- Admission requires reliable per-URL attribution, pre-send validation of known per-URL constraints, an acceptable shared-failure risk, and checked vendor limits and billing rules. If those do not hold, the adapter declares `maxBatch: 1`.
+- Admission requires reliable per-URL attribution, pre-send validation of known per-URL constraints, an acceptable shared-failure risk, and checked vendor limits and billing rules. If those do not hold, the adapter declares the single-URL `run` shape; the host normalizes it to `maxBatch: 1`.
 - Users who want independent per-URL requests can issue separate single-URL calls; no config branch or second execution engine is added for that.
 
 If operational evidence later shows a provider's native batch is harmful, the local response is to lower that adapter's `maxBatch` to `1` and revisit its admission evidence. A deployment-wide policy would need a separate design and the same stage engine; it is not needed now.

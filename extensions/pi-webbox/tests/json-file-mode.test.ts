@@ -50,7 +50,7 @@ describe("saveJsonFile — real filesystem", () => {
   it.skipIf(!isPosix)("replaces a pre-existing, group-readable config privately", () => {
     const root = makeRoot();
     const path = join(root, "config.json");
-    // What an older build left behind: group-readable bytes.
+    // A pre-existing config with wider permissions.
     writeFileSync(path, JSON.stringify({ provider: "searxng" }), { mode: 0o644 });
     chmodSync(path, 0o644);
     expect(statSync(path).mode & 0o777).toBe(0o644);

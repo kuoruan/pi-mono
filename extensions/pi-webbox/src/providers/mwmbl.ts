@@ -5,8 +5,7 @@ import {
   providerRequest,
   toSearchResults,
 } from "#src/providers/vendor.ts";
-import { classifyHttpStatus, FetchError } from "#src/support/errors.ts";
-import { capErrorBody, parseJsonBody, readErrorText } from "#src/support/http.ts";
+import { apiError, parseJsonBody, type HttpStatusHints } from "#src/support/http.ts";
 
 export const MWMBL_DEFAULT_URL = "https://api.mwmbl.org";
 const MWMBL_SEARCH_PATH = "/api/v2/search/";
@@ -17,7 +16,7 @@ const MWMBL_PROVIDER_LABEL = "Mwmbl";
 
 // Limits are per IP for anonymous calls: 1,000/month at 1 req/s. A configured
 // key raises the free quota to 2,000/month and identifies the caller.
-const MWMBL_STATUS_HINTS: Partial<Record<number, string>> = {
+const MWMBL_STATUS_HINTS: HttpStatusHints = {
   401: " (check MWMBL_API_KEY or apiKeys.mwmbl)",
   403: " (check MWMBL_API_KEY or apiKeys.mwmbl)",
   429: " (rate limit or monthly quota exceeded; see https://developer.mwmbl.org/)",
@@ -31,15 +30,6 @@ interface MwmblRawResult {
 
 interface MwmblRawResponse {
   results?: MwmblRawResult[];
-}
-
-async function searchApiError(res: Response): Promise<Error> {
-  const body = await readErrorText(res);
-  return new FetchError(
-    classifyHttpStatus(res.status),
-    `${MWMBL_PROVIDER_LABEL} Search API error (${res.status})${MWMBL_STATUS_HINTS[res.status] ?? ""}: ${capErrorBody(body)}`,
-    { status: res.status },
-  );
 }
 
 export const MWMBL_PROVIDER_META = {
@@ -66,8 +56,17 @@ export const MWMBL_PROVIDER_META = {
         headers,
         signal,
       });
-      if (!res.ok) throw await searchApiError(res);
-      const raw = await parseJsonBody<MwmblRawResponse>(res, MWMBL_PROVIDER_LABEL, "Search");
+      if (!res.ok)
+        throw await apiError(MWMBL_PROVIDER_LABEL, "Search", res, {
+          hints: MWMBL_STATUS_HINTS,
+          signal: context.signal,
+        });
+      const raw = await parseJsonBody<MwmblRawResponse>(
+        res,
+        MWMBL_PROVIDER_LABEL,
+        "Search",
+        context.signal,
+      );
       return {
         results: toSearchResults(raw.results, (r) => ({
           title: r.title,

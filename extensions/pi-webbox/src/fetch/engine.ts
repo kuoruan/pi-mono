@@ -341,9 +341,8 @@ export async function executeFetch(
       let cacheHit;
       if (options.cache && !options.fresh) {
         try {
-          if (options.cache.isCacheable(candidate.name, state.url)) {
-            cacheHit = await options.cache.lookup(candidate.name, state.url, options.format);
-          }
+          const key = { provider: candidate.name, url: state.url, format: options.format };
+          if (options.cache.isCacheable(key)) cacheHit = await options.cache.lookup(key);
         } catch {
           cacheHit = undefined;
         }

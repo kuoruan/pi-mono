@@ -17,11 +17,14 @@ import type {
   FetchQualityCheck,
   ProviderConnection,
   ProviderDefinition,
+  ProviderModuleMeta,
   ProviderOptionDeclaration,
-  SearchFeatures,
+  SearchFilterKey,
+  SearchFilterPolicy,
   SearchOperation,
   SingleUrlFetchOperation,
 } from "./types.ts";
+import { hasSearchFilterKeys, isSearchFilterKey, SEARCH_FILTER_KEYS } from "./types.ts";
 
 // A field read that either yields a value or the reason it cannot be used.
 type Read<T> = { ok: true; value: T } | { ok: false; reason: string };
@@ -101,16 +104,22 @@ function readApiKeyDeclaration(value: unknown): Read<ProviderConnection["apiKey"
   if (!isRecord(value)) {
     return { ok: false, reason: "connection.apiKey must be an object when set" };
   }
-  if (typeof value.required !== "boolean") {
+  const required = value.required;
+  if (typeof required !== "boolean") {
     return { ok: false, reason: "connection.apiKey.required must be a boolean" };
   }
   const env = readEnvList("connection.apiKey.env", value.env);
   if (!env.ok) return env;
-  return { ok: true, value: { required: value.required, env: env.value } };
+  return { ok: true, value: { required, env: env.value } };
+}
+
+interface PerCapabilityBaseUrlEntry {
+  tool: (typeof PROVIDER_TOOLS)[number];
+  entry: unknown;
 }
 
 function readSplitBaseUrls(
-  perCapability: ReadonlyArray<{ tool: (typeof PROVIDER_TOOLS)[number]; entry: unknown }>,
+  perCapability: ReadonlyArray<PerCapabilityBaseUrlEntry>,
 ): Read<BaseUrlsByCapability> {
   const split: BaseUrlsByCapability = {};
   for (const { tool, entry } of perCapability) {
@@ -176,33 +185,62 @@ function readConnection(value: unknown): Read<ProviderConnection | undefined> {
 }
 
 /**
- * Reads a module's optional search feature declaration exactly once.
+ * Reads a module's optional search-filter policy and snapshots its supported
+ * keys once.
  *
  * @param path - Where the declaration sits, for diagnostics.
  * @param value - The value as read from the operation object.
- * @returns The features (absent when unset), or the reason they are not usable.
+ * @param provider - The exported provider used as `this` for `validate`.
+ * @returns The policy (absent when unset), or the reason it is not usable.
  */
-function readSearchFeatures(value: unknown, path: string): Read<SearchFeatures | undefined> {
+function readSearchFilters(
+  value: unknown,
+  path: string,
+  provider: object,
+): Read<SearchFilterPolicy | undefined> {
   if (value === undefined) return { ok: true, value: undefined };
   if (!isRecord(value)) {
     return { ok: false, reason: `${path} must be an object when set` };
   }
-  const features: SearchFeatures = {};
-  for (const field of [
-    "recency",
-    "includeDomains",
-    "excludeDomains",
-    "language",
-    "region",
-  ] as const) {
-    const entry = value[field];
-    if (entry === undefined) continue;
-    if (typeof entry !== "boolean") {
-      return { ok: false, reason: `${path}.${field} must be a boolean when set` };
-    }
-    features[field] = entry;
+  const declared = value.supported;
+  if (!Array.isArray(declared) || declared.length === 0) {
+    return {
+      ok: false,
+      reason: `${path}.supported must be a non-empty array of filter keys`,
+    };
   }
-  return { ok: true, value: features };
+  const supported: SearchFilterKey[] = [];
+  for (const entry of declared) {
+    if (!isSearchFilterKey(entry)) {
+      return {
+        ok: false,
+        reason: `${path}.supported entries must be one of: ${SEARCH_FILTER_KEYS.join(", ")}`,
+      };
+    }
+    if (supported.includes(entry)) {
+      return { ok: false, reason: `${path}.supported must not repeat "${entry}"` };
+    }
+    supported.push(entry);
+  }
+  if (!hasSearchFilterKeys(supported)) {
+    return {
+      ok: false,
+      reason: `${path}.supported must be a non-empty array of filter keys`,
+    };
+  }
+  const validate = value.validate;
+  if (validate !== undefined && typeof validate !== "function") {
+    return { ok: false, reason: `${path}.validate must be a function when set` };
+  }
+  const policy: SearchFilterPolicy = {
+    supported,
+    ...(validate === undefined
+      ? {}
+      : {
+          validate: bindProviderMethod<SearchFilterPolicy["validate"]>(validate, provider),
+        }),
+  };
+  return { ok: true, value: policy };
 }
 
 function readOperationRecord(
@@ -296,23 +334,11 @@ function readSearchOperation(value: unknown, provider: object): Read<ProviderDef
   if (typeof run !== "function") {
     return { ok: false, reason: "search.run must be a function" };
   }
-  const declaredFeatures = readSearchFeatures(record.value.features, "search.features");
-  if (!declaredFeatures.ok) return declaredFeatures;
-  const validateOptions = record.value.validateOptions;
-  if (validateOptions !== undefined && typeof validateOptions !== "function") {
-    return { ok: false, reason: "search.validateOptions must be a function when set" };
-  }
+  const declaredFilters = readSearchFilters(record.value.filters, "search.filters", provider);
+  if (!declaredFilters.ok) return declaredFilters;
   const operation: SearchOperation = {
     run: bindProviderMethod<SearchOperation["run"]>(run, provider),
-    ...(declaredFeatures.value === undefined ? {} : { features: declaredFeatures.value }),
-    ...(validateOptions === undefined
-      ? {}
-      : {
-          validateOptions: bindProviderMethod<SearchOperation["validateOptions"]>(
-            validateOptions,
-            provider,
-          ),
-        }),
+    ...(declaredFilters.value === undefined ? {} : { filters: declaredFilters.value }),
   };
   return { ok: true, value: operation };
 }
@@ -390,32 +416,32 @@ function readAnswerOperation(value: unknown, provider: object): Read<AnswerOpera
  * @param value - The module's default export (or the module object itself).
  * @returns The snapshot, or a one-line reason the export is not a provider.
  */
-export function validateProviderModule(value: unknown): ProviderDefinition | string {
-  if (!isRecord(value)) return "default export is not an object";
+export function readProviderModule(value: unknown): Read<ProviderDefinition> {
+  if (!isRecord(value)) return { ok: false, reason: "default export is not an object" };
   const candidate = value;
 
   const name = candidate.name;
-  if (typeof name !== "string" || name.trim() === "") return "name must be a non-empty string";
+  if (typeof name !== "string" || name.trim() === "") {
+    return { ok: false, reason: "name must be a non-empty string" };
+  }
   const label = candidate.label;
-  if (typeof label !== "string" || label.trim() === "") return "label must be a non-empty string";
-
-  const declaredConnection = readConnection(candidate.connection);
-  if (!declaredConnection.ok) return declaredConnection.reason;
-  const declaredHeaders = readHeaderUsage(candidate.headers);
-  if (!declaredHeaders.ok) return declaredHeaders.reason;
-  const declaredOptions = readOptionsDeclaration(candidate.options);
-  if (!declaredOptions.ok) return declaredOptions.reason;
-  const search = readSearchOperation(candidate.search, value);
-  if (!search.ok) return search.reason;
-  const fetch = readFetchOperation(candidate.fetch, value);
-  if (!fetch.ok) return fetch.reason;
-  const answer = readAnswerOperation(candidate.answer, value);
-  if (!answer.ok) return answer.reason;
-  if (search.value === undefined && fetch.value === undefined && answer.value === undefined) {
-    return "a provider must implement at least one of search, fetch, answer";
+  if (typeof label !== "string" || label.trim() === "") {
+    return { ok: false, reason: "label must be a non-empty string" };
   }
 
-  return {
+  const declaredConnection = readConnection(candidate.connection);
+  if (!declaredConnection.ok) return declaredConnection;
+  const declaredHeaders = readHeaderUsage(candidate.headers);
+  if (!declaredHeaders.ok) return declaredHeaders;
+  const declaredOptions = readOptionsDeclaration(candidate.options);
+  if (!declaredOptions.ok) return declaredOptions;
+  const search = readSearchOperation(candidate.search, value);
+  if (!search.ok) return search;
+  const fetch = readFetchOperation(candidate.fetch, value);
+  if (!fetch.ok) return fetch;
+  const answer = readAnswerOperation(candidate.answer, value);
+  if (!answer.ok) return answer;
+  const meta: ProviderModuleMeta = {
     name: name.trim(),
     label: label.trim(),
     ...(declaredConnection.value ? { connection: declaredConnection.value } : {}),
@@ -425,8 +451,28 @@ export function validateProviderModule(value: unknown): ProviderDefinition | str
     ...(declaredOptions.value && Object.keys(declaredOptions.value).length > 0
       ? { options: declaredOptions.value }
       : {}),
-    ...(search.value ? { search: search.value } : {}),
-    ...(fetch.value ? { fetch: fetch.value } : {}),
-    ...(answer.value ? { answer: answer.value } : {}),
   };
+  if (search.value !== undefined) {
+    return {
+      ok: true,
+      value: {
+        ...meta,
+        search: search.value,
+        ...(fetch.value === undefined ? {} : { fetch: fetch.value }),
+        ...(answer.value === undefined ? {} : { answer: answer.value }),
+      },
+    };
+  }
+  if (fetch.value !== undefined) {
+    return {
+      ok: true,
+      value: {
+        ...meta,
+        fetch: fetch.value,
+        ...(answer.value === undefined ? {} : { answer: answer.value }),
+      },
+    };
+  }
+  if (answer.value !== undefined) return { ok: true, value: { ...meta, answer: answer.value } };
+  return { ok: false, reason: "a provider must implement at least one of search, fetch, answer" };
 }

@@ -214,7 +214,7 @@ export class GitHubInterceptor implements UrlInterceptor {
     });
   }
 
-  async checkRepoSize(owner: string, repo: string, signal?: AbortSignal): Promise<number | null> {
+  async readRepoSizeKB(owner: string, repo: string, signal?: AbortSignal): Promise<number | null> {
     const stdout = await this.ghApi([`repos/${owner}/${repo}`, "--jq", ".size"], {
       timeoutMs: 10_000,
       signal,
@@ -563,7 +563,7 @@ export class GitHubInterceptor implements UrlInterceptor {
     };
 
     // The one decision, and the only fact it may have to look up first.
-    const repoSizeKB = needsRepoSize(facts) ? await this.checkRepoSize(owner, repo, signal) : null;
+    const repoSizeKB = needsRepoSize(facts) ? await this.readRepoSizeKB(owner, repo, signal) : null;
     if (signal?.aborted) return null;
 
     const route = planRoute({ ...facts, repoSizeKB });

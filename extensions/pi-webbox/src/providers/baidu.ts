@@ -21,9 +21,22 @@ interface BaiduSearchResponse {
   references?: BaiduRow[];
 }
 
+interface BaiduTimeRange {
+  gte: string;
+  lte: string;
+}
+
+interface BaiduSearchRange {
+  page_time: BaiduTimeRange;
+}
+
+interface BaiduSearchMatch {
+  site: readonly string[];
+}
+
 interface BaiduSearchFilter {
-  match?: { site: readonly string[] };
-  range?: { page_time: { gte: string; lte: string } };
+  match?: BaiduSearchMatch;
+  range?: BaiduSearchRange;
 }
 
 /**
@@ -37,10 +50,8 @@ export const BAIDU_PROVIDER_META = {
   connection: { apiKey: { required: true, env: [BAIDU_API_KEY_ENV_VAR] } },
   headers: { api: true },
   search: {
-    features: {
-      recency: true,
-      includeDomains: true,
-      excludeDomains: true,
+    filters: {
+      supported: ["recency", "includeDomains", "excludeDomains"],
     },
     /**
      * @param query - The search query.
@@ -48,7 +59,8 @@ export const BAIDU_PROVIDER_META = {
      * @returns The results the tool reports.
      */
     async run(query: string, context: SearchCallContext): Promise<SearchResponse> {
-      const { maxResults, signal, recency, includeDomains, excludeDomains } = context;
+      const { maxResults, signal, filters } = context;
+      const { recency, includeDomains, excludeDomains } = filters;
       const apiKey = providerApiKey(context);
       const request = providerRequest(context);
       const searchFilter: BaiduSearchFilter = {};
@@ -74,7 +86,12 @@ export const BAIDU_PROVIDER_META = {
         signal,
       });
 
-      const raw = await readApiJson<BaiduSearchResponse>(res, BAIDU_PROVIDER_LABEL, "Search");
+      const raw = await readApiJson<BaiduSearchResponse>(
+        res,
+        BAIDU_PROVIDER_LABEL,
+        "Search",
+        context.signal,
+      );
       // `content` is a short body excerpt, not the page; the snippet is the
       // readable summary the API documents for a result list.
       return {

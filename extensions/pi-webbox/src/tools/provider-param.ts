@@ -30,6 +30,10 @@ const TOOL_NOTES: Record<ProviderParamTool, string> = {
     " The built-in `duckduckgo` provider is keyless and uses DuckDuckGo's HTML endpoint; other search providers may require an API key.",
 };
 
+interface ProviderParameter {
+  provider?: TSchema;
+}
+
 /**
  * The `provider` property to spread into a tool's parameter object.
  *
@@ -45,7 +49,7 @@ const TOOL_NOTES: Record<ProviderParamTool, string> = {
 export function providerParameter(
   visible: VisibleProviderNames,
   tool: ProviderParamTool,
-): { provider?: TSchema } {
+): ProviderParameter {
   if (!visible.names.some((name) => name !== visible.active.name)) return {};
   return {
     // A plain string enum rather than a union of literals: `anyOf`/`const` is the

@@ -110,7 +110,12 @@ export const GEMINI_PROVIDER_META = {
         signal: context.signal,
       });
 
-      const raw = await readApiJson<GeminiResponse>(res, GEMINI_PROVIDER_LABEL, "Answer");
+      const raw = await readApiJson<GeminiResponse>(
+        res,
+        GEMINI_PROVIDER_LABEL,
+        "Answer",
+        context.signal,
+      );
       return readGeminiAnswer(raw);
     },
   },

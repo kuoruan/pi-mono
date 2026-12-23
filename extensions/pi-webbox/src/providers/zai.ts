@@ -81,7 +81,12 @@ export const ZAI_PROVIDER_META = {
         signal,
       });
 
-      const raw = await readApiJson<ZaiSearchResponse>(res, ZAI_PROVIDER_LABEL, "Search");
+      const raw = await readApiJson<ZaiSearchResponse>(
+        res,
+        ZAI_PROVIDER_LABEL,
+        "Search",
+        context.signal,
+      );
       return {
         results: toSearchResults(raw.search_result, (row) => ({
           title: row.title,
@@ -119,7 +124,12 @@ export const ZAI_PROVIDER_META = {
         signal: context.signal,
       });
 
-      const raw = await readApiJson<ZaiReaderResponse>(res, ZAI_PROVIDER_LABEL, "Fetch");
+      const raw = await readApiJson<ZaiReaderResponse>(
+        res,
+        ZAI_PROVIDER_LABEL,
+        "Fetch",
+        context.signal,
+      );
       const page = raw.reader_result;
       if (!page?.content) throw emptyContentError(ZAI_PROVIDER_LABEL, url);
       return {

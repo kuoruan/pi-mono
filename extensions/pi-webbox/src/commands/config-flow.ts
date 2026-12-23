@@ -53,9 +53,12 @@ const FIELD_HINTS: Record<FieldState, string> = {
 
 /** What the flow produced: a config to save, a cancellation, or a refusal. */
 export type SetupOutcome =
-  | { kind: "saved"; config: WebToolsConfig; message: string }
+  | { kind: "ready"; config: WebToolsConfig; summary: string }
   | { kind: "cancelled" }
+  | { kind: "refused" }
   | { kind: "failed"; message: string };
+
+type SetupStep = "continue" | "cancelled" | "refused";
 
 /**
  * The row that turns a slot off: picking it writes `null`, which unregisters the
@@ -112,9 +115,8 @@ export async function runProviderSetup(
         message: `Unknown provider "${name}" in ${session.store.paths.configFile}`,
       };
     }
-    if (!(await collectProviderSetup({ ctx, session, draft, meta, slots: tools }))) {
-      return { kind: "cancelled" };
-    }
+    const step = await collectProviderSetup({ ctx, session, draft, meta, slots: tools });
+    if (step !== "continue") return { kind: step };
   }
 
   // Every slot is always written, `null` included: an omitted field means
@@ -127,9 +129,9 @@ export async function runProviderSetup(
   const next = draft.build();
 
   return {
-    kind: "saved",
+    kind: "ready",
     config: next,
-    message: describeSelection(session, picks),
+    summary: describeSelection(session, picks),
   };
 }
 
@@ -186,19 +188,21 @@ interface SlotEntriesOptions {
   stored: string | string[] | undefined;
 }
 
+interface CurrentSlotEntryOptions {
+  session: WebboxSession;
+  tool: ProviderTool;
+  current: WebToolsConfig;
+  currentMeta: ProviderDefinition;
+  slot: SlotResolution;
+}
+
 /**
  * The row for the slot's current provider, with its fallback chain.
  *
  * @param options - The prompt context, metadata, and resolution for this slot.
  * @returns The selectable row, including its fallback chain when any.
  */
-function currentSlotEntry(options: {
-  session: WebboxSession;
-  tool: ProviderTool;
-  current: WebToolsConfig;
-  currentMeta: ProviderDefinition;
-  slot: SlotResolution;
-}): SlotEntry {
+function currentSlotEntry(options: CurrentSlotEntryOptions): SlotEntry {
   const { session, tool, current, currentMeta, slot } = options;
   const fallbacks = slot.kind === "provider" ? providerChainOf(slot.provider).slice(1) : undefined;
   const baseLabel = slotLabel(session, currentMeta, current, tool);
@@ -384,14 +388,15 @@ interface ProviderSetupOptions {
  *
  * @param options - The prompt context, the draft to mutate, and the slots that
  *   chose this provider; a URL declared for another capability is not asked for.
- * @returns False when the user cancelled or a new URL was refused, so the caller
- *   drops the save either way.
+ * @returns The next step: continue, cancelled, or a refused input.
  */
-async function collectProviderSetup(options: ProviderSetupOptions): Promise<boolean> {
+async function collectProviderSetup(options: ProviderSetupOptions): Promise<SetupStep> {
   const { ctx, session, draft, meta, slots } = options;
-  if (!meta.connection) return true;
-  if (!(await setupBaseUrls(options))) return false;
-  if (!(await setupApiKey(ctx, session, draft, meta))) return false;
+  if (!meta.connection) return "continue";
+  const baseUrls = await setupBaseUrls(options);
+  if (baseUrls !== "continue") return baseUrls;
+  const apiKey = await setupApiKey(options);
+  if (apiKey !== "continue") return apiKey;
 
   // Still selectable, and still saved: what it needs is reported now and again
   // before the tool runs, so an unfinished provider never reads as a broken one.
@@ -403,7 +408,7 @@ async function collectProviderSetup(options: ProviderSetupOptions): Promise<bool
     (requirement) => requirement.tool === undefined || slots.has(requirement.tool),
   );
   if (unmet.length > 0) ctx.ui.notify(missingRequirementMessage(meta.name, unmet), "error");
-  return true;
+  return "continue";
 }
 
 interface BaseUrlScopeOptions extends ProviderSetupOptions {
@@ -425,14 +430,15 @@ function handleEnvBaseUrl(
   noun: string,
   resolved: ResolvedValue,
 ): boolean {
-  if (!resolved.envVar) return false;
+  if (resolved.source !== "env") return false;
+  const { envVar } = resolved;
   if (resolved.problem) {
     ctx.ui.notify(
-      `${noun} in ${resolved.envVar} is not an http(s) URL. Fix it there; it cannot be overridden here.`,
+      `${noun} in ${envVar} is not an http(s) URL. Fix it there; it cannot be overridden here.`,
       "error",
     );
   } else {
-    reportEnvValue(ctx, noun, resolved.envVar);
+    reportEnvValue(ctx, noun, envVar);
   }
   return true;
 }
@@ -441,16 +447,16 @@ function handleEnvBaseUrl(
  * Asks for one base URL scope and writes what the user chose into `draft`.
  *
  * @param options - The prompt context and the declaration scope to edit.
- * @returns False when the user cancelled or a new URL was refused.
+ * @returns The next setup step.
  */
-async function setupBaseUrlScope(options: BaseUrlScopeOptions): Promise<boolean> {
+async function setupBaseUrlScope(options: BaseUrlScopeOptions): Promise<SetupStep> {
   const { ctx, session, draft, meta, spec, scope } = options;
   const resolved = resolveProvider(meta, draft.current, session.env).connection(scope).baseUrl;
   const noun = `${meta.label}${scope ? ` ${scope}` : ""} base URL`;
   // A value from the environment cannot be overridden from here: it would
   // shadow whatever is typed. A broken one is named where it lives, because
   // the fix is in that variable and not in this prompt.
-  if (handleEnvBaseUrl(ctx, noun, resolved)) return true;
+  if (handleEnvBaseUrl(ctx, noun, resolved)) return "continue";
   if (resolved.problem) {
     ctx.ui.notify(
       `${noun} in the config is not an http(s) URL. Enter a new one, or - to clear it.`,
@@ -462,18 +468,18 @@ async function setupBaseUrlScope(options: BaseUrlScopeOptions): Promise<boolean>
   const state: FieldState =
     resolved.source === "config" ? "saved" : resolved.value ? "default" : "unset";
   const answer = await askField(ctx, noun, state);
-  if (!answer) return false;
+  if (!answer) return "cancelled";
   if (answer.kind === "set" && !isHttpUrl(answer.value)) {
     // Refuse here rather than at call time: an adapter built on `fetch`
     // supports nothing else, and a saved URL that cannot work would only be
     // reported once a tool ran.
     ctx.ui.notify(`${noun} must be a valid HTTP or HTTPS URL. No changes saved.`, "error");
-    return false;
+    return "refused";
   }
   if (answer.kind !== "keep") {
     draft.setBaseUrl(meta.name, spec, scope, answer.kind === "set" ? answer.value : undefined);
   }
-  return true;
+  return "continue";
 }
 
 /**
@@ -481,52 +487,46 @@ async function setupBaseUrlScope(options: BaseUrlScopeOptions): Promise<boolean>
  *
  * @param options - The prompt context, the draft to mutate, and the slots that
  *   chose the provider, which decide what is asked for.
- * @returns False when the user cancelled, or when a new URL was refused.
+ * @returns The next setup step.
  */
-async function setupBaseUrls(options: ProviderSetupOptions): Promise<boolean> {
+async function setupBaseUrls(options: ProviderSetupOptions): Promise<SetupStep> {
   const { meta, slots } = options;
   const spec = meta.connection?.baseUrl;
   // The shorthand answers for every capability and is asked once; a split
   // declaration is asked per capability the chosen slots actually use.
   const scopes = baseUrlScopes(spec).filter((scope) => scope === undefined || slots.has(scope));
   for (const scope of scopes) {
-    if (!(await setupBaseUrlScope({ ...options, spec, scope }))) return false;
+    const step = await setupBaseUrlScope({ ...options, spec, scope });
+    if (step !== "continue") return step;
   }
-  return true;
+  return "continue";
 }
 
 /**
  * Asks for the provider's API key, when it declares one.
  *
- * @param ctx - The command context the prompts and notices go through.
- * @param session - The session, for the catalog the resolver needs.
- * @param draft - The config being built; mutated in place.
- * @param meta - The provider being set up.
- * @returns False when the user cancelled, so the caller can drop the save.
+ * @param options - The prompt context, draft and provider being set up.
+ * @returns The next setup step.
  */
-async function setupApiKey(
-  ctx: ExtensionCommandContext,
-  session: WebboxSession,
-  draft: ConfigDraft,
-  meta: ProviderDefinition,
-): Promise<boolean> {
+async function setupApiKey(options: ProviderSetupOptions): Promise<SetupStep> {
+  const { ctx, session, draft, meta } = options;
   const declared = meta.connection?.apiKey;
-  if (!declared) return true;
+  if (!declared) return "continue";
 
   const noun = `${meta.label} API key`;
   const resolved = resolveProvider(meta, draft.current, session.env).apiKey;
-  if (resolved.envVar) {
+  if (resolved.source === "env") {
     reportEnvValue(ctx, noun, resolved.envVar);
-    return true;
+    return "continue";
   }
 
   const title = `${noun}${declared.required ? "" : " (optional)"}`;
   const answer = await askField(ctx, title, resolved.value ? "saved" : "unset");
-  if (!answer) return false;
+  if (!answer) return "cancelled";
   if (answer.kind !== "keep") {
     draft.setApiKey(meta.name, answer.kind === "set" ? answer.value : undefined);
   }
-  return true;
+  return "continue";
 }
 
 /**
@@ -552,6 +552,5 @@ function describeSelection(
       .map((name) => findProvider(session.catalog, name)?.label ?? name)
       .join(" → ");
   };
-  const parts = PROVIDER_TOOLS.map((tool) => `${tool} = ${label(picks[tool])}`);
-  return `Saved: ${parts.join(", ")} to ${session.store.paths.configFile}`;
+  return PROVIDER_TOOLS.map((tool) => `${tool} = ${label(picks[tool])}`).join(", ");
 }

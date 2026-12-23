@@ -25,9 +25,9 @@ const META_FILE_NAME = "meta.json";
 const CONTENT_FILE_NAME = "content.txt";
 const CACHE_VERSION = 1;
 
-export const DEFAULT_CACHE_TTL_MS = 60 * 60 * 1000;
-export const DEFAULT_CACHE_MAX_ENTRIES = 128;
-export const DEFAULT_CACHE_MAX_SIZE = 128 * 1024 * 1024;
+const DEFAULT_CACHE_TTL_MS = 60 * 60 * 1000;
+const DEFAULT_CACHE_MAX_ENTRIES = 128;
+const DEFAULT_CACHE_MAX_SIZE = 128 * 1024 * 1024;
 
 export interface ResolvedCacheSettings {
   enabled: boolean;
@@ -165,6 +165,12 @@ interface StoreEntryOptions {
   requestKey: string;
   tempDir: string;
   root: string;
+}
+
+/** Current content-cache size and entry count. */
+export interface ContentCacheStats {
+  entries: number;
+  bytes: number;
 }
 
 export class ContentCache {
@@ -313,18 +319,31 @@ export class ContentCache {
       return undefined;
     }
 
-    await this.#removeDuplicates(requestKey, contentId);
-    await this.prune();
+    await this.#maintain(requestKey, contentId);
     return meta;
   }
 
   /** Removes expired entries and enforces entry/byte limits. */
   async prune(): Promise<void> {
+    await this.#maintain();
+  }
+
+  /**
+   * Runs duplicate, expiry and capacity cleanup over one directory snapshot.
+   *
+   * @param requestKey - Request key whose older copies are duplicates.
+   * @param keepContentId - The entry just stored for that request key.
+   */
+  async #maintain(requestKey?: string, keepContentId?: string): Promise<void> {
     const now = this.#now();
     const entries = await this.#listEntries();
     const live: ContentCacheMeta[] = [];
     for (const meta of entries) {
-      if (meta.expiresAt <= now) {
+      const duplicate =
+        requestKey !== undefined &&
+        meta.requestKey === requestKey &&
+        meta.contentId !== keepContentId;
+      if (duplicate || meta.expiresAt <= now) {
         await removeDirectoryBestEffort(join(this.#dir, meta.contentId));
       } else {
         live.push(meta);
@@ -337,15 +356,6 @@ export class ContentCache {
       if (!oldest) break;
       total -= oldest.bytes;
       await removeDirectoryBestEffort(join(this.#dir, oldest.contentId));
-    }
-  }
-
-  async #removeDuplicates(requestKey: string, keepContentId: string): Promise<void> {
-    const entries = await this.#listEntries();
-    for (const meta of entries) {
-      if (meta.requestKey === requestKey && meta.contentId !== keepContentId) {
-        await removeDirectoryBestEffort(join(this.#dir, meta.contentId));
-      }
     }
   }
 
@@ -377,7 +387,7 @@ export class ContentCache {
    *
    * @returns Current cache statistics.
    */
-  async stats(): Promise<{ entries: number; bytes: number }> {
+  async stats(): Promise<ContentCacheStats> {
     const entries = await this.#listEntries();
     return {
       entries: entries.length,

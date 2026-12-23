@@ -164,8 +164,9 @@ export const DUCKDUCKGO_PROVIDER_META = {
         body,
         signal,
       });
-      if (!res.ok) throw await apiError(DUCKDUCKGO_PROVIDER_LABEL, "Search", res);
-      const html = await readResponseText(res, DUCKDUCKGO_PROVIDER_LABEL, "Search");
+      if (!res.ok)
+        throw await apiError(DUCKDUCKGO_PROVIDER_LABEL, "Search", res, { signal: context.signal });
+      const html = await readResponseText(res, DUCKDUCKGO_PROVIDER_LABEL, "Search", context.signal);
       return { results: parseDuckduckgoResults(html, query) };
     },
   },

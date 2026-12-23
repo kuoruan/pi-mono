@@ -4,6 +4,7 @@ import type {
   FetchResponse,
   ProviderDefinition,
   SearchCallContext,
+  SearchFilters,
   SearchResponse,
 } from "#src/catalog/types.ts";
 import {
@@ -26,7 +27,7 @@ const FASTCRW_PROVIDER_LABEL = "FastCRW";
 // instance, so the base URL is the instance root.
 const CRW_SEARCH_PATH = "/v1/search";
 const CRW_SCRAPE_PATH = "/v1/scrape";
-const FASTCRW_TIME_RANGE: Record<NonNullable<SearchCallContext["recency"]>, string> = {
+const FASTCRW_TIME_RANGE: Record<NonNullable<SearchFilters["recency"]>, string> = {
   day: "qdr:d",
   week: "qdr:w",
   month: "qdr:m",
@@ -112,14 +113,12 @@ export const FASTCRW_PROVIDER_META = {
   },
   headers: { api: true },
   search: {
-    features: {
-      recency: true,
-      includeDomains: true,
-      excludeDomains: true,
-      language: true,
+    filters: {
+      supported: ["recency", "includeDomains", "excludeDomains", "language"],
     },
     async run(query: string, context: SearchCallContext): Promise<SearchResponse> {
-      const { maxResults, signal, recency, includeDomains, excludeDomains, language } = context;
+      const { maxResults, signal, filters } = context;
+      const { recency, includeDomains, excludeDomains, language } = filters;
       const baseUrl = providerBaseUrl(context);
       const apiKey = providerApiKey(context);
       const request = providerRequest(context);
@@ -137,7 +136,12 @@ export const FASTCRW_PROVIDER_META = {
         signal,
       });
 
-      const raw = await readApiJson<FastcrwSearchResponse>(res, FASTCRW_PROVIDER_LABEL, "Search");
+      const raw = await readApiJson<FastcrwSearchResponse>(
+        res,
+        FASTCRW_PROVIDER_LABEL,
+        "Search",
+        context.signal,
+      );
       if (raw.success === false)
         throw vendorFailure(FASTCRW_PROVIDER_LABEL, "Search", raw, "search failed");
       // `snippet` and `description` carry the same line; the
@@ -165,7 +169,12 @@ export const FASTCRW_PROVIDER_META = {
         signal,
       });
 
-      const raw = await readApiJson<FastcrwScrapeResponse>(res, FASTCRW_PROVIDER_LABEL, "Fetch");
+      const raw = await readApiJson<FastcrwScrapeResponse>(
+        res,
+        FASTCRW_PROVIDER_LABEL,
+        "Fetch",
+        context.signal,
+      );
       if (!raw.success) throw vendorFailure(FASTCRW_PROVIDER_LABEL, "Fetch", raw, "scrape failed");
 
       const content = raw.data?.[wants.field];

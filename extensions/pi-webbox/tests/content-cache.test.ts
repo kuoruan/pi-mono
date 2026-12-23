@@ -1,9 +1,11 @@
 import { existsSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
+import type * as FsPromises from "node:fs/promises";
+import { readdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import type { AgentToolResult } from "@earendil-works/pi-coding-agent";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ContentCache, resolveCacheSettings } from "#src/cache/content-cache.ts";
 import { readConfig } from "#src/config/config.ts";
@@ -26,6 +28,11 @@ function pageReply() {
     headers: { "content-type": "text/html" },
   });
 }
+
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const actual = await importOriginal<typeof FsPromises>();
+  return { ...actual, readdir: vi.fn<typeof actual.readdir>(actual.readdir) };
+});
 
 let cacheRoot: string;
 
@@ -176,6 +183,26 @@ describe("ContentCache", () => {
       format: "text",
     });
     expect(hit?.text).toBe("second");
+  });
+
+  it("cleans up after a successful put with one directory scan", async () => {
+    const readdirMock = vi.mocked(readdir);
+    readdirMock.mockClear();
+    const cache = new ContentCache({
+      dir: cacheRoot,
+      ttlMs: 60_000,
+      maxEntries: 10,
+      maxSize: 10_000,
+    });
+
+    await cache.put({
+      url: "https://example.com/scan",
+      format: "text",
+      backend: "http",
+      text: "body",
+    });
+
+    expect(readdirMock).toHaveBeenCalledTimes(1);
   });
 
   it("matches whole-string lowercase context such as Greek final sigma", async () => {

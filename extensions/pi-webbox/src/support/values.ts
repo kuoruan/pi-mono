@@ -43,8 +43,7 @@ export function readEnvVar(
   name: string,
   env: Readonly<Record<string, string | undefined>> = process.env,
 ): string | undefined {
-  const raw = env[name] ?? env[name.toLowerCase()];
-  return nonBlank(raw);
+  return nonBlank(env[name]) ?? nonBlank(env[name.toLowerCase()]);
 }
 
 /**

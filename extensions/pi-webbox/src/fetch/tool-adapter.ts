@@ -10,7 +10,7 @@ import { executeFetch } from "#src/fetch/engine.ts";
 import { parseAndAssertHttpUrl } from "#src/fetch/url-guard.ts";
 import type { ProviderCaller } from "#src/runtime/prepare.ts";
 import { errorMessage } from "#src/support/errors.ts";
-import type { TextToolResult } from "#src/support/result.ts";
+import type { TextContentBlock, TextToolResult } from "#src/support/result.ts";
 import { isRecord } from "#src/support/values.ts";
 
 export const MAX_BATCH_URLS = 10;
@@ -45,7 +45,7 @@ export interface FetchToolParams {
 }
 
 export interface FetchToolProgress {
-  content: [{ type: "text"; text: string }];
+  content: [TextContentBlock];
   details: { url: string };
 }
 

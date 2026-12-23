@@ -202,13 +202,9 @@ export async function assembleFetchResult(
 
   if (cache && !resolved.cacheHit && resolved.providerName) {
     try {
-      if (cache.isCacheable(resolved.providerName, url)) {
-        const stored = await cache.store({
-          provider: resolved.providerName,
-          url,
-          format,
-          response: resolved.response,
-        });
+      const key = { provider: resolved.providerName, url, format };
+      if (cache.isCacheable(key)) {
+        const stored = await cache.store(key, resolved.response);
         if (stored) details.contentId = stored.contentId;
       }
     } catch {

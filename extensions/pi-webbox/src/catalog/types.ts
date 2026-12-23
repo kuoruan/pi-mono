@@ -55,6 +55,9 @@ export interface ProviderCredentials {
   headers?: ProviderHeaders;
 }
 
+/** A header name/value map that is not mutated after construction. */
+export type HeaderMap = Readonly<Record<string, string>>;
+
 /**
  * The request headers configured for one provider, split by where they go.
  *
@@ -63,9 +66,9 @@ export interface ProviderCredentials {
  */
 export interface ProviderHeaders {
   /** Sent with this provider's own API requests. */
-  api: Readonly<Record<string, string>>;
+  api: HeaderMap;
   /** Keyed by origin, or by `"*"` for every origin: sent when fetching the target. */
-  target: Readonly<Record<string, Readonly<Record<string, string>>>>;
+  target: Readonly<Record<string, HeaderMap>>;
 }
 
 export interface ApiKeyDeclaration {
@@ -122,28 +125,49 @@ export interface ProviderHeaderUsage {
 /** How recent search results should be. */
 export type SearchRecency = "day" | "week" | "month" | "year";
 
-/** Normalized search options a provider may support. */
-export interface SearchOptions {
-  recency?: SearchRecency;
-  includeDomains?: readonly string[];
-  excludeDomains?: readonly string[];
-  language?: string;
-  region?: string;
+/** Normalized search filter values a request carries. */
+export interface SearchFilters {
+  readonly recency?: SearchRecency;
+  readonly includeDomains?: readonly string[];
+  readonly excludeDomains?: readonly string[];
+  readonly language?: string;
+  readonly region?: string;
 }
 
-export interface SearchFeatures {
-  recency?: boolean;
-  includeDomains?: boolean;
-  excludeDomains?: boolean;
-  language?: boolean;
-  region?: boolean;
+export type SearchFilterKey = keyof SearchFilters;
+
+/** Canonical field order shared by policy validation, preflight and docs. */
+export const SEARCH_FILTER_KEYS = [
+  "recency",
+  "includeDomains",
+  "excludeDomains",
+  "language",
+  "region",
+] as const satisfies readonly SearchFilterKey[];
+
+export function isSearchFilterKey(value: unknown): value is SearchFilterKey {
+  return typeof value === "string" && (SEARCH_FILTER_KEYS as readonly string[]).includes(value);
 }
 
-export interface SearchContext extends SearchOptions {
+/**
+ * Whether a validated filter-key list carries at least one key.
+ *
+ * @param keys - Filter keys collected or ordered by the host.
+ * @returns Whether the list is a non-empty tuple.
+ */
+export function hasSearchFilterKeys(
+  keys: readonly SearchFilterKey[],
+): keys is SearchFilterPolicy["supported"] {
+  return keys.length > 0;
+}
+
+export interface SearchContext {
+  /** The request's normalized filter values; empty when none were supplied. */
+  readonly filters: SearchFilters;
   /** How many results the tool asked for. */
-  maxResults: number;
+  readonly maxResults: number;
   /** Cancellation from the tool call. */
-  signal?: AbortSignal;
+  readonly signal?: AbortSignal;
 }
 
 export interface FetchContext {
@@ -180,7 +204,7 @@ export interface FetchPageOptions {
   /** How to represent the body. Defaults to the call's own `format`. */
   format?: FetchFormat;
   /** Extra headers for this one request, over the configured provider `target` headers. */
-  headers?: Readonly<Record<string, string>>;
+  headers?: HeaderMap;
 }
 
 export type FetchPage = (url: string, options?: FetchPageOptions) => Promise<FetchResponse>;
@@ -188,7 +212,7 @@ export type FetchPage = (url: string, options?: FetchPageOptions) => Promise<Fet
 /** What a page fetch may add to the request it makes. */
 export interface PageRequestOptions {
   signal?: AbortSignal;
-  headersFor?: (origin: string) => Readonly<Record<string, string>>;
+  headersFor?: (origin: string) => HeaderMap;
 }
 
 /** A page fetcher: the guarded HTTP pipeline and conversion, bound to its network ports. */
@@ -225,11 +249,17 @@ export interface FetchBatchCallContext extends FetchCallContext, FetchBatchConte
 
 export interface AnswerCallContext extends AnswerContext, ProviderCallContext {}
 
+/** A provider's declared search-filter support and private constraints. */
+export interface SearchFilterPolicy {
+  /** Filter keys the provider can honor; omit the policy when it honors none. */
+  readonly supported: readonly [SearchFilterKey, ...SearchFilterKey[]];
+  /** Returns why a filter set is rejected, or undefined when it is allowed. */
+  validate?(filters: SearchFilters): string | undefined;
+}
+
 export interface SearchOperation {
-  /** Search filter fields this provider can honor. */
-  readonly features?: SearchFeatures;
-  /** Rejects provider-specific filter constraints before any request is sent. */
-  validateOptions?(options: SearchOptions): void;
+  /** Search filter support and preflight validation, when any filters are honored. */
+  readonly filters?: SearchFilterPolicy;
   run(query: string, context: SearchCallContext): Promise<SearchResponse>;
 }
 
@@ -245,6 +275,8 @@ export type FetchQualityCheck = (
 export interface SingleUrlFetchOperation {
   run(url: string, format: FetchFormat, context: FetchCallContext): Promise<FetchResponse>;
   quality?: FetchQualityCheck;
+  readonly maxBatch?: never;
+  readonly runMany?: never;
 }
 
 export interface BatchFetchOperation {
@@ -255,6 +287,7 @@ export interface BatchFetchOperation {
     context: FetchBatchCallContext,
   ): Promise<readonly FetchItemOutcome[]>;
   quality?: FetchQualityCheck;
+  readonly run?: never;
 }
 
 export type FetchOperation = SingleUrlFetchOperation | BatchFetchOperation;
@@ -278,11 +311,24 @@ export interface ProviderModuleMeta {
 }
 
 /** One definition for built-in and user-authored providers. */
-export interface ProviderDefinition extends ProviderModuleMeta {
-  readonly search?: SearchOperation;
-  readonly fetch?: FetchOperation;
-  readonly answer?: AnswerOperation;
-}
+export type ProviderDefinition = ProviderModuleMeta &
+  (
+    | {
+        readonly search: SearchOperation;
+        readonly fetch?: FetchOperation;
+        readonly answer?: AnswerOperation;
+      }
+    | {
+        readonly search?: SearchOperation;
+        readonly fetch: FetchOperation;
+        readonly answer?: AnswerOperation;
+      }
+    | {
+        readonly search?: SearchOperation;
+        readonly fetch?: FetchOperation;
+        readonly answer: AnswerOperation;
+      }
+  );
 
 /**
  * Types a provider module's default export. Identity at runtime.

@@ -10,12 +10,13 @@
 import { resolveCacheSettings } from "#src/cache/content-cache.ts";
 import { findProvider } from "#src/catalog/registry.ts";
 import type { ProviderDefinition, ProviderHeaders, ProviderTool } from "#src/catalog/types.ts";
-import { resolveProviderHeaders } from "#src/config/headers.ts";
+import { resolveProviderHeaders, type ResolvedProviderHeaders } from "#src/config/headers.ts";
 import { maskApiKey } from "#src/config/mask.ts";
 import {
   requirementNoun,
   resolveProvider,
   type ProviderRequirement,
+  type ResolvedProvider,
   type ResolvedValue,
 } from "#src/config/provider-resolution.ts";
 import { proxySettingsFor } from "#src/config/proxy.ts";
@@ -23,11 +24,10 @@ import type { WebToolsConfig } from "#src/config/schema.ts";
 import {
   isSlotEnabled,
   providerChainOf,
-  resolveToolScope,
   type SlotResolution,
   type ToolScope,
 } from "#src/config/slots.ts";
-import { providerStatus, type ProviderStatusRow } from "#src/config/status.ts";
+import { providerStatus } from "#src/config/status.ts";
 import { GITHUB_TOKEN_ENV_VAR, PROVIDER_TOOLS } from "#src/constants.ts";
 import { bindingsOf, type SessionProviders, type WebboxSession } from "#src/session.ts";
 import { formatByteSize } from "#src/support/bytes.ts";
@@ -41,17 +41,27 @@ import { SUBCOMMANDS } from "./subcommands.ts";
 type ProxyPath = "api" | "fetch";
 
 /**
- * Renders a resolved value as `*** (source)`, or `unset`.
+ * Renders a secret resolved value as `*** (source)`, `invalid`, or `unset`.
  *
  * @param resolved - The value and the tier that supplied it.
- * @param mask - Whether the value is a secret.
  * @returns The display form.
  */
-function describeValue(resolved: ResolvedValue, mask: boolean): string {
+function describeSecretValue(resolved: ResolvedValue): string {
   if (resolved.problem) return `invalid (source: ${resolved.source})`;
   if (resolved.value === undefined) return "unset";
-  const shown = mask ? maskApiKey(resolved.value) : "set";
-  return `${shown} (source: ${resolved.source})`;
+  return `${maskApiKey(resolved.value)} (source: ${resolved.source})`;
+}
+
+/**
+ * Renders a non-secret resolved value as `set (source)`, `invalid`, or `unset`.
+ *
+ * @param resolved - The value and the tier that supplied it.
+ * @returns The display form.
+ */
+function describePresentValue(resolved: ResolvedValue): string {
+  if (resolved.problem) return `invalid (source: ${resolved.source})`;
+  if (resolved.value === undefined) return "unset";
+  return `set (source: ${resolved.source})`;
 }
 
 /**
@@ -59,17 +69,15 @@ function describeValue(resolved: ResolvedValue, mask: boolean): string {
  * a header is often a credential, and `/webbox status` is not the place to
  * learn one.
  *
- * @param config - The config as loaded from disk.
- * @param providerName - The provider whose entry to summarize.
+ * @param resolved - The provider's resolved headers and dropped count.
  * @param definition - The provider definition, when the catalog knows it.
  * @returns The summary, or `undefined` when nothing is configured for it.
  */
 function describeHeaders(
-  config: WebToolsConfig,
-  providerName: string,
+  resolved: ResolvedProviderHeaders,
   definition: ProviderDefinition | undefined,
 ): string | undefined {
-  const { headers, invalid } = resolveProviderHeaders(config, providerName);
+  const { headers, invalid } = resolved;
   const api = Object.keys(headers.api).length;
   const targets = Object.keys(headers.target).length;
   if (api === 0 && targets === 0 && invalid === 0) return undefined;
@@ -134,18 +142,22 @@ function describeRequirement(requirement: ProviderRequirement): string {
  *
  * @param session - What this load registered.
  * @param scope - The file as a resolved scope.
- * @param current - The config as loaded, for fallback readiness.
+ * @param snapshots - Resolved snapshots for every catalog provider.
  * @returns The lines for every slot and, when it applies, the pending note.
  */
-function slotLines(session: WebboxSession, scope: ToolScope, current: WebToolsConfig): string[] {
+function slotLines(
+  session: WebboxSession,
+  scope: ToolScope,
+  snapshots: ReadonlyMap<string, ResolvedProvider>,
+): string[] {
   const lines = PROVIDER_TOOLS.map((tool) => `  ${tool} provider: ${describeSlot(scope[tool])}`);
   for (const tool of PROVIDER_TOOLS) {
     const slot = scope[tool];
     if (!isSlotEnabled(slot)) continue;
     for (const name of providerChainOf(slot.provider).slice(1)) {
-      const meta = findProvider(session.catalog, name);
-      if (!meta) continue;
-      const readiness = resolveProvider(meta, current, session.env).readiness(tool);
+      const snapshot = snapshots.get(name);
+      if (!snapshot) continue;
+      const readiness = snapshot.readiness(tool);
       const state = readiness.ready
         ? "ready"
         : `missing ${readiness.missing.map(describeRequirement).join(", ")}`;
@@ -171,16 +183,16 @@ function slotLines(session: WebboxSession, scope: ToolScope, current: WebToolsCo
  *   connection, module diagnostics, and which interceptors are on.
  */
 export function formatStatusReport(current: WebToolsConfig, session: WebboxSession): string {
-  const { scope, providers } = providerStatus(session.catalog, current, session.env);
+  const { scope, providers, snapshots } = providerStatus(session.catalog, current, session.env);
   const lines = [
     "Web tools config:",
     `  config file: ${session.store.paths.configFile}`,
-    ...slotLines(session, scope, current),
+    ...slotLines(session, scope, snapshots),
   ];
   // Each section owns its own lines, not the blank line before it, so this order
   // is the only place the report's shape is stated.
   const sections = [
-    describeProviders(providers, current, session),
+    describeProviders(providers, current, session, snapshots),
     describeNetwork(current),
     describeCache(current, session.store.paths.rootDir),
     describeSkippedModules(session),
@@ -250,26 +262,30 @@ function describeProxySetting(setting: ProxySetting, path: ProxyPath): string {
  * row of its own.
  *
  * @param providers - The rows, already resolved.
- * @param current - The config as loaded, for the header summary.
+ * @param current - The config as loaded, for header-only providers.
  * @param session - The loaded session and its catalog.
+ * @param snapshots - Resolved snapshots for every catalog provider.
  * @returns The section's lines.
  */
 function describeProviders(
-  providers: readonly ProviderStatusRow[],
+  providers: readonly ResolvedProvider[],
   current: WebToolsConfig,
   session: WebboxSession,
+  snapshots: ReadonlyMap<string, ResolvedProvider>,
 ): string[] {
   const lines = ["providers:"];
   for (const row of providers) {
-    lines.push(`  ${row.name}: ${describeProviderRow(row, current, session)}`);
+    lines.push(`  ${row.definition.name}: ${describeProviderRow(row)}`);
   }
   // Headers can also be configured for a provider that declares no connection
   // (`http`, whose whole configuration is these headers), so it has no row yet.
-  const listed = new Set(providers.map((row) => row.name));
+  const listed = new Set(providers.map((row) => row.definition.name));
   for (const name of Object.keys(current.headers ?? {})) {
-    const headers = listed.has(name)
-      ? undefined
-      : describeHeaders(current, name, findProvider(session.catalog, name));
+    if (listed.has(name)) continue;
+    const snapshot = snapshots.get(name);
+    const headers = snapshot
+      ? describeHeaders(snapshot.headers, snapshot.definition)
+      : describeHeaders(resolveProviderHeaders(current, name), findProvider(session.catalog, name));
     if (headers) lines.push(`  ${name}: ${headers}`);
   }
   return lines;
@@ -285,34 +301,31 @@ function describeProviders(
  * own token next to the requirement it fails.
  *
  * @param row - The provider's resolved connection.
- * @param current - The config as loaded, for the header summary.
- * @param session - The loaded session and its catalog.
  * @returns The row's text, after the provider name.
  */
-function describeProviderRow(
-  row: ProviderStatusRow,
-  current: WebToolsConfig,
-  session: WebboxSession,
-): string {
+function describeProviderRow(row: ResolvedProvider): string {
+  const { missing, ready } = row.readinessAll;
   const parts: string[] = [];
   const unset = (field: ProviderRequirement["field"], tool?: ProviderTool): boolean =>
-    row.missing.some(
+    missing.some(
       (requirement) =>
         !requirement.problem && requirement.field === field && requirement.tool === tool,
     );
 
-  if (row.apiKey && !unset("apiKey")) parts.push(`api key ${describeValue(row.apiKey, true)}`);
-  for (const { tool, value } of row.baseUrls ?? []) {
+  if (row.definition.connection?.apiKey && !unset("apiKey")) {
+    parts.push(`api key ${describeSecretValue(row.apiKey)}`);
+  }
+  for (const { tool, value } of row.baseUrls) {
     if (unset("baseUrl", tool)) continue;
     // A split declaration names the capability the URL serves; the shorthand
     // declares the provider's own endpoint, and nothing needs naming.
-    parts.push(`${tool ? `${tool} ` : ""}base URL ${describeValue(value, false)}`);
+    parts.push(`${tool ? `${tool} ` : ""}base URL ${describePresentValue(value)}`);
   }
-  for (const option of row.options ?? []) {
+  for (const option of row.options) {
     parts.push(`${option.name} ${describeOptionValue(option.value)}`);
   }
-  if (!row.ready) parts.push(`missing ${row.missing.map(describeRequirement).join(", ")}`);
-  const headers = describeHeaders(current, row.name, findProvider(session.catalog, row.name));
+  if (!ready) parts.push(`missing ${missing.map(describeRequirement).join(", ")}`);
+  const headers = describeHeaders(row.headers, row.definition);
   if (headers) parts.push(headers);
   return parts.join(", ");
 }
@@ -366,10 +379,10 @@ function describeInterceptors(session: WebboxSession): string[] {
  * @returns The overview.
  */
 export function formatOverview(current: WebToolsConfig, session: WebboxSession): string {
-  const scope = resolveToolScope(session.catalog, current);
+  const { scope, snapshots } = providerStatus(session.catalog, current, session.env);
   return [
     "Web tools:",
-    ...slotLines(session, scope, current),
+    ...slotLines(session, scope, snapshots),
     `  config file: ${session.store.paths.configFile}`,
     `  commands: /webbox ${SUBCOMMANDS.map((command) => command.name).join(" · ")}`,
   ].join("\n");

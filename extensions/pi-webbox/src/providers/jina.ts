@@ -69,14 +69,10 @@ export const JINA_PROVIDER_META = {
   },
   headers: { api: true },
   search: {
-    features: {
-      includeDomains: true,
-      language: true,
-      region: true,
-    },
-    validateOptions: (options) => jinaFilter.assertOptions(options),
+    filters: jinaFilter.filters,
     async run(query: string, context: SearchCallContext): Promise<SearchResponse> {
-      const { maxResults, signal, includeDomains, language, region } = context;
+      const { maxResults, signal, filters } = context;
+      const { includeDomains, language, region } = filters;
       const baseUrl = providerBaseUrl(context);
       const apiKey = providerApiKey(context);
       const request = providerRequest(context);
@@ -97,7 +93,12 @@ export const JINA_PROVIDER_META = {
         signal,
       });
 
-      const raw = await readApiJson<JinaSearchResponse>(res, JINA_PROVIDER_LABEL, "Search");
+      const raw = await readApiJson<JinaSearchResponse>(
+        res,
+        JINA_PROVIDER_LABEL,
+        "Search",
+        context.signal,
+      );
       const results = toSearchResults(
         Array.isArray(raw.data) ? raw.data : raw.data?.results,
         (r) => ({
@@ -130,9 +131,10 @@ export const JINA_PROVIDER_META = {
         signal,
       });
 
-      if (!res.ok) throw await apiError(JINA_PROVIDER_LABEL, "Fetch", res);
+      if (!res.ok)
+        throw await apiError(JINA_PROVIDER_LABEL, "Fetch", res, { signal: context.signal });
 
-      const text = await readResponseText(res, JINA_PROVIDER_LABEL, "Fetch");
+      const text = await readResponseText(res, JINA_PROVIDER_LABEL, "Fetch", context.signal);
       if (!text.trim()) {
         throw emptyContentError(JINA_PROVIDER_LABEL, url);
       }

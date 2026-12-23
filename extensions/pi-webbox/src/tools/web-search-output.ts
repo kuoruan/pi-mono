@@ -5,14 +5,12 @@
 
 import type { SearchResult } from "#src/catalog/types.ts";
 import { fallbackNotice } from "#src/runtime/chain-policy.ts";
-import type { SearchQueryRun, SearchRunOutcome } from "#src/search/run.ts";
+import type { SearchQueryRun, SearchQuerySuccess, SearchRunOutcome } from "#src/search/run.ts";
 import { errorMessage, type ProviderAttempt } from "#src/support/errors.ts";
 import type { TextToolResult } from "#src/support/result.ts";
 import { isRecord } from "#src/support/values.ts";
 
-/** What `web_search` reports in `details`; the renderer reads it. */
-export interface SearchDetails {
-  query: string;
+interface SearchResultFields {
   backend: string;
   resultCount: number;
   results?: SearchResult[];
@@ -20,14 +18,14 @@ export interface SearchDetails {
   fallbackUsed?: boolean;
 }
 
-export interface BatchSearchQueryResult {
+/** What `web_search` reports in `details`; the renderer reads it. */
+export interface SearchDetails extends SearchResultFields {
+  query: string;
+}
+
+export interface BatchSearchQueryResult extends SearchResultFields {
   query: string;
   status: "ok";
-  backend: string;
-  resultCount: number;
-  results?: SearchResult[];
-  attempts?: ProviderAttempt[];
-  fallbackUsed?: boolean;
 }
 
 export interface BatchSearchQueryError {
@@ -60,10 +58,12 @@ function formatSearchResultsBody(query: string, results: readonly SearchResult[]
   return text.trimEnd();
 }
 
+type AttemptFields = Pick<SearchResultFields, "attempts" | "fallbackUsed">;
+
 function attemptFields(
   attempts: ProviderAttempt[] | undefined,
   fallbackUsed: boolean,
-): { attempts?: ProviderAttempt[]; fallbackUsed?: boolean } {
+): AttemptFields {
   return attempts ? { attempts, fallbackUsed } : {};
 }
 
@@ -77,82 +77,53 @@ function buildBatchOutcome(outcome: SearchQueryRun): BatchSearchOutcome {
       ...attemptFields(outcome.attempts, outcome.fallbackUsed),
     };
   }
-  const fields = attemptFields(outcome.attempts, outcome.fallbackUsed);
-  if (outcome.response.results.length === 0) {
-    return {
-      query: outcome.query,
-      status: "ok",
-      backend: outcome.backend,
-      resultCount: 0,
-      ...fields,
-    };
-  }
+  return { query: outcome.query, status: "ok", ...successFields(outcome) };
+}
+
+function successFields(run: SearchQuerySuccess): SearchResultFields {
+  const results = run.response.results;
   return {
-    query: outcome.query,
-    status: "ok",
-    backend: outcome.backend,
-    resultCount: outcome.response.results.length,
-    results: outcome.response.results,
-    ...fields,
+    backend: run.backend,
+    resultCount: results.length,
+    ...(results.length > 0 ? { results } : {}),
+    ...attemptFields(run.attempts, run.fallbackUsed),
   };
 }
 
-function formatQueryOutcome(outcome: BatchSearchOutcome): string {
+function formatSuccessText(details: SearchDetails): string {
+  const results = details.results ?? [];
+  const notice =
+    details.fallbackUsed && details.attempts
+      ? fallbackNotice("Search", details.attempts, details.backend)
+      : "";
+  if (results.length === 0) return `${notice}No results found for "${details.query}".`;
+  return notice + formatSearchResultsBody(details.query, results);
+}
+
+function formatBatchOutcomeText(outcome: BatchSearchOutcome): string {
   if (outcome.status === "error") {
     return `**Search failed for "${outcome.query}":** ${outcome.error}`;
   }
-  const notice =
-    outcome.fallbackUsed && outcome.attempts
-      ? fallbackNotice("Search", outcome.attempts, outcome.backend)
-      : "";
-  if (outcome.resultCount === 0) return `${notice}No results found for "${outcome.query}".`;
-  return notice + formatSearchResultsBody(outcome.query, outcome.results ?? []);
+  return formatSuccessText(outcome);
 }
 
-function buildEmptyResultsEnvelope(
-  query: string,
-  backend: string,
-  attempts: ProviderAttempt[] | undefined,
-  fallbackUsed: boolean,
+function singleDetails(run: SearchQuerySuccess): SearchDetails {
+  return { query: run.query, ...successFields(run) };
+}
+
+function formatSingleSearchOutcome(
+  outcome: Extract<SearchRunOutcome, { kind: "single" }>,
 ): TextToolResult<SearchDetails> {
-  const notice = fallbackUsed && attempts ? fallbackNotice("Search", attempts, backend) : "";
+  const details = singleDetails(outcome.query);
   return {
-    content: [{ type: "text", text: `${notice}No results found for "${query}".` }],
-    details: {
-      query,
-      backend,
-      resultCount: 0,
-      ...attemptFields(attempts, fallbackUsed),
-    },
+    content: [{ type: "text", text: formatSuccessText(details) }],
+    details,
   };
 }
 
-function formatSingleSearchOutcome(outcome: SearchRunOutcome): TextToolResult<SearchDetails> {
-  const run = outcome.queries[0];
-  if (!run) throw new Error("No search result returned.");
-  if (!run.ok) throw run.error;
-  const fields = attemptFields(run.attempts, run.fallbackUsed);
-  if (run.response.results.length === 0) {
-    return buildEmptyResultsEnvelope(run.query, run.backend, run.attempts, run.fallbackUsed);
-  }
-  const body = formatSearchResultsBody(run.query, run.response.results);
-  const text =
-    run.fallbackUsed && run.attempts
-      ? fallbackNotice("Search", run.attempts, run.backend) + body
-      : body;
-  return {
-    content: [{ type: "text", text }],
-    details: {
-      query: run.query,
-      backend: run.backend,
-      resultCount: run.response.results.length,
-      results: run.response.results,
-      ...fields,
-    },
-  };
-}
-
-function formatBatchSearchOutcome(outcome: SearchRunOutcome): TextToolResult<BatchSearchDetails> {
+function formatBatchSearchOutcome(
+  outcome: Extract<SearchRunOutcome, { kind: "batch" }>,
+): TextToolResult<BatchSearchDetails> {
   const queries = outcome.queries.map(buildBatchOutcome);
   const resultCount = queries.reduce(
     (total, query) => total + (query.status === "ok" ? query.resultCount : 0),
@@ -161,7 +132,7 @@ function formatBatchSearchOutcome(outcome: SearchRunOutcome): TextToolResult<Bat
   const backends = new Set(outcome.queries.flatMap((query) => (query.ok ? [query.backend] : [])));
   const backend = backends.size === 1 ? [...backends][0] : undefined;
   return {
-    content: [{ type: "text", text: queries.map(formatQueryOutcome).join("\n\n---\n\n") }],
+    content: [{ type: "text", text: queries.map(formatBatchOutcomeText).join("\n\n---\n\n") }],
     details: {
       batch: true,
       ...(backend ? { backend } : {}),
@@ -179,7 +150,9 @@ function formatBatchSearchOutcome(outcome: SearchRunOutcome): TextToolResult<Bat
  * @param outcome - The run outcome from `runSearch`.
  * @returns The tool result envelope.
  */
-export function formatSearchOutcome(outcome: SearchRunOutcome): TextToolResult<SearchToolDetails> {
+export function buildSearchToolResult(
+  outcome: SearchRunOutcome,
+): TextToolResult<SearchToolDetails> {
   return outcome.kind === "batch"
     ? formatBatchSearchOutcome(outcome)
     : formatSingleSearchOutcome(outcome);
@@ -201,7 +174,7 @@ export function isBatchSearchDetails(value: unknown): value is BatchSearchDetail
  * @param value - Candidate details from a tool result.
  * @returns Whether it is single-query search details.
  */
-export function isSearchDetails(value: unknown): value is SearchDetails {
+function isSearchDetails(value: unknown): value is SearchDetails {
   return isRecord(value) && !isBatchSearchDetails(value) && typeof value.resultCount === "number";
 }
 

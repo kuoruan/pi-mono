@@ -379,10 +379,12 @@ describe("capability — declared metadata and the adapter agree", () => {
 
   it("sets maxBatch from the operation, defaulting single-URL fetches to 1", () => {
     expect(
-      prepareProvider(CATALOG, ALL_KEYS_CONFIG, { tool: "fetch", bound: "tavily" }).maxBatch,
+      prepareProvider(CATALOG, ALL_KEYS_CONFIG, { tool: "fetch", bound: "tavily" }).candidate
+        .maxBatch,
     ).toBe(20);
     expect(
-      prepareProvider(CATALOG, ALL_KEYS_CONFIG, { tool: "fetch", bound: "http" }).maxBatch,
+      prepareProvider(CATALOG, ALL_KEYS_CONFIG, { tool: "fetch", bound: "http" }).candidate
+        .maxBatch,
     ).toBe(1);
   });
 

@@ -33,6 +33,12 @@ describe("readEnvVar", () => {
     process.env.PI_WEBBOX_TEST_UPPER = "   ";
     expect(readEnvVar("PI_WEBBOX_TEST_UPPER")).toBeUndefined();
   });
+
+  it("falls through a blank upper-case variable to the lower-case one", () => {
+    process.env.PI_WEBBOX_TEST_UPPER = "";
+    process.env.pi_webbox_test_upper = "lower";
+    expect(readEnvVar("PI_WEBBOX_TEST_UPPER")).toBe("lower");
+  });
 });
 
 describe("firstEnvVar", () => {

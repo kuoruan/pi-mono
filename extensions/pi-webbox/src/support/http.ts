@@ -1,8 +1,9 @@
 /**
  * The failure policy every adapter shares: the non-2xx framing and the
- * empty-body message. Vendor-specific status hints stay in the adapters
- * (SearXNG and Ollama keep their own builders).
+ * empty-body message. Vendor-specific status hints are passed in by the
+ * adapter that knows them.
  */
+import type { HeaderMap } from "#src/catalog/types.ts";
 import { MAX_REDIRECTS, REDIRECT_STATUSES } from "#src/constants.ts";
 import { parseAndAssertHttpUrl } from "#src/fetch/url-guard.ts";
 import { formatByteSize } from "#src/support/bytes.ts";
@@ -30,6 +31,11 @@ export function capErrorBody(body: string): string {
   return body.length <= MAX_ERROR_BODY_CHARS ? body : `${body.slice(0, MAX_ERROR_BODY_CHARS)}…`;
 }
 
+interface TextPrefix {
+  text: string;
+  exceeded: boolean;
+}
+
 /**
  * Reads at most `limit` bytes of a response body, cancelling the rest. An
  * optional abort signal lets a diagnostic read give up on a stalled peer.
@@ -43,7 +49,7 @@ async function readTextPrefix(
   res: Response,
   limit: number,
   signal?: AbortSignal,
-): Promise<{ text: string; exceeded: boolean }> {
+): Promise<TextPrefix> {
   if (!res.body) return { text: "", exceeded: false };
   if (signal?.aborted) return { text: "", exceeded: false };
   const reader = res.body.getReader();
@@ -91,6 +97,7 @@ export async function readErrorText(res: Response, signal?: AbortSignal): Promis
  * @param res - The response to read.
  * @param label - The provider label used in errors.
  * @param kind - The API kind used in errors.
+ * @param signal - Optional abort signal that cancels the read.
  * @returns The decoded body.
  * @throws FetchError when the body exceeds the size ceiling.
  */
@@ -98,8 +105,10 @@ export async function readResponseText(
   res: Response,
   label: string,
   kind: ApiKind,
+  signal?: AbortSignal,
 ): Promise<string> {
-  const { text, exceeded } = await readTextPrefix(res, MAX_API_RESPONSE_BYTES);
+  const { text, exceeded } = await readTextPrefix(res, MAX_API_RESPONSE_BYTES, signal);
+  signal?.throwIfAborted();
   if (exceeded) {
     throw new FetchError(
       "provider-error",
@@ -110,16 +119,43 @@ export async function readResponseText(
   return text;
 }
 
-export async function apiError(label: string, kind: ApiKind, res: Response): Promise<Error> {
-  const body = await readErrorText(res);
+/** Per-status explanations an adapter adds after the API error status. */
+export type HttpStatusHints = Readonly<Partial<Record<number, string>>>;
+
+/** Options for building an API error response. */
+export interface ApiErrorOptions {
+  hints?: HttpStatusHints;
+  signal?: AbortSignal;
+}
+
+/**
+ * Builds the provider error for a non-2xx API response, with optional
+ * adapter-specific status hints.
+ *
+ * @param label - The provider label used in the error.
+ * @param kind - The API kind used in the error.
+ * @param res - The failed response.
+ * @param options - Optional status hints and abort signal for the error-body read.
+ * @returns The provider error.
+ */
+export async function apiError(
+  label: string,
+  kind: ApiKind,
+  res: Response,
+  options: ApiErrorOptions = {},
+): Promise<FetchError> {
+  const { hints, signal } = options;
+  const body = await readErrorText(res, signal);
+  signal?.throwIfAborted();
+  const hint = hints?.[res.status] ?? "";
   return new FetchError(
     classifyHttpStatus(res.status),
-    `${label} ${kind} API error (${res.status}): ${capErrorBody(body)}`,
+    `${label} ${kind} API error (${res.status})${hint}: ${capErrorBody(body)}`,
     { status: res.status },
   );
 }
 
-export function emptyContentError(label: string, url: string): Error {
+export function emptyContentError(label: string, url: string): FetchError {
   return new FetchError(
     "content-quality",
     `${label} Fetch API error: no content returned for ${url}`,
@@ -162,8 +198,14 @@ function invalidJsonShape(label: string, kind: ApiKind, status: number): FetchEr
 // Parses a response body, naming the provider and status when the body is not
 // JSON (a proxy's HTML error page, an empty 200) and never echoing that body.
 // Read errors pass through untouched.
-export async function parseJsonBody<T>(res: Response, label: string, kind: ApiKind): Promise<T> {
-  const body = await readResponseText(res, label, kind);
+async function parseJsonBodyImpl<T>(
+  res: Response,
+  label: string,
+  kind: ApiKind,
+  signal?: AbortSignal,
+): Promise<T | null> {
+  const body = await readResponseText(res, label, kind, signal);
+  signal?.throwIfAborted();
   let parsed: unknown;
   try {
     parsed = JSON.parse(body);
@@ -180,13 +222,55 @@ export async function parseJsonBody<T>(res: Response, label: string, kind: ApiKi
   } else if (typeof parsed !== "object") {
     throw invalidJsonShape(label, kind, res.status);
   }
-  return parsed as T;
+  return parsed as T | null;
+}
+
+export async function parseJsonBody<T>(
+  res: Response,
+  label: string,
+  kind: Exclude<ApiKind, "Answer">,
+  signal?: AbortSignal,
+): Promise<T>;
+export async function parseJsonBody<T>(
+  res: Response,
+  label: string,
+  kind: "Answer",
+  signal?: AbortSignal,
+): Promise<T | null>;
+export async function parseJsonBody<T>(
+  res: Response,
+  label: string,
+  kind: ApiKind,
+  signal?: AbortSignal,
+): Promise<T | null> {
+  return parseJsonBodyImpl<T>(res, label, kind, signal);
 }
 
 // The tail the hosted adapters share: fail on a non-2xx status, then parse.
-export async function readApiJson<T>(res: Response, label: string, kind: ApiKind): Promise<T> {
-  if (!res.ok) throw await apiError(label, kind, res);
-  return parseJsonBody<T>(res, label, kind);
+export async function readApiJson<T>(
+  res: Response,
+  label: string,
+  kind: Exclude<ApiKind, "Answer">,
+  signal?: AbortSignal,
+): Promise<T>;
+export async function readApiJson<T>(
+  res: Response,
+  label: string,
+  kind: "Answer",
+  signal?: AbortSignal,
+): Promise<T | null>;
+export async function readApiJson<T>(
+  res: Response,
+  label: string,
+  kind: ApiKind,
+  signal?: AbortSignal,
+): Promise<T | null> {
+  if (!res.ok) {
+    const error = await apiError(label, kind, res, { signal });
+    signal?.throwIfAborted();
+    throw error;
+  }
+  return parseJsonBodyImpl<T>(res, label, kind, signal);
 }
 
 /**
@@ -247,7 +331,7 @@ type Send = (url: string, request: VendorRequestInit) => Promise<Response>;
  * @returns The call the adapter makes instead of `fetch`.
  */
 export function createVendorRequest(
-  custom: Readonly<Record<string, string>> | undefined,
+  custom: HeaderMap | undefined,
   proxy?: ProxySetting,
 ): VendorRequest {
   const entries = Object.entries(custom ?? {});
@@ -276,10 +360,13 @@ function vendorSender(proxy: ProxySetting | undefined, init: RequestInit): Send 
     : (target, request) => fetch(target, { ...init, ...request });
 }
 
-function hopRequest(
-  init: RequestInit,
-  state: { method?: string; body?: RequestInit["body"]; headers: Headers },
-): VendorRequestInit {
+interface VendorRequestState {
+  method?: string;
+  body?: RequestInit["body"];
+  headers: Headers;
+}
+
+function hopRequest(init: RequestInit, state: VendorRequestState): VendorRequestInit {
   return {
     method: state.method,
     body: state.body,

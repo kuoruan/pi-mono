@@ -514,6 +514,14 @@ describe("resolveBaseUrl", () => {
     expect(providerReadinessForAll(catalog, JINA_PROVIDER_META, config).ready).toBe(false);
   });
 
+  it("reuses the resolved snapshots for status rows and fallback lookups", () => {
+    const status = providerStatus(catalog, {});
+    const brave = status.providers.find((row) => row.definition.name === "brave");
+    expect(brave).toBe(status.snapshots.get("brave"));
+    expect(status.snapshots.get("duckduckgo")).toBeDefined();
+    expect(status.providers.map((row) => row.definition.name)).not.toContain("duckduckgo");
+  });
+
   it("reports a split provider's missing fields in declaration order", () => {
     const config: WebToolsConfig = {
       baseUrls: { jina: { search: "not a url", fetch: "not a url" } },
@@ -1017,7 +1025,7 @@ describe("prepareProvider", () => {
   it("builds the plain-HTTP single-URL fetch operation for the fetch slot", () => {
     const prepared = prepareProvider(catalog, {}, { tool: "fetch", bound: "http" });
     expect(prepared.providerName).toBe("http");
-    expect(prepared.maxBatch).toBe(1);
+    expect(prepared.candidate.maxBatch).toBe(1);
     expect(isBatchFetchOperation(prepared.operation)).toBe(false);
     if (isBatchFetchOperation(prepared.operation)) throw new Error("expected single-URL fetch");
     expect(typeof prepared.operation.run).toBe("function");
@@ -1140,26 +1148,30 @@ describe("providerStatus", () => {
     process.env.TAVILY_API_KEY = "env-t";
     const { providers } = providerStatus(catalog, { apiKeys: { exa: "cfg-e" } });
 
-    expect(providers.find((row) => row.name === "tavily")?.apiKey).toEqual({
+    expect(providers.find((row) => row.definition.name === "tavily")?.apiKey).toEqual({
       value: "env-t",
       source: "env",
       envVar: "TAVILY_API_KEY",
     });
-    expect(providers.find((row) => row.name === "exa")?.apiKey).toEqual({
+    expect(providers.find((row) => row.definition.name === "exa")?.apiKey).toEqual({
       value: "cfg-e",
       source: "config",
     });
-    expect(providers.find((row) => row.name === "brave")?.apiKey).toEqual({ source: "unset" });
+    expect(providers.find((row) => row.definition.name === "brave")?.apiKey).toEqual({
+      source: "unset",
+    });
   });
 
   it("reports a split provider's missing fields in declaration order", () => {
     const config: WebToolsConfig = {
       baseUrls: { jina: { search: "not a url", fetch: "not a url" } },
     };
-    const jina = providerStatus(catalog, config).providers.find((row) => row.name === "jina");
+    const jina = providerStatus(catalog, config).providers.find(
+      (row) => row.definition.name === "jina",
+    );
     // The key is declared once, so it leads; each capability then contributes
     // its own base URL, in tool order.
-    expect(jina?.missing).toEqual([
+    expect(jina?.readinessAll.missing).toEqual([
       { field: "apiKey", env: ["JINA_API_KEY"] },
       { field: "baseUrl", tool: "search", env: ["JINA_SEARCH_URL"], problem: "invalidUrl" },
       { field: "baseUrl", tool: "fetch", env: ["JINA_READER_URL"], problem: "invalidUrl" },
@@ -1168,9 +1180,9 @@ describe("providerStatus", () => {
 
   it("reports a shorthand provider's single base URL without a capability", () => {
     const { providers } = providerStatus(catalog, { baseUrls: { searxng: "not a url" } });
-    expect(providers.find((row) => row.name === "searxng")?.missing).toEqual([
-      { field: "baseUrl", env: ["SEARXNG_URL"], problem: "invalidUrl" },
-    ]);
+    expect(
+      providers.find((row) => row.definition.name === "searxng")?.readinessAll.missing,
+    ).toEqual([{ field: "baseUrl", env: ["SEARXNG_URL"], problem: "invalidUrl" }]);
   });
 
   it("reports every resolved slot, including the defaults and the disabled state", () => {
@@ -1212,7 +1224,7 @@ describe("providerStatus", () => {
   it("reports one row per provider that declares a connection or options, with its base URL source", () => {
     process.env.OLLAMA_HOST = "http://ollama.test";
     const { providers } = providerStatus(catalog, {});
-    expect(providers.map((row) => row.name)).toEqual([
+    expect(providers.map((row) => row.definition.name)).toEqual([
       "brave",
       "mwmbl",
       "tavily",
@@ -1237,14 +1249,14 @@ describe("providerStatus", () => {
       "grok",
       "gemini",
     ]);
-    expect(providers.find((row) => row.name === "searxng")?.baseUrls).toEqual([
+    expect(providers.find((row) => row.definition.name === "searxng")?.baseUrls).toEqual([
       { value: { value: SEARXNG_DEFAULT_URL, source: "default" } },
     ]);
-    expect(providers.find((row) => row.name === "ollama")?.baseUrls).toEqual([
+    expect(providers.find((row) => row.definition.name === "ollama")?.baseUrls).toEqual([
       { value: { value: "http://ollama.test", source: "env", envVar: "OLLAMA_HOST" } },
     ]);
     // Jina splits its URLs by capability, so each baseUrl entry names the capability it serves.
-    expect(providers.find((row) => row.name === "jina")?.baseUrls).toEqual([
+    expect(providers.find((row) => row.definition.name === "jina")?.baseUrls).toEqual([
       { tool: "search", value: { value: JINA_DEFAULT_SEARCH_URL, source: "default" } },
       { tool: "fetch", value: { value: JINA_DEFAULT_READER_URL, source: "default" } },
     ]);
@@ -1254,7 +1266,7 @@ describe("providerStatus", () => {
     const configured = providerStatus(catalog, {
       options: { grok: { model: "grok-config-model" } },
     });
-    expect(configured.providers.find((row) => row.name === "grok")?.options).toEqual([
+    expect(configured.providers.find((row) => row.definition.name === "grok")?.options).toEqual([
       {
         name: "model",
         value: { value: "grok-config-model", source: "config" },
@@ -1263,7 +1275,7 @@ describe("providerStatus", () => {
 
     process.env.XAI_ANSWER_MODEL = "grok-env-model";
     const fromEnv = providerStatus(catalog, {});
-    expect(fromEnv.providers.find((row) => row.name === "grok")?.options).toEqual([
+    expect(fromEnv.providers.find((row) => row.definition.name === "grok")?.options).toEqual([
       {
         name: "model",
         value: { value: "grok-env-model", source: "env", envVar: "XAI_ANSWER_MODEL" },
@@ -1274,8 +1286,9 @@ describe("providerStatus", () => {
   it("omits providers that declare nothing and reports what is missing", async () => {
     catalog = await loadProviderModules({ builtin: [...BUILTIN_PROVIDERS, FETCH_ONLY] });
     const { providers } = providerStatus(catalog, {});
-    expect(providers.map((row) => row.name)).not.toContain("fetchonly");
-    expect(providers.find((row) => row.name === "brave")).toMatchObject({
+    expect(providers.map((row) => row.definition.name)).not.toContain("fetchonly");
+    const brave = providers.find((row) => row.definition.name === "brave");
+    expect(brave?.readinessAll).toMatchObject({
       ready: false,
       missing: [{ field: "apiKey", env: ["BRAVE_SEARCH_API_KEY"] }],
     });

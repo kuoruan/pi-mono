@@ -64,17 +64,17 @@ export function attemptSummary(attempts: readonly ProviderAttempt[]): string {
  *
  * @param kind - `Search` or `Fetch`.
  * @param attempts - The recorded attempts.
- * @param backend - The provider that served the result.
- * @returns The notice, or an empty string when no fallback succeeded.
+ * @param servedBy - The provider that served the result.
+ * @returns The notice for a recorded fallback.
  */
 export function fallbackNotice(
   kind: "Search" | "Fetch",
   attempts: readonly ProviderAttempt[],
-  backend: string,
+  servedBy: string,
 ): string {
   const failed = attempts
     .filter((attempt) => attempt.outcome === "failure")
     .map((attempt) => `${attempt.provider} (${attempt.category ?? "failed"})`)
     .join(", ");
-  return `**${kind} fallback:** ${failed} failed; served by ${backend}.\n\n`;
+  return `**${kind} fallback:** ${failed} failed; served by ${servedBy}.\n\n`;
 }

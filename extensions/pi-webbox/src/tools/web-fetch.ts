@@ -7,7 +7,7 @@
  */
 
 import { defineTool, type Theme } from "@earendil-works/pi-coding-agent";
-import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
+import { visibleWidth } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
 
 import type { FetchDetails } from "#src/fetch/content.ts";
@@ -36,9 +36,11 @@ import {
   requiredMetaText,
   responsiveErrorLine,
   responsiveText,
-  shortLine,
+  collapseToOneLine,
   statusIcon,
+  truncatePlain,
   type MetaPart,
+  type SummaryRenderContext,
 } from "./render.ts";
 
 export type {
@@ -104,7 +106,7 @@ export function createWebFetchTool(caller: ProviderCaller) {
       ...providerParameter(visibleProviders, "web_fetch"),
     }),
 
-    async execute(_toolCallId, params, signal, onUpdate, _ctx) {
+    async execute(_toolCallId, params, signal, onUpdate) {
       return executeFetchTool(caller, params, signal, onUpdate);
     },
 
@@ -116,7 +118,7 @@ export function createWebFetchTool(caller: ProviderCaller) {
         args.fresh ? " (fresh)" : "",
       ].join("");
       if (!urls) {
-        return renderCallLine(theme, "WebFetch", shortLine(String(args.url ?? "")), suffix);
+        return renderCallLine(theme, "WebFetch", collapseToOneLine(String(args.url ?? "")), suffix);
       }
       return renderBatchCallLine(theme, {
         title: "WebFetch",
@@ -131,16 +133,12 @@ export function createWebFetchTool(caller: ProviderCaller) {
       if (isPartial) return renderPartialLine(theme, "Fetching...");
       if (context.isError) return responsiveErrorLine(result, theme);
       const details = isFetchToolDetails(result.details) ? result.details : undefined;
-      return responsiveText((width) =>
-        isBatchFetchDetails(details)
-          ? renderBatchFetchSummary(details, expanded, theme, width)
-          : renderSingleFetchSummary(
-              isFetchDetails(details) ? details : undefined,
-              expanded,
-              theme,
-              width,
-            ),
-      );
+      return responsiveText((width) => {
+        const renderContext: SummaryRenderContext = { expanded, theme, width };
+        return isBatchFetchDetails(details)
+          ? renderBatchFetchSummary(details, renderContext)
+          : renderSingleFetchSummary(isFetchDetails(details) ? details : undefined, renderContext);
+      });
     },
   });
 }
@@ -157,10 +155,9 @@ function batchFetchHosts(urls: readonly unknown[]): string[] {
 
 function renderBatchFetchSummary(
   details: BatchFetchDetails,
-  expanded: boolean,
-  theme: Theme,
-  width: number,
+  context: SummaryRenderContext,
 ): string {
+  const { expanded, theme, width } = context;
   const total = details.items.length;
   const { successCount, failureCount } = details;
   const base = renderBatchStatusLine(theme, {
@@ -220,37 +217,35 @@ function renderBatchFetchItem(
   theme: Theme,
   width: number,
 ): string {
-  const url = shortLine(item.url);
+  const url = collapseToOneLine(item.url);
   const availableWidth = Math.max(1, width - 2);
   if (!item.ok) {
     return renderErrorItem(theme, url, item.error, { width, truncateSubject: false });
   }
   const parts = fetchMetaParts(item, theme);
   const required = requiredMetaText(parts);
-  const title = item.title ? shortLine(item.title) : undefined;
+  const title = item.title ? collapseToOneLine(item.title) : undefined;
   const prefix = `${statusIcon(theme, "success")} `;
   const availableTitle = Math.max(
     0,
     availableWidth - visibleWidth(prefix) - visibleWidth(required) - visibleWidth(url) - 3,
   );
-  const shownTitle =
-    title && availableTitle > 0 ? truncateToWidth(title, availableTitle, "…") : undefined;
+  const shownTitle = title && availableTitle > 0 ? truncatePlain(title, availableTitle) : undefined;
   const base = `${prefix}${theme.fg("dim", shownTitle ? `${shownTitle} · ${url}` : url)}`;
   return fitMetaParts(base, parts, availableWidth);
 }
 
 function renderSingleFetchSummary(
   details: FetchDetails | undefined,
-  expanded: boolean,
-  theme: Theme,
-  width: number,
+  context: SummaryRenderContext,
 ): string {
-  const title = details?.title ? shortLine(details.title) : undefined;
+  const { expanded, theme, width } = context;
+  const title = details?.title ? collapseToOneLine(details.title) : undefined;
   const parts = details ? fetchMetaParts(details, theme) : [];
   const required = requiredMetaText(parts);
   const prefix = `${statusIcon(theme, "success")} `;
   const titleWidth = width - visibleWidth(prefix) - visibleWidth(required);
-  const shownTitle = title && titleWidth > 0 ? truncateToWidth(title, titleWidth, "…") : undefined;
+  const shownTitle = title && titleWidth > 0 ? truncatePlain(title, titleWidth) : undefined;
   const base = renderStatusLine(theme, "success", shownTitle ?? "Fetched");
   let text = fitMetaParts(base, parts, width);
   if (expanded) text += renderFetchedContentPreview(details, theme);

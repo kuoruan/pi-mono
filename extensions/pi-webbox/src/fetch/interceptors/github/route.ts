@@ -46,7 +46,7 @@ export type GitHubRoute =
  * knowing how big the repository is.
  *
  * @param facts - The request's facts, without the size.
- * @returns True when `checkRepoSize` should run before `planRoute`.
+ * @returns True when `readRepoSizeKB` should run before `planRoute`.
  */
 export function needsRepoSize(facts: Omit<GitHubRouteFacts, "repoSizeKB">): boolean {
   return !facts.cached && !facts.refIsFullSha;

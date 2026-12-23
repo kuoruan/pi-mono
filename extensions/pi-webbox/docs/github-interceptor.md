@@ -40,8 +40,6 @@ Replace the boolean shorthand with an object to tune the defaults. The object fo
 | `cloneTimeout` | `30s`                                                           | Kill the clone process after this duration. Must include a unit such as `30s`                                                                   |
 | `clonePath`    | `$TMPDIR/pi-github-repos`                                       | Where shallow clones land. Each clone gets its own opaque work directory (`clone-*`); only directories the interceptor created are ever removed |
 
-The older `maxRepoSizeMB` and `cloneTimeoutSeconds` keys are no longer read: they are ignored and the defaults apply.
-
 ## Which URLs it handles
 
 Only `github.com` and `www.github.com` hosts, and only these URL paths:

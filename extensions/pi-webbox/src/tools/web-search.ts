@@ -37,13 +37,15 @@ import {
   renderStatusLine,
   responsiveErrorLine,
   responsiveText,
-  shortLine,
+  collapseToOneLine,
   statusIcon,
   type MetaPart,
+  type SummaryRenderContext,
 } from "./render.ts";
 import {
-  formatSearchOutcome,
+  buildSearchToolResult,
   isSearchToolDetails,
+  type BatchSearchDetails,
   type BatchSearchOutcome,
   type SearchToolDetails,
 } from "./web-search-output.ts";
@@ -145,25 +147,25 @@ export function createWebSearchTool(caller: ProviderCaller) {
     promptGuidelines: guidance.promptGuidelines ?? DEFAULT_WEB_SEARCH_GUIDELINES,
     parameters: buildSearchParametersSchema(visibleProviders),
 
-    async execute(_toolCallId, params, signal, onUpdate, _ctx) {
+    async execute(_toolCallId, params, signal, onUpdate) {
       const outcome = await runSearch(caller, params, signal, (progress) => {
         onUpdate?.({
           content: [{ type: "text", text: progress.text }],
           details: progress.details,
         });
       });
-      return formatSearchOutcome(outcome);
+      return buildSearchToolResult(outcome);
     },
 
     renderCall(args, theme) {
       const queries = Array.isArray(args.queries) ? args.queries : undefined;
       const suffix = args.provider ? ` via ${args.provider}` : "";
       if (!queries) {
-        const subject = `"${shortLine(typeof args.query === "string" ? args.query : "")}"`;
+        const subject = `"${collapseToOneLine(typeof args.query === "string" ? args.query : "")}"`;
         return renderCallLine(theme, "WebSearch", subject, suffix);
       }
       const labels = queries.flatMap((query) =>
-        typeof query === "string" ? [`"${shortLine(query)}"`] : [],
+        typeof query === "string" ? [`"${collapseToOneLine(query)}"`] : [],
       );
       return renderBatchCallLine(theme, {
         title: "WebSearch",
@@ -178,7 +180,10 @@ export function createWebSearchTool(caller: ProviderCaller) {
       if (isPartial) return renderPartialLine(theme, "Searching...");
       if (context.isError) return responsiveErrorLine(result, theme);
       const details = isSearchToolDetails(result.details) ? result.details : undefined;
-      return responsiveText((width) => renderSearchSummary(details, expanded, theme, width));
+      return responsiveText((width) => {
+        const renderContext: SummaryRenderContext = { expanded, theme, width };
+        return renderSearchSummary(details, renderContext);
+      });
     },
   });
 }
@@ -196,13 +201,10 @@ function searchMetaParts(
 
 function renderSearchSummary(
   details: SearchToolDetails | undefined,
-  expanded: boolean,
-  theme: Theme,
-  width: number,
+  context: SummaryRenderContext,
 ): string {
-  if (details && "batch" in details) {
-    return renderBatchSearchSummary(details, expanded, theme, width);
-  }
+  if (details && "batch" in details) return renderBatchSearchSummary(details, context);
+  const { expanded, theme, width } = context;
   const count = details?.resultCount ?? 0;
   const base = renderStatusLine(theme, "success", formatCount(count, "result"));
   const summary = fitMetaParts(
@@ -214,11 +216,10 @@ function renderSearchSummary(
 }
 
 function renderBatchSearchSummary(
-  details: Extract<SearchToolDetails, { batch: true }>,
-  expanded: boolean,
-  theme: Theme,
-  width: number,
+  details: BatchSearchDetails,
+  context: SummaryRenderContext,
 ): string {
+  const { expanded, theme, width } = context;
   const successCount = details.queries.filter((outcome) => outcome.status === "ok").length;
   const failureCount = details.queryCount - successCount;
   const noun = details.queryCount === 1 ? "query" : "queries";
@@ -238,7 +239,7 @@ function renderBatchSearchSummary(
 function renderBatchOutcomes(queries: BatchSearchOutcome[], theme: Theme, width: number): string {
   let text = "";
   for (const outcome of queries) {
-    const query = shortLine(outcome.query);
+    const query = collapseToOneLine(outcome.query);
     if (outcome.status === "error") {
       const item = renderErrorItem(theme, query, outcome.error, { width, truncateSubject: true });
       text += `\n  ${item}`;
@@ -261,7 +262,7 @@ function renderSearchResultsPreview(results: SearchResult[], theme: Theme): stri
   // its host too. Nothing here is an omission the model does not already have.
   for (const r of results) {
     const host = hostOf(r.url);
-    text += `\n  ${theme.fg("dim", `• ${shortLine(r.title)}`)}`;
+    text += `\n  ${theme.fg("dim", `• ${collapseToOneLine(r.title)}`)}`;
     if (host) text += theme.fg("muted", ` · ${host}`);
   }
   return text;

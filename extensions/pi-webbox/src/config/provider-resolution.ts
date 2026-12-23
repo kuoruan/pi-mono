@@ -25,7 +25,12 @@ import { isHttpUrl } from "#src/support/url.ts";
 import { firstEnvVar, ownValue } from "#src/support/values.ts";
 
 import { baseUrlScopes, baseUrlTargetFor, configuredBaseUrlFor } from "./base-urls.ts";
-import { resolveProviderHeaders, type ResolvedProviderHeaders } from "./headers.ts";
+import type { ConfigEnvironment } from "./config.ts";
+import {
+  hasConfiguredHeaders,
+  resolveProviderHeaders,
+  type ResolvedProviderHeaders,
+} from "./headers.ts";
 import type { WebToolsConfig } from "./schema.ts";
 
 /** Where a resolved value came from; `unset` means nowhere. */
@@ -34,15 +39,15 @@ export type ValueSource = "env" | "config" | "default" | "unset";
 /** Why a resolved value cannot be used, when it is present but unusable. */
 export type ValueProblem = "invalidUrl";
 
+type ResolvedOrigin =
+  | { source: "env"; envVar: string }
+  | { source: Exclude<ValueSource, "env" | "unset"> };
+
 /** A resolved value together with the tier that supplied it. */
-export interface ResolvedValue {
-  value?: string;
-  source: ValueSource;
-  /** The variable that supplied the value, when the environment won. */
-  envVar?: string;
-  /** Present when the winning value exists but cannot be used as it stands. */
-  problem?: ValueProblem;
-}
+export type ResolvedValue =
+  | { source: "unset"; value?: undefined; envVar?: undefined; problem?: undefined }
+  | (ResolvedOrigin & { value: string; problem?: undefined })
+  | (ResolvedOrigin & { value?: undefined; problem: ValueProblem });
 
 /** A declared requirement with nothing usable to satisfy it. */
 export interface ProviderRequirement {
@@ -98,16 +103,22 @@ export interface ResolvedProvider {
 
 const UNSET: ResolvedValue = { source: "unset" };
 
-function describeUrl(value: string, source: ValueSource, envVar?: string): ResolvedValue {
-  const origin = { source, ...(envVar ? { envVar } : {}) };
+/**
+ * Records a base URL with the origin that supplied it, or marks it invalid.
+ *
+ * @param value - The URL text that won its resolution tier.
+ * @param origin - The tier and, for environment values, the variable name.
+ * @returns The resolved value.
+ */
+function describeUrl(value: string, origin: ResolvedOrigin): ResolvedValue {
   if (!isHttpUrl(value)) return { ...origin, problem: "invalidUrl" };
-  return { value, ...origin };
+  return { ...origin, value };
 }
 
 function resolveApiKey(
   definition: ProviderDefinition,
   config: WebToolsConfig,
-  env: Readonly<Record<string, string | undefined>>,
+  env: ConfigEnvironment,
 ): ResolvedValue {
   const declared = definition.connection?.apiKey;
   if (!declared) return UNSET;
@@ -125,7 +136,7 @@ function resolveBaseUrl(
   definition: ProviderDefinition,
   config: WebToolsConfig,
   scope: ProviderTool | undefined,
-  env: Readonly<Record<string, string | undefined>>,
+  env: ConfigEnvironment,
 ): ResolvedValue {
   const spec = definition.connection?.baseUrl;
   const target = baseUrlTargetFor(spec, scope);
@@ -133,12 +144,12 @@ function resolveBaseUrl(
   const declared = target.declaration;
 
   const envUrl = firstEnvVar(declared.env, env);
-  if (envUrl) return describeUrl(envUrl.value, "env", envUrl.envVar);
+  if (envUrl) return describeUrl(envUrl.value, { source: "env", envVar: envUrl.envVar });
 
   const configUrl = configuredBaseUrlFor(config, definition.name, spec, scope)?.trim();
-  if (configUrl) return describeUrl(configUrl, "config");
+  if (configUrl) return describeUrl(configUrl, { source: "config" });
 
-  if (declared.default) return describeUrl(declared.default, "default");
+  if (declared.default) return describeUrl(declared.default, { source: "default" });
   return UNSET;
 }
 
@@ -146,7 +157,7 @@ function resolveProviderOption(
   definition: ProviderDefinition,
   optionName: string,
   config: WebToolsConfig,
-  env: Readonly<Record<string, string | undefined>>,
+  env: ConfigEnvironment,
 ): ResolvedValue {
   const declared = ownValue(definition.options, optionName);
   if (!declared) return UNSET;
@@ -212,7 +223,7 @@ function readinessFor(
 export function resolveProvider(
   definition: ProviderDefinition,
   config: WebToolsConfig,
-  env: Readonly<Record<string, string | undefined>> = process.env,
+  env: ConfigEnvironment = process.env,
 ): ResolvedProvider {
   const apiKey = resolveApiKey(definition, config, env);
   const baseUrls: ResolvedBaseUrl[] = baseUrlScopes(definition.connection?.baseUrl).map((tool) => {
@@ -289,7 +300,7 @@ export function resolveProviderByName(
   catalog: ProviderCatalog,
   providerName: string,
   config: WebToolsConfig,
-  env: Readonly<Record<string, string | undefined>> = process.env,
+  env: ConfigEnvironment = process.env,
 ): ResolvedProvider | undefined {
   const definition = findProvider(catalog, providerName);
   return definition ? resolveProvider(definition, config, env) : undefined;
@@ -302,10 +313,7 @@ export function resolveProviderByName(
  * @returns The configured headers, or `undefined` when both maps are empty.
  */
 export function providerHeadersFor(snapshot: ResolvedProvider): ProviderHeaders | undefined {
-  const { headers } = snapshot.headers;
-  return Object.keys(headers.api).length > 0 || Object.keys(headers.target).length > 0
-    ? headers
-    : undefined;
+  return hasConfiguredHeaders(snapshot.headers.headers) ? snapshot.headers.headers : undefined;
 }
 
 /**
