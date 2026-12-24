@@ -78,6 +78,7 @@ describe("ContentCache", () => {
       originalContentType: "application/pdf",
       pageCount: 3,
       finalUrl: "https://example.com/final",
+      lines: 1,
     });
     const byId = await cache.getById(meta!.contentId);
     expect(byId?.text).toBe("hello cached world");
@@ -86,6 +87,29 @@ describe("ContentCache", () => {
     expect(
       await cache.lookup({ provider: "http", url: "https://example.com/a", format: "text" }),
     ).toBeUndefined();
+  });
+
+  it("counts lines like split for trailing newlines and empty bodies", async () => {
+    const cache = new ContentCache({
+      dir: cacheRoot,
+      ttlMs: 60_000,
+      maxEntries: 10,
+      maxSize: 10_000,
+    });
+    const trailing = await cache.put({
+      url: "https://example.com/lines",
+      format: "text",
+      backend: "http",
+      text: "a\nb\n",
+    });
+    const empty = await cache.put({
+      url: "https://example.com/empty",
+      format: "text",
+      backend: "http",
+      text: "",
+    });
+    expect(trailing?.lines).toBe(3);
+    expect(empty?.lines).toBe(1);
   });
 
   it.skipIf(process.platform === "win32")("uses restrictive permissions for entries", async () => {

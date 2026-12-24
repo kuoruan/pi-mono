@@ -7,7 +7,7 @@ import { getConfigPath } from "#src/config/config.ts";
 import type { SearchDetails } from "#src/tools/web-search.ts";
 
 import { writeConfig } from "./support/config.ts";
-import { type Sent, useProviderServer } from "./support/msw.ts";
+import { type Sent, bodyOf, useProviderServer } from "./support/msw.ts";
 import { createMockCtx } from "./support/pi.ts";
 import { registerAndCapture } from "./support/register.ts";
 
@@ -32,10 +32,6 @@ async function search(captured: Captured, args: SearchArgs): Promise<SearchDetai
     .get("web_search")
     ?.execute?.("tc", args, undefined, undefined, createMockCtx());
   return (result as unknown as { details: SearchDetails }).details;
-}
-
-function bodyOf(sent: readonly Sent[]): Record<string, unknown> {
-  return JSON.parse(sent[0]?.body ?? "{}");
 }
 
 interface ProviderSearchSetup {
@@ -102,7 +98,7 @@ describe("search filters across providers", () => {
       exclude_domains: ["spam.example.com"],
       language: "ZH",
     });
-    expect(bodyOf(sent)).toEqual({
+    expect(bodyOf(sent[0])).toEqual({
       query: "q",
       limit: 5,
       tbs: "qdr:w",
@@ -127,7 +123,7 @@ describe("search filters across providers", () => {
       exclude_domains: ["spam.example.com"],
       region: "de",
     });
-    expect(bodyOf(sent)).toEqual({
+    expect(bodyOf(sent[0])).toEqual({
       query: "q",
       limit: 5,
       tbs: "qdr:d",
@@ -160,7 +156,7 @@ describe("search filters across providers", () => {
       language: "FR",
       region: "us",
     });
-    expect(bodyOf(sent)).toEqual({
+    expect(bodyOf(sent[0])).toEqual({
       query: "q",
       max_results: 3,
       search_recency_filter: "day",
@@ -184,7 +180,7 @@ describe("search filters across providers", () => {
       exclude_domains: ["spam.example.com"],
       region: "gb",
     });
-    expect(bodyOf(sent)).toEqual({
+    expect(bodyOf(sent[0])).toEqual({
       search_queries: ["q"],
       advanced_settings: {
         max_results: 5,
@@ -211,7 +207,7 @@ describe("search filters across providers", () => {
       include_domains: ["example.com"],
       exclude_domains: ["spam.example.com"],
     });
-    expect(bodyOf(sent)).toEqual({
+    expect(bodyOf(sent[0])).toEqual({
       q: "q",
       depth: "standard",
       outputType: "searchResults",
@@ -232,7 +228,7 @@ describe("search filters across providers", () => {
       },
     );
     await search(captured, { query: "q", recency: "day", region: "us" });
-    expect(bodyOf(sent)).toEqual({
+    expect(bodyOf(sent[0])).toEqual({
       query: "q",
       limit: 5,
       filters: { after: "2026-01-14", region: "US" },
@@ -290,7 +286,7 @@ describe("search filters across providers", () => {
     expect(details.results).toEqual([
       { title: "Kimi Pro", url: "https://example.com/pro", snippet: "pro snippet" },
     ]);
-    expect(bodyOf(sent)).toEqual({
+    expect(bodyOf(sent[0])).toEqual({
       text_query: "q",
       limit: 5,
       sites: ["example.com", "docs.example.com"],
@@ -339,7 +335,7 @@ describe("search filters across providers", () => {
       include_domains: ["example.com"],
       exclude_domains: ["spam.example.com"],
     });
-    expect(bodyOf(sent)).toEqual({
+    expect(bodyOf(sent[0])).toEqual({
       messages: [{ role: "user", content: "q" }],
       search_source: "baidu_search_v2",
       resource_type_filter: [{ type: "web", top_k: 5 }],
@@ -367,7 +363,7 @@ describe("search filters across providers", () => {
       include_domains: ["example.com", "docs.example.com"],
       exclude_domains: ["spam.example.com"],
     });
-    expect(bodyOf(sent)).toEqual({
+    expect(bodyOf(sent[0])).toEqual({
       Query: "q",
       SearchType: "web",
       Count: 5,
@@ -379,7 +375,7 @@ describe("search filters across providers", () => {
     });
 
     await search(captured, { query: "q", recency: "week" });
-    expect(JSON.parse(sent[1]?.body ?? "{}")).toEqual({
+    expect(bodyOf(sent[1])).toEqual({
       Query: "q",
       SearchType: "web",
       Count: 5,
@@ -430,7 +426,7 @@ describe("search filters across providers", () => {
       language: "zh",
       region: "de",
     });
-    expect(bodyOf(sent)).toEqual({
+    expect(bodyOf(sent[0])).toEqual({
       q: "q",
       num: 5,
       tbs: "qdr:m",
@@ -467,7 +463,7 @@ describe("search filters across providers", () => {
       language: "fr",
       region: "ch",
     });
-    expect(bodyOf(sent)).toEqual({
+    expect(bodyOf(sent[0])).toEqual({
       query: "q",
       count: 5,
       freshness: "week",

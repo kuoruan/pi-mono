@@ -45,7 +45,7 @@ interface TextPrefix {
  * @param signal - Optional abort signal that cancels the read.
  * @returns The decoded prefix and whether the body grew past the limit.
  */
-async function readTextPrefix(
+export async function readTextPrefix(
   res: Response,
   limit: number,
   signal?: AbortSignal,

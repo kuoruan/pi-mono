@@ -11,7 +11,7 @@ import { resolveMaxDownloadSize } from "#src/config/fetch-limits.ts";
 import { registerWebTools } from "#src/extension.ts";
 import { createInterceptorChain, type InterceptorChain } from "#src/fetch/interceptors/index.ts";
 
-import { createMockPi, type CapturedPi, type MockPi } from "./pi.ts";
+import { createMockCtx, createMockPi, type CapturedPi, type MockPi } from "./pi.ts";
 import { createTestPageFetcher } from "./transport.ts";
 
 /** What a registered load produced. */
@@ -39,4 +39,17 @@ export async function registerAndCapture(): Promise<RegisteredLoad> {
     interceptorChain: chain,
   });
   return { pi, captured, chain };
+}
+
+/**
+ * Executes the registered `web_search` tool with default test arguments.
+ *
+ * @param captured - Tools captured by the mock host.
+ * @param args - Tool parameters.
+ * @returns The tool result.
+ */
+export async function executeSearch(captured: CapturedPi, args: Record<string, unknown>) {
+  const tool = captured.tools.get("web_search");
+  if (!tool) throw new Error("web_search tool is not registered");
+  return tool.execute("tc", args, undefined, undefined, createMockCtx());
 }

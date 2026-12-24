@@ -56,10 +56,6 @@ async function loadUnpdf(): Promise<Unpdf> {
   }
 }
 
-function normalizeCjkRadicals(text: string): string {
-  return text.replace(CJK_RADICAL_OR_COMPATIBILITY, (char) => char.normalize("NFKC"));
-}
-
 function formatPdfPages(pages: string[], label: string): string {
   if (pages.every((page) => page.trim() === "")) {
     throw new FetchError(
@@ -68,7 +64,12 @@ function formatPdfPages(pages: string[], label: string): string {
     );
   }
   return pages
-    .map((page, index) => `## Page ${index + 1}\n\n${normalizeCjkRadicals(page.trim())}`)
+    .map(
+      (page, index) =>
+        `## Page ${index + 1}\n\n${page
+          .trim()
+          .replace(CJK_RADICAL_OR_COMPATIBILITY, (char) => char.normalize("NFKC"))}`,
+    )
     .join("\n\n")
     .trim();
 }

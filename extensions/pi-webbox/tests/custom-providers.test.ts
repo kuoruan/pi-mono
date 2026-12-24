@@ -117,7 +117,7 @@ async function fetchUrlContent(
   });
   if (!result) throw new Error("missing fetch result");
   if (!result.ok) throw result.error;
-  return { text: result.text, bodyText: result.text, details: result.details };
+  return result;
 }
 
 function preparedFetchProvider(prepared: {

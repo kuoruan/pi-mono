@@ -9,17 +9,12 @@ import { parseSearchRequest } from "#src/search/request.ts";
 import type { BatchSearchDetails, SearchDetails } from "#src/tools/web-search.ts";
 
 import { writeConfig } from "./support/config.ts";
-import { useProviderServer } from "./support/msw.ts";
-import { createMockCtx } from "./support/pi.ts";
-import { registerAndCapture } from "./support/register.ts";
+import { bodyOf, useProviderServer } from "./support/msw.ts";
+import { executeSearch, registerAndCapture } from "./support/register.ts";
 import { resultText } from "./support/tool-result.ts";
 
 const { stub } = useProviderServer();
 const MODULES_DIR = providerModulesDir();
-
-function searchTool(captured: Awaited<ReturnType<typeof registerAndCapture>>["captured"]) {
-  return captured.tools.get("web_search");
-}
 
 beforeEach(() => {
   rmSync(MODULES_DIR, { recursive: true, force: true });
@@ -50,19 +45,13 @@ describe("web_search filters", () => {
       () => HttpResponse.json({ results: [] }),
     );
     const { captured } = await registerAndCapture();
-    await searchTool(captured)?.execute?.(
-      "tc",
-      {
-        query: "pi",
-        recency: "week",
-        include_domains: ["Example.com", "docs.example.com"],
-        exclude_domains: ["spam.example.com"],
-      },
-      undefined,
-      undefined,
-      createMockCtx(),
-    );
-    expect(JSON.parse(sent[0]?.body ?? "{}")).toMatchObject({
+    await executeSearch(captured, {
+      query: "pi",
+      recency: "week",
+      include_domains: ["Example.com", "docs.example.com"],
+      exclude_domains: ["spam.example.com"],
+    });
+    expect(bodyOf(sent[0])).toMatchObject({
       query: "pi",
       time_range: "week",
       include_domains: ["example.com", "docs.example.com"],
@@ -79,13 +68,7 @@ describe("web_search filters", () => {
     );
     const { captured } = await registerAndCapture();
     await expect(
-      searchTool(captured)?.execute?.(
-        "tc",
-        { query: "pi", include_domains: ["example.com"] },
-        undefined,
-        undefined,
-        createMockCtx(),
-      ),
+      executeSearch(captured, { query: "pi", include_domains: ["example.com"] }),
     ).rejects.toThrow(/does not support include_domains filtering/);
     expect(sent).toHaveLength(0);
   });
@@ -98,13 +81,7 @@ describe("web_search filters", () => {
       () => HttpResponse.json({ web: { results: [] } }),
     );
     const { captured } = await registerAndCapture();
-    await searchTool(captured)?.execute?.(
-      "tc",
-      { query: "pi", recency: "month" },
-      undefined,
-      undefined,
-      createMockCtx(),
-    );
+    await executeSearch(captured, { query: "pi", recency: "month" });
     const url = new URL(sent[0]?.url ?? "");
     expect(url.searchParams.get("freshness")).toBe("pm");
   });
@@ -112,13 +89,7 @@ describe("web_search filters", () => {
   it("rejects malformed domains before the provider runs", async () => {
     const { captured } = await registerAndCapture();
     await expect(
-      searchTool(captured)?.execute?.(
-        "tc",
-        { query: "pi", include_domains: ["https://example.com/path"] },
-        undefined,
-        undefined,
-        createMockCtx(),
-      ),
+      executeSearch(captured, { query: "pi", include_domains: ["https://example.com/path"] }),
     ).rejects.toThrow(/Invalid domain/);
   });
 
@@ -139,13 +110,7 @@ describe("web_search filters", () => {
     );
     writeConfig({ provider: "localized" });
     const { captured } = await registerAndCapture();
-    const result = await searchTool(captured)?.execute?.(
-      "tc",
-      { query: "pi", language: "EN", region: "us" },
-      undefined,
-      undefined,
-      createMockCtx(),
-    );
+    const result = await executeSearch(captured, { query: "pi", language: "EN", region: "us" });
     expect(resultText(result)).toContain("en:US");
   });
 });
@@ -161,13 +126,7 @@ describe("web_search batch queries", () => {
         }),
     );
     const { captured } = await registerAndCapture();
-    const result = await searchTool(captured)?.execute?.(
-      "tc",
-      { queries: ["first", "second"] },
-      undefined,
-      undefined,
-      createMockCtx(),
-    );
+    const result = await executeSearch(captured, { queries: ["first", "second"] });
     const details = result?.details as BatchSearchDetails;
     expect(details.batch).toBe(true);
     expect(details.backend).toBe("duckduckgo");
@@ -194,13 +153,7 @@ describe("web_search batch queries", () => {
     );
     writeConfig({ provider: "flaky" });
     const { captured } = await registerAndCapture();
-    const partial = await searchTool(captured)?.execute?.(
-      "tc",
-      { queries: ["good", "bad"], recency: "day" },
-      undefined,
-      undefined,
-      createMockCtx(),
-    );
+    const partial = await executeSearch(captured, { queries: ["good", "bad"], recency: "day" });
     const partialDetails = partial?.details as BatchSearchDetails;
     expect(partialDetails.resultCount).toBe(1);
     expect(partialDetails.queries[0]).toMatchObject({ query: "good", status: "ok" });
@@ -211,31 +164,17 @@ describe("web_search batch queries", () => {
     });
     expect(resultText(partial)).toContain("Search failed");
 
-    await expect(
-      searchTool(captured)?.execute?.(
-        "tc",
-        { queries: ["bad", "bad"] },
-        undefined,
-        undefined,
-        createMockCtx(),
-      ),
-    ).rejects.toThrow(/All queries failed/);
+    await expect(executeSearch(captured, { queries: ["bad", "bad"] })).rejects.toThrow(
+      /All queries failed/,
+    );
   });
 
   it("validates query/queries exclusivity", async () => {
     const { captured } = await registerAndCapture();
-    await expect(
-      searchTool(captured)?.execute?.(
-        "tc",
-        { query: "x", queries: ["y"] },
-        undefined,
-        undefined,
-        createMockCtx(),
-      ),
-    ).rejects.toThrow(/either query or queries/);
-    await expect(
-      searchTool(captured)?.execute?.("tc", {}, undefined, undefined, createMockCtx()),
-    ).rejects.toThrow(/Provide query or queries/);
+    await expect(executeSearch(captured, { query: "x", queries: ["y"] })).rejects.toThrow(
+      /either query or queries/,
+    );
+    await expect(executeSearch(captured, {})).rejects.toThrow(/Provide query or queries/);
   });
 
   it("trims queries and rejects blank input before any provider runs", async () => {
@@ -254,36 +193,16 @@ describe("web_search batch queries", () => {
     );
     writeConfig({ provider: "trim" });
     const { captured } = await registerAndCapture();
-    const trimmed = await searchTool(captured)?.execute?.(
-      "tc",
-      { query: "  pi  ", max_results: 2.9 },
-      undefined,
-      undefined,
-      createMockCtx(),
-    );
+    const trimmed = await executeSearch(captured, { query: "  pi  ", max_results: 2.9 });
     expect(trimmed?.details).toMatchObject({
       query: "pi",
       results: [{ title: "pi", snippet: "2" }],
     });
 
-    await expect(
-      searchTool(captured)?.execute?.(
-        "tc",
-        { query: "   " },
-        undefined,
-        undefined,
-        createMockCtx(),
-      ),
-    ).rejects.toThrow(/must not be empty/);
-    await expect(
-      searchTool(captured)?.execute?.(
-        "tc",
-        { queries: ["ok", "  "] },
-        undefined,
-        undefined,
-        createMockCtx(),
-      ),
-    ).rejects.toThrow(/non-empty strings/);
+    await expect(executeSearch(captured, { query: "   " })).rejects.toThrow(/must not be empty/);
+    await expect(executeSearch(captured, { queries: ["ok", "  "] })).rejects.toThrow(
+      /non-empty strings/,
+    );
   });
 
   it("truncates custom provider results per query and validates kept rows", async () => {
@@ -308,22 +227,10 @@ describe("web_search batch queries", () => {
     writeConfig({ provider: "many" });
     const { captured } = await registerAndCapture();
 
-    const single = await searchTool(captured)?.execute?.(
-      "tc",
-      { query: "a", max_results: 2 },
-      undefined,
-      undefined,
-      createMockCtx(),
-    );
+    const single = await executeSearch(captured, { query: "a", max_results: 2 });
     expect((single!.details as SearchDetails).results).toHaveLength(2);
 
-    const batch = await searchTool(captured)?.execute?.(
-      "tc",
-      { queries: ["a", "b"], max_results: 1 },
-      undefined,
-      undefined,
-      createMockCtx(),
-    );
+    const batch = await executeSearch(captured, { queries: ["a", "b"], max_results: 1 });
     const batchDetails = batch?.details as BatchSearchDetails;
     expect(batchDetails.queries).toMatchObject([
       { status: "ok", resultCount: 1 },
@@ -343,15 +250,9 @@ describe("web_search batch queries", () => {
     );
     writeConfig({ provider: "bad" });
     const { captured: badCaptured } = await registerAndCapture();
-    await expect(
-      searchTool(badCaptured)?.execute?.(
-        "tc",
-        { query: "x", max_results: 1 },
-        undefined,
-        undefined,
-        createMockCtx(),
-      ),
-    ).rejects.toThrow(/url is not a string/);
+    await expect(executeSearch(badCaptured, { query: "x", max_results: 1 })).rejects.toThrow(
+      /url is not a string/,
+    );
   });
 
   it("keeps single-query details unchanged", async () => {
@@ -364,13 +265,7 @@ describe("web_search batch queries", () => {
           headers: { "Content-Type": "text/html" },
         }),
     );
-    const result = await searchTool(captured)?.execute?.(
-      "tc",
-      { query: "x" },
-      undefined,
-      undefined,
-      createMockCtx(),
-    );
+    const result = await executeSearch(captured, { query: "x" });
     expect(result?.details as SearchDetails).toEqual({
       query: "x",
       backend: "duckduckgo",
@@ -407,23 +302,11 @@ describe("web_search filter policies", () => {
     writeConfig({ provider: "gated" });
     const { captured } = await registerAndCapture();
 
-    await expect(
-      searchTool(captured)?.execute?.(
-        "tc",
-        { query: "pi", region: "xx" },
-        undefined,
-        undefined,
-        createMockCtx(),
-      ),
-    ).rejects.toThrow('Provider "gated" does not support region code "xx".');
-
-    const result = await searchTool(captured)?.execute?.(
-      "tc",
-      { query: "pi", include_domains: ["example.com"] },
-      undefined,
-      undefined,
-      createMockCtx(),
+    await expect(executeSearch(captured, { query: "pi", region: "xx" })).rejects.toThrow(
+      'Provider "gated" does not support region code "xx".',
     );
+
+    const result = await executeSearch(captured, { query: "pi", include_domains: ["example.com"] });
     expect(resultText(result)).toContain("example.com");
     expect(resultText(result)).not.toContain("mutated.example");
   });
@@ -443,15 +326,9 @@ describe("web_search filter policies", () => {
       };`,
     );
     const brokenLoad = await registerAndCapture();
-    await expect(
-      searchTool(brokenLoad.captured)?.execute?.(
-        "tc",
-        { query: "pi", region: "us" },
-        undefined,
-        undefined,
-        createMockCtx(),
-      ),
-    ).rejects.toThrow('Provider "badcheck" filter validation must return a string or undefined');
+    await expect(executeSearch(brokenLoad.captured, { query: "pi", region: "us" })).rejects.toThrow(
+      'Provider "badcheck" filter validation must return a string or undefined',
+    );
 
     writeFileSync(
       join(MODULES_DIR, "badcheck.js"),
@@ -466,13 +343,7 @@ describe("web_search filter policies", () => {
     );
     const throwingLoad = await registerAndCapture();
     await expect(
-      searchTool(throwingLoad.captured)?.execute?.(
-        "tc",
-        { query: "pi", region: "us" },
-        undefined,
-        undefined,
-        createMockCtx(),
-      ),
+      executeSearch(throwingLoad.captured, { query: "pi", region: "us" }),
     ).rejects.toThrow(
       'Provider "badcheck" filter validation must return a string or undefined, not throw',
     );
@@ -489,15 +360,7 @@ describe("web_search filter policies", () => {
       };`,
     );
     const asyncLoad = await registerAndCapture();
-    await expect(
-      searchTool(asyncLoad.captured)?.execute?.(
-        "tc",
-        { query: "pi", region: "us" },
-        undefined,
-        undefined,
-        createMockCtx(),
-      ),
-    ).rejects.toThrow(
+    await expect(executeSearch(asyncLoad.captured, { query: "pi", region: "us" })).rejects.toThrow(
       'Provider "badcheck" filter validation must return a string or undefined synchronously',
     );
   });
@@ -510,18 +373,12 @@ describe("web_search filter policies", () => {
     );
     const { captured } = await registerAndCapture();
     await expect(
-      searchTool(captured)?.execute?.(
-        "tc",
-        {
-          query: "q",
-          include_domains: ["example.com"],
-          recency: "day",
-          region: "us",
-        },
-        undefined,
-        undefined,
-        createMockCtx(),
-      ),
+      executeSearch(captured, {
+        query: "q",
+        include_domains: ["example.com"],
+        recency: "day",
+        region: "us",
+      }),
     ).rejects.toThrow(/Provider "duckduckgo" does not support recency filtering/);
     expect(sent).toHaveLength(0);
   });

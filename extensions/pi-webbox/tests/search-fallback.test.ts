@@ -5,15 +5,10 @@ import type { BatchSearchDetails, SearchDetails } from "#src/tools/web-search.ts
 
 import { writeConfig } from "./support/config.ts";
 import { type Sent, useProviderServer } from "./support/msw.ts";
-import { createMockCtx } from "./support/pi.ts";
-import { registerAndCapture } from "./support/register.ts";
+import { executeSearch, registerAndCapture } from "./support/register.ts";
 import { resultText } from "./support/tool-result.ts";
 
 const { stub } = useProviderServer();
-
-function searchTool(captured: Awaited<ReturnType<typeof registerAndCapture>>["captured"]) {
-  return captured.tools.get("web_search");
-}
 
 beforeEach(() => {
   delete process.env.BRAVE_SEARCH_API_KEY;
@@ -71,13 +66,7 @@ describe("web_search provider-chain fallback", () => {
     const braveSent = stubBrave(braveResults);
     const exaSent = stubExa(exaResults);
     const { captured } = await registerAndCapture();
-    const result = await searchTool(captured)?.execute?.(
-      "tc",
-      { query: "pi" },
-      undefined,
-      undefined,
-      createMockCtx(),
-    );
+    const result = await executeSearch(captured, { query: "pi" });
     const details = result?.details as SearchDetails;
     expect(details.backend).toBe("brave");
     expect(details.fallbackUsed).toBe(false);
@@ -95,13 +84,7 @@ describe("web_search provider-chain fallback", () => {
     const braveSent = stubBrave(() => new Response("quota exceeded", { status: 429 }));
     const exaSent = stubExa(exaResults);
     const { captured } = await registerAndCapture();
-    const result = await searchTool(captured)?.execute?.(
-      "tc",
-      { query: "pi" },
-      undefined,
-      undefined,
-      createMockCtx(),
-    );
+    const result = await executeSearch(captured, { query: "pi" });
     const details = result?.details as SearchDetails;
     expect(details.backend).toBe("exa");
     expect(details.fallbackUsed).toBe(true);
@@ -126,13 +109,7 @@ describe("web_search provider-chain fallback", () => {
     stubBrave(() => HttpResponse.json({ web: { results: [] } }));
     const exaSent = stubExa(exaResults);
     const { captured } = await registerAndCapture();
-    const result = await searchTool(captured)?.execute?.(
-      "tc",
-      { query: "none" },
-      undefined,
-      undefined,
-      createMockCtx(),
-    );
+    const result = await executeSearch(captured, { query: "none" });
     const details = result?.details as SearchDetails;
     expect(details.backend).toBe("brave");
     expect(details.fallbackUsed).toBe(false);
@@ -146,9 +123,7 @@ describe("web_search provider-chain fallback", () => {
     stubBrave(() => new Response("down", { status: 503 }));
     stubExa(() => new Response("down", { status: 503 }));
     const { captured } = await registerAndCapture();
-    await expect(
-      searchTool(captured)?.execute?.("tc", { query: "pi" }, undefined, undefined, createMockCtx()),
-    ).rejects.toThrow(
+    await expect(executeSearch(captured, { query: "pi" })).rejects.toThrow(
       /All search providers failed for "pi".*brave \(retryable-http\).*exa \(retryable-http\)/s,
     );
   });
@@ -159,9 +134,9 @@ describe("web_search provider-chain fallback", () => {
     stubBrave(() => new Response("unauthorized", { status: 401 }));
     const exaSent = stubExa(exaResults);
     const { captured } = await registerAndCapture();
-    await expect(
-      searchTool(captured)?.execute?.("tc", { query: "pi" }, undefined, undefined, createMockCtx()),
-    ).rejects.toThrow(/Brave Search API error \(401\)/);
+    await expect(executeSearch(captured, { query: "pi" })).rejects.toThrow(
+      /Brave Search API error \(401\)/,
+    );
     expect(exaSent).toHaveLength(0);
   });
 
@@ -171,15 +146,9 @@ describe("web_search provider-chain fallback", () => {
     stubBrave(() => new Response("quota exceeded", { status: 429 }));
     const exaSent = stubExa(exaResults);
     const { captured } = await registerAndCapture();
-    await expect(
-      searchTool(captured)?.execute?.(
-        "tc",
-        { query: "pi", provider: "brave" },
-        undefined,
-        undefined,
-        createMockCtx(),
-      ),
-    ).rejects.toThrow(/Brave Search API error \(429\)/);
+    await expect(executeSearch(captured, { query: "pi", provider: "brave" })).rejects.toThrow(
+      /Brave Search API error \(429\)/,
+    );
     expect(exaSent).toHaveLength(0);
   });
 
@@ -188,9 +157,9 @@ describe("web_search provider-chain fallback", () => {
     writeConfig({ provider: { search: ["brave", "duckduckgo"] } });
     const braveSent = stubBrave(braveResults);
     const { captured } = await registerAndCapture();
-    const error = await searchTool(captured)
-      ?.execute?.("tc", { query: "pi", recency: "week" }, undefined, undefined, createMockCtx())
-      .catch((caught: unknown) => caught);
+    const error = await executeSearch(captured, { query: "pi", recency: "week" }).catch(
+      (caught: unknown) => caught,
+    );
     expect(error).toMatchObject({ category: "invalid-request" });
     expect((error as Error).message).toMatch(
       /Provider "duckduckgo" does not support recency filtering/,
@@ -206,13 +175,7 @@ describe("web_search provider-chain fallback", () => {
     );
     const exaSent = stubExa(exaResults);
     const { captured } = await registerAndCapture();
-    const result = await searchTool(captured)?.execute?.(
-      "tc",
-      { queries: ["first", "second"] },
-      undefined,
-      undefined,
-      createMockCtx(),
-    );
+    const result = await executeSearch(captured, { queries: ["first", "second"] });
     const details = result?.details as BatchSearchDetails;
     expect(details.backend).toBeUndefined();
     expect(details.queries.map((entry) => entry.backend)).toEqual(["brave", "exa"]);
@@ -239,9 +202,9 @@ describe("web_search provider-chain fallback", () => {
     const exaSent = stubExa(exaResults);
     const { captured } = await registerAndCapture();
 
-    await expect(
-      searchTool(captured)?.execute?.("tc", { query: "pi" }, undefined, undefined, createMockCtx()),
-    ).rejects.toThrow(/SearXNG Search API error \(403\)/);
+    await expect(executeSearch(captured, { query: "pi" })).rejects.toThrow(
+      /SearXNG Search API error \(403\)/,
+    );
     expect(exaSent).toHaveLength(0);
   });
 });

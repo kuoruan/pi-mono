@@ -7,16 +7,15 @@
  * `MiB` and `GiB` are always 1024-based.
  */
 
-/** JSON Schema pattern matching the spellings `parseByteSize` accepts. */
+/** JSON Schema pattern for byte-size config values. */
 export const BYTE_SIZE_JSON_PATTERN =
   "^\\s*\\d+(?:\\.\\d+)?\\s*(?:[bB](?:[yY][tT][eE][sS])?|[kKmMgGtTpP](?:[iI]?[bB])?)?\\s*$";
 
-/** JSON Schema pattern matching spellings that carry an explicit unit. */
+/** JSON Schema pattern for byte-size config values that require an explicit unit. */
 export const BYTE_SIZE_WITH_UNIT_JSON_PATTERN =
   "^\\s*\\d+(?:\\.\\d+)?\\s*(?:[bB](?:[yY][tT][eE][sS])?|[kKmMgGtTpP](?:[iI]?[bB]))\\s*$";
 
 const BYTE_SIZE_PATTERN = /^\s*(\d+(?:\.\d+)?)\s*([a-zA-Z]*)\s*$/;
-const BYTE_SIZE_WITH_UNIT_PATTERN = /^\s*(\d+(?:\.\d+)?)\s*([a-zA-Z]+)\s*$/;
 
 const UNIT_MULTIPLIERS: Readonly<Record<string, number>> = {
   "": 1,
@@ -44,34 +43,19 @@ const UNIT_MULTIPLIERS: Readonly<Record<string, number>> = {
  * Parses a byte size string such as `"10MB"`, `"1.5 MiB"` or `"1024"`.
  *
  * @param value - The size string to parse.
- * @returns Whole bytes, or undefined when the string is invalid or not positive.
+ * @param options - Set `requireUnit` to reject bare numbers such as `"350"`.
+ * @returns Whole bytes, or undefined when invalid, not positive, or missing a required unit.
  */
-export function parseByteSize(value: string): number | undefined {
+export function parseByteSize(
+  value: string,
+  options: { requireUnit?: boolean } = {},
+): number | undefined {
   const match = BYTE_SIZE_PATTERN.exec(value);
-  if (!match) return undefined;
+  if (!match || (options.requireUnit && !match[2])) return undefined;
   const amount = Number(match[1]);
   const unit = match[2].toLowerCase();
   const multiplier = UNIT_MULTIPLIERS[unit];
   if (!Number.isFinite(amount) || multiplier === undefined) return undefined;
-  const bytes = Math.floor(amount * multiplier);
-  return Number.isSafeInteger(bytes) && bytes >= 1 ? bytes : undefined;
-}
-
-/**
- * Parses a byte size string that must carry an explicit unit, rejecting bare
- * numbers such as `"350"` that would otherwise silently mean bytes.
- *
- * @param value - The size string to parse.
- * @returns Whole bytes, or undefined when the string is invalid or unitless.
- */
-export function parseByteSizeWithUnit(value: string): number | undefined {
-  const match = BYTE_SIZE_WITH_UNIT_PATTERN.exec(value);
-  if (!match) return undefined;
-  const unit = match[2].toLowerCase();
-  const multiplier = UNIT_MULTIPLIERS[unit];
-  if (multiplier === undefined) return undefined;
-  const amount = Number(match[1]);
-  if (!Number.isFinite(amount)) return undefined;
   const bytes = Math.floor(amount * multiplier);
   return Number.isSafeInteger(bytes) && bytes >= 1 ? bytes : undefined;
 }

@@ -6,8 +6,8 @@
  */
 
 import type { BaseUrlSpec, ProviderTool } from "#src/catalog/types.ts";
-import { applyBaseUrlEdit, configuredBaseUrlEntry } from "#src/config/base-urls.ts";
-import { isNullOrUndef } from "#src/support/values.ts";
+import { applyBaseUrlEdit } from "#src/config/base-urls.ts";
+import { isNullOrUndef, ownValue } from "#src/support/values.ts";
 
 import type { WebToolsConfig } from "./schema.ts";
 
@@ -126,7 +126,7 @@ export class ConfigDraft {
       baseUrls: updateProviderEntry(
         this.config.baseUrls ?? {},
         providerName,
-        applyBaseUrlEdit(configuredBaseUrlEntry(this.config, providerName), spec, scope, value),
+        applyBaseUrlEdit(ownValue(this.config.baseUrls, providerName), spec, scope, value),
       ),
     };
   }

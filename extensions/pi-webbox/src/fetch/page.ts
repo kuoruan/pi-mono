@@ -30,7 +30,7 @@ import {
 import { resolveByteSize } from "#src/support/bytes.ts";
 import { classifyHttpStatus, errorMessage, FetchError, isAbortError } from "#src/support/errors.ts";
 import { mergeHeaders } from "#src/support/headers.ts";
-import { capErrorBody, readErrorText } from "#src/support/http.ts";
+import { capErrorBody, readErrorText, readTextPrefix } from "#src/support/http.ts";
 import { extractPdfText } from "#src/support/pdf.ts";
 import { routeFor, type ProxyRoute, type ProxySetting } from "#src/support/proxy.ts";
 
@@ -156,12 +156,15 @@ function contentLengthOf(response: Response): number | undefined {
 /**
  * Checks the declared size before any body bytes are read.
  *
- * @param response - The response whose header to inspect.
+ * @param contentLength - The parsed Content-Length header, when present.
  * @param limit - The maximum allowed bytes.
  * @param subject - What the error message calls the body.
  */
-function assertContentLengthWithinLimit(response: Response, limit: number, subject: string): void {
-  const contentLength = contentLengthOf(response);
+function assertContentLengthWithinLimit(
+  contentLength: number | undefined,
+  limit: number,
+  subject: string,
+): void {
   if (contentLength === undefined || contentLength <= limit) return;
   throw new FetchError(
     "unsupported-content",
@@ -221,40 +224,19 @@ async function readBodyBytesWithLimit(
  * @returns The decoded text and whether it was truncated.
  */
 async function readBodyWithLimit(res: Response, maxDownloadSize: number): Promise<ReadBodyResult> {
-  if (!res.body) return { text: "", truncated: false };
-  const reader = res.body.getReader();
-  const decoder = new TextDecoder();
-  let text = "";
-  let read = 0;
   // When the configured download limit is below the text truncation cap it is
   // a hard cap; at or above it, the existing truncation behavior applies.
   const hardLimit = maxDownloadSize < MAX_BODY_BYTES;
   const limit = hardLimit ? maxDownloadSize : MAX_BODY_BYTES;
-  try {
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) return { text: text + decoder.decode(), truncated: false };
-      const next = read + value.byteLength;
-      if (next > limit) {
-        await reader.cancel();
-        if (hardLimit) {
-          throw new FetchError(
-            "unsupported-content",
-            `Response exceeds the ${formatByteLimit(maxDownloadSize)} size limit`,
-          );
-        }
-        // Decoding the whole chunk here would make the cap advisory: keep only
-        // the bytes that fit, so the text is at most `MAX_BODY_BYTES` long.
-        const fits = Math.max(limit - read, 0);
-        text += decoder.decode(value.subarray(0, fits), { stream: true });
-        return { text: text + decoder.decode(), truncated: true };
-      }
-      read = next;
-      text += decoder.decode(value, { stream: true });
-    }
-  } finally {
-    reader.releaseLock();
+  const { text, exceeded } = await readTextPrefix(res, limit);
+  if (!exceeded) return { text, truncated: false };
+  if (hardLimit) {
+    throw new FetchError(
+      "unsupported-content",
+      `Response exceeds the ${formatByteLimit(maxDownloadSize)} size limit`,
+    );
   }
+  return { text, truncated: true };
 }
 
 interface ExtractBodyAsTextParams {
@@ -480,7 +462,11 @@ async function buildPageResponse(
   // The header is advisory, but checking it first avoids reading a body
   // the server already told us is too large; the streaming cap below
   // still enforces the same limit for a missing or lying header.
-  assertContentLengthWithinLimit(response, params.maxDownloadSize, contentSubject(verdict.kind));
+  assertContentLengthWithinLimit(
+    contentLength,
+    params.maxDownloadSize,
+    contentSubject(verdict.kind),
+  );
   const meta: ResponseMeta = { contentType, contentLength };
   if (verdict.kind === "pdf") return readPdfResponse(response, params, meta);
   if (verdict.kind === "binary") {

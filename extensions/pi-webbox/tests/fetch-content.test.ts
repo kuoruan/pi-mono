@@ -158,7 +158,17 @@ async function fetchUrlContent(
   });
   if (!result) throw new Error("missing fetch result");
   if (!result.ok) throw result.error;
-  return { text: result.text, bodyText: result.text, details: result.details };
+  return result;
+}
+
+async function previewFetch(text: string) {
+  return (
+    await fetchUrlContent("https://example.com/preview", {
+      format: "text",
+      provider: fullProvider(async () => ({ text })),
+      interceptors: [],
+    })
+  ).details.preview;
 }
 
 function interceptor(result: FetchResponse | null, spy?: () => void): UrlInterceptor {
@@ -288,6 +298,21 @@ describe("fetchUrlContent — truncation and spill", () => {
     expect(details.truncation).toBeUndefined();
     expect(details.preview?.lines).toEqual(Array.from({ length: 15 }, (_, i) => `line ${i + 1}`));
     expect(details.preview?.omittedLines).toBe(25);
+  });
+
+  it("keeps split semantics for empty bodies and trailing newlines in previews", async () => {
+    const firstFifteen = Array.from({ length: 15 }, (_, i) => `line ${i + 1}`);
+
+    expect(await previewFetch("")).toEqual({ lines: [""], omittedLines: 0 });
+    expect(await previewFetch("line 1\n")).toEqual({ lines: ["line 1", ""], omittedLines: 0 });
+    expect(await previewFetch([...firstFifteen, "line 16"].join("\n"))).toEqual({
+      lines: firstFifteen,
+      omittedLines: 1,
+    });
+    expect(await previewFetch(`${firstFifteen.join("\n")}\nline 16\n`)).toEqual({
+      lines: firstFifteen,
+      omittedLines: 2,
+    });
   });
 
   it("leaves short content untouched and spills nothing", async () => {

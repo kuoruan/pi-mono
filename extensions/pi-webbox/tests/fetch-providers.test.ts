@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest";
 import type { FetchDetails } from "#src/fetch/content.ts";
 
 import { writeConfig } from "./support/config.ts";
-import { useProviderServer } from "./support/msw.ts";
+import { bodyOf, useProviderServer } from "./support/msw.ts";
 import { runWebboxCommand, answerSelects, createMockCtx } from "./support/pi.ts";
 import { registerAndCapture } from "./support/register.ts";
 import { respondWith } from "./support/transport.ts";
@@ -68,7 +68,7 @@ describe("web_fetch.execute — provider fetch", () => {
       .get("web_fetch")
       ?.execute?.("tc", { url: "https://x.com" }, undefined, undefined, createMockCtx());
     expect(r?.content[0]).toMatchObject({ text: expect.stringContaining("extracted text") });
-    expect(JSON.parse(sent[0]?.body ?? "{}")).toMatchObject({ format: "text" });
+    expect(bodyOf(sent[0])).toMatchObject({ format: "text" });
   });
 
   it("tavily fetch asks for Markdown when the call does", async () => {
@@ -93,7 +93,7 @@ describe("web_fetch.execute — provider fetch", () => {
         createMockCtx(),
       );
     expect(r?.content[0]).toMatchObject({ text: expect.stringContaining("# extracted") });
-    expect(JSON.parse(sent[0]?.body ?? "{}")).toMatchObject({ format: "markdown" });
+    expect(bodyOf(sent[0])).toMatchObject({ format: "markdown" });
   });
 
   it("follows a same-set save: the running web_fetch uses the new binding", async () => {
@@ -311,7 +311,7 @@ describe("web_fetch.execute — provider fetch", () => {
         createMockCtx(),
       );
     expect(r?.content[0]).toMatchObject({ text: expect.stringContaining("<p>vendor html</p>") });
-    expect(JSON.parse(sent[0]?.body ?? "{}")).toMatchObject({ formats: [{ type: "rawHtml" }] });
+    expect(bodyOf(sent[0])).toMatchObject({ formats: [{ type: "rawHtml" }] });
   });
 
   it("firecrawl fetch throws on success=true with empty markdown", async () => {

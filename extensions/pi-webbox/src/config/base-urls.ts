@@ -97,21 +97,6 @@ export function isBaseUrlsByCapability(spec: BaseUrlSpec): spec is BaseUrlsByCap
 export type ConfiguredBaseUrl = NonNullable<WebToolsConfig["baseUrls"]>[string];
 
 /**
- * Reads one provider's `baseUrls` entry, own property only: a name like
- * `constructor` must resolve from the file, not from `Object.prototype`.
- *
- * @param config - The parsed config.
- * @param name - The provider name.
- * @returns The stored entry, or `undefined`.
- */
-export function configuredBaseUrlEntry(
-  config: WebToolsConfig,
-  name: string,
-): ConfiguredBaseUrl | undefined {
-  return ownValue(config.baseUrls, name);
-}
-
-/**
  * Reads the base URL a provider's config entry gives one scope. A string is the
  * shorthand: it answers for whichever capability asks. A per-capability object
  * is read only for a split declaration — the form is written for one, so
@@ -129,7 +114,7 @@ export function configuredBaseUrlFor(
   spec: BaseUrlSpec | undefined,
   scope: ProviderTool | undefined,
 ): string | undefined {
-  const entry = configuredBaseUrlEntry(config, name);
+  const entry = ownValue(config.baseUrls, name);
   if (typeof entry === "string") return entry;
   if (!entry || !spec || !isBaseUrlsByCapability(spec) || scope === undefined) return undefined;
   return ownValue(entry, scope);

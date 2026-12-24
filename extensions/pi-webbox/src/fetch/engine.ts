@@ -89,10 +89,6 @@ interface FetchStageContext {
   options: FetchExecutionOptions;
 }
 
-function fallbackSummary(url: string, attempts: ProviderAttempt[]): string {
-  return `All fetch providers failed for ${url}: ${attemptSummary(attempts)}`;
-}
-
 function resolveCandidate(resolve: () => FetchChainCandidate): FetchChainCandidate {
   try {
     const candidate = resolve();
@@ -137,11 +133,15 @@ function recordFailure(
   }
   state.status = "failed";
   if (stage > 0 && state.attempts) {
-    state.failure = new FetchError(failure.category, fallbackSummary(state.url, state.attempts), {
-      cause: failure,
-      provider: failure.provider,
-      status: failure.status,
-    });
+    state.failure = new FetchError(
+      failure.category,
+      `All fetch providers failed for ${state.url}: ${attemptSummary(state.attempts)}`,
+      {
+        cause: failure,
+        provider: failure.provider,
+        status: failure.status,
+      },
+    );
   } else {
     state.failure = failure;
   }

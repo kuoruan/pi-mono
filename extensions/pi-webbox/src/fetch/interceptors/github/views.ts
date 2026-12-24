@@ -161,17 +161,6 @@ export function renderGitHubThread(data: GitHubThreadData): string {
 }
 
 /**
- * A cap as a note spells it ("100K"), rounded to the nearest thousand. The note
- * is therefore an approximation, not an exact character count.
- *
- * @param chars - The cap in characters.
- * @returns The short form, rounded to the nearest thousand.
- */
-function limitLabel(chars: number): string {
-  return `${Math.round(chars / 1000)}K`;
-}
-
-/**
  * The line most clone-derived renderings end with: it tells the model the real
  * next step (the clone is on disk) instead of a second network fetch.
  */
@@ -207,7 +196,9 @@ export function truncateInlineFile(content: string, fullPath?: string): string {
  */
 function truncatedTo(content: string, limit: number, note: (at: string) => string): string {
   if (content.length <= limit) return content;
-  return `${content.slice(0, limit)}\n\n[${note(limitLabel(limit))}]`;
+  // The note spells the cap rounded to the nearest thousand ("100K").
+  const label = `${Math.round(limit / 1000)}K`;
+  return `${content.slice(0, limit)}\n\n[${note(label)}]`;
 }
 
 const BINARY_EXTENSIONS = new Set([

@@ -139,19 +139,6 @@ export function statusIcon(theme: Theme, status: ToolStatus): string {
 }
 
 /**
- * Colors summary text for its outcome: normal output for success, and the
- * outcome's status color for warnings and errors.
- *
- * @param theme - The active theme.
- * @param status - The outcome to show.
- * @param text - The summary text without the icon.
- * @returns The colored summary text.
- */
-function statusText(theme: Theme, status: ToolStatus, text: string): string {
-  return theme.fg(status === "success" ? "toolOutput" : status, text);
-}
-
-/**
  * Formats one settled row's status icon and summary text.
  *
  * @param theme - The active theme.
@@ -160,7 +147,8 @@ function statusText(theme: Theme, status: ToolStatus, text: string): string {
  * @returns The colored status line.
  */
 export function renderStatusLine(theme: Theme, status: ToolStatus, text: string): string {
-  return `${statusIcon(theme, status)} ${statusText(theme, status, text)}`;
+  const color = status === "success" ? "toolOutput" : status;
+  return `${statusIcon(theme, status)} ${theme.fg(color, text)}`;
 }
 
 export interface BatchStatusOptions {

@@ -63,17 +63,6 @@ export function normalizeHostname(hostname: string): string {
 }
 
 /**
- * Removes the trailing slashes a configured base URL may end with, so a path
- * can be appended without doubling them.
- *
- * @param url - The configured base URL.
- * @returns The same URL without its trailing slashes.
- */
-function stripTrailingSlashes(url: string): string {
-  return url.replace(/\/+$/, "");
-}
-
-/**
  * The base URL an adapter builds its paths from: demoted to the one shape a
  * path may be appended to. Config values are trimmed by the resolver already;
  * trimming here too means a directly constructed adapter — a test or internal
@@ -83,7 +72,7 @@ function stripTrailingSlashes(url: string): string {
  * @returns The trimmed URL without trailing slashes; `""` when there is none.
  */
 export function normalizedBaseUrl(baseUrl: string | undefined): string {
-  return stripTrailingSlashes(baseUrl?.trim() ?? "");
+  return (baseUrl?.trim() ?? "").replace(/\/+$/, "");
 }
 
 /**

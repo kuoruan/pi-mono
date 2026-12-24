@@ -5,31 +5,11 @@ import { describe, expect, it } from "vitest";
 import type { SearchDetails } from "#src/tools/web-search.ts";
 
 import { writeConfig } from "./support/config.ts";
-import { type Sent, useProviderServer } from "./support/msw.ts";
+import { bodyOf, useProviderServer } from "./support/msw.ts";
 import { createMockCtx } from "./support/pi.ts";
 import { registerAndCapture } from "./support/register.ts";
 
 const { stub } = useProviderServer();
-
-/**
- * The JSON body a recorded request sent.
- *
- * @param sent - The recorded request.
- * @returns Its parsed body, or an empty object.
- */
-function bodyOf(sent: Sent | undefined): Record<string, unknown> {
-  return JSON.parse(sent?.body ?? "{}");
-}
-
-/**
- * The `formats` array a recorded scrape call sent.
- *
- * @param sent - The recorded request.
- * @returns Its parsed `formats` value.
- */
-function formatsSent(sent: Sent | undefined): unknown {
-  return bodyOf(sent).formats;
-}
 
 describe("fastcrw — the request each format makes", () => {
   it.each([
@@ -55,7 +35,7 @@ describe("fastcrw — the request each format makes", () => {
       .get("web_fetch")
       ?.execute?.("tc", { url: "https://x.com", format }, undefined, undefined, createMockCtx());
 
-    expect(formatsSent(sent[0])).toEqual([asks]);
+    expect(bodyOf(sent[0]).formats).toEqual([asks]);
     expect(sent[0]?.headers.get("authorization")).toBe("Bearer k");
     expect(r?.content[0]).toMatchObject({ text: expect.stringContaining("vendor body") });
     expect(r?.details).toMatchObject({ contentType: type, title: "T" });
@@ -314,7 +294,7 @@ describe("parallel — the request each capability makes", () => {
       ?.execute?.("tc", { query: "q", max_results: 7 }, undefined, undefined, createMockCtx());
 
     // `max_results` at the top level is a 422; it belongs in advanced_settings.
-    expect(JSON.parse(sent[0]?.body ?? "{}")).toEqual({
+    expect(bodyOf(sent[0])).toEqual({
       search_queries: ["q"],
       advanced_settings: { max_results: 7 },
     });
@@ -342,7 +322,7 @@ describe("parallel — the request each capability makes", () => {
         .get("web_fetch")
         ?.execute?.("tc", { url: "https://x.com" }, undefined, undefined, createMockCtx()),
     ).rejects.toThrow("Parallel Fetch API error: blocked");
-    expect(JSON.parse(sent[0]?.body ?? "{}")).toMatchObject({
+    expect(bodyOf(sent[0])).toMatchObject({
       urls: ["https://x.com"],
       advanced_settings: { full_content: true },
     });
@@ -403,7 +383,7 @@ describe("linkup — its own rows and its raw mode", () => {
         createMockCtx(),
       );
 
-    expect(JSON.parse(sent[0]?.body ?? "{}")).toEqual({
+    expect(bodyOf(sent[0])).toEqual({
       url: "https://x.com",
       includeRawContent: true,
     });

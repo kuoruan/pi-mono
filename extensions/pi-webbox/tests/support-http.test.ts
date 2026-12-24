@@ -16,6 +16,7 @@ import {
   readApiJson,
   readErrorText,
   readResponseText,
+  readTextPrefix,
 } from "#src/support/http.ts";
 
 const LABEL = "Acme";
@@ -51,6 +52,51 @@ describe("capErrorBody", () => {
 
   it("replaces the rest with an ellipsis one character past the cap", () => {
     expect(capErrorBody("x".repeat(301))).toBe(`${"x".repeat(300)}…`);
+  });
+});
+
+describe("readTextPrefix", () => {
+  it("decodes a split UTF-8 sequence at the limit and cancels the rest", async () => {
+    const bytes = new TextEncoder().encode("éextra");
+    let cancelled = false;
+    const res = new Response(
+      new ReadableStream({
+        start(stream) {
+          stream.enqueue(bytes.slice(0, 1));
+          stream.enqueue(bytes.slice(1));
+        },
+        cancel() {
+          cancelled = true;
+        },
+      }),
+    );
+
+    const prefix = await readTextPrefix(res, 2);
+
+    expect(prefix).toEqual({ text: "é", exceeded: true });
+    expect(cancelled).toBe(true);
+    expect(res.body?.locked).toBe(false);
+  });
+
+  it("returns the whole body when it fits exactly without exceeding", async () => {
+    const res = new Response("abc");
+
+    await expect(readTextPrefix(res, 3)).resolves.toEqual({ text: "abc", exceeded: false });
+    expect(res.body?.locked).toBe(false);
+  });
+
+  it("propagates read errors and releases the reader lock", async () => {
+    const failure = new Error("stream failed");
+    const res = new Response(
+      new ReadableStream({
+        start(stream) {
+          stream.error(failure);
+        },
+      }),
+    );
+
+    await expect(readTextPrefix(res, 10)).rejects.toBe(failure);
+    expect(res.body?.locked).toBe(false);
   });
 });
 

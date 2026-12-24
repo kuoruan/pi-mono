@@ -21,6 +21,16 @@ export interface HandlerHost {
   use(...handlers: ReturnType<typeof http.all>[]): void;
 }
 
+/**
+ * Parses the JSON body a recorded provider request sent.
+ *
+ * @param sent - The recorded request.
+ * @returns Its parsed body, or an empty object.
+ */
+export function bodyOf(sent: Sent | undefined): Record<string, unknown> {
+  return JSON.parse(sent?.body ?? "{}");
+}
+
 /** The ways a suite stubs a provider on its server. */
 export interface ProviderServer {
   stub: (match: (url: string) => boolean, reply: () => Response) => Sent[];

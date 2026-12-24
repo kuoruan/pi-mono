@@ -137,6 +137,17 @@ describe("web_search renderResult", () => {
     expect(rendered(node)).toContain("Searching...");
   });
 
+  it("treats details with batch: false as a single-query result", async () => {
+    const { search } = await setup();
+    const node = search.renderResult?.(
+      { content: [], details: { batch: false, resultCount: 1, results: [] } },
+      options(),
+      theme,
+      context(),
+    );
+    expect(rendered(node)).toBe("✓ 1 result");
+  });
+
   it("pluralizes result count (0 → results, 1 → result, 3 → results)", async () => {
     const { search } = await setup();
     const node = (count: number) =>
@@ -991,7 +1002,7 @@ describe("narrow terminal rendering", () => {
 
   it("keeps the host row background intact across truncated ellipses", async () => {
     const ansiTheme = makeTheme({
-      fg: (_color, text) => `\x1b[32m${text}\x1b[39m`,
+      fg: (_color, text) => `\x1b[1m${text}\x1b[22m`,
     });
     const { fetch, search } = await setup();
     const node = fetch.renderResult?.(

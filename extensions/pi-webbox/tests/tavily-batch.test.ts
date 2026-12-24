@@ -8,7 +8,7 @@ import { TAVILY_PROVIDER_META } from "#src/providers/tavily.ts";
 import { FetchError } from "#src/support/errors.ts";
 
 import { writeConfig } from "./support/config.ts";
-import { useProviderServer } from "./support/msw.ts";
+import { bodyOf, useProviderServer } from "./support/msw.ts";
 import { createMockCtx } from "./support/pi.ts";
 import { registerAndCapture } from "./support/register.ts";
 import { resultText } from "./support/tool-result.ts";
@@ -70,7 +70,7 @@ describe("Tavily Extract — native batch", () => {
       ?.execute?.("tc", { urls }, undefined, undefined, createMockCtx());
 
     expect(sent).toHaveLength(1);
-    expect(JSON.parse(sent[0]?.body ?? "{}")).toEqual({
+    expect(bodyOf(sent[0])).toEqual({
       urls,
       format: "text",
     });
@@ -106,7 +106,7 @@ describe("Tavily Extract — native batch", () => {
     });
 
     expect(sent).toHaveLength(1);
-    expect(JSON.parse(sent[0]?.body ?? "{}")).toEqual({
+    expect(bodyOf(sent[0])).toEqual({
       urls: ["https://a.test/", "https://b.test/"],
       format: "markdown",
     });
@@ -159,7 +159,7 @@ describe("Tavily Extract — native batch", () => {
     });
 
     expect(sent).toHaveLength(1);
-    expect(JSON.parse(sent[0]?.body ?? "{}")).toEqual({
+    expect(bodyOf(sent[0])).toEqual({
       urls: ["https://valid.test/"],
       format: "text",
     });

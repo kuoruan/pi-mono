@@ -44,6 +44,7 @@ import {
 } from "./render.ts";
 import {
   buildSearchToolResult,
+  isBatchSearchDetails,
   isSearchToolDetails,
   type BatchSearchDetails,
   type BatchSearchOutcome,
@@ -203,7 +204,7 @@ function renderSearchSummary(
   details: SearchToolDetails | undefined,
   context: SummaryRenderContext,
 ): string {
-  if (details && "batch" in details) return renderBatchSearchSummary(details, context);
+  if (isBatchSearchDetails(details)) return renderBatchSearchSummary(details, context);
   const { expanded, theme, width } = context;
   const count = details?.resultCount ?? 0;
   const base = renderStatusLine(theme, "success", formatCount(count, "result"));
@@ -222,15 +223,15 @@ function renderBatchSearchSummary(
   const { expanded, theme, width } = context;
   const successCount = details.queries.filter((outcome) => outcome.status === "ok").length;
   const failureCount = details.queryCount - successCount;
-  const noun = details.queryCount === 1 ? "query" : "queries";
   const base = renderBatchStatusLine(theme, {
     successCount,
     failureCount,
     successText: formatCount(details.resultCount, "result"),
-    partialText: `${successCount}/${details.queryCount} ${noun} · ${formatCount(
-      details.resultCount,
-      "result",
-    )}`,
+    partialText: `${successCount}/${formatCount(
+      details.queryCount,
+      "query",
+      "queries",
+    )} · ${formatCount(details.resultCount, "result")}`,
   });
   const summary = fitMetaParts(base, searchMetaParts(theme, details.backend), width);
   return expanded ? summary + renderBatchOutcomes(details.queries, theme, width) : summary;

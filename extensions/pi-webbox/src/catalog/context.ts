@@ -49,7 +49,6 @@ function createFetchPage(binding: FetchPageBinding): FetchPage {
   if (!fetcher) {
     throw new FetchError("configuration", "No page fetcher was supplied for this load");
   }
-  const configuredFor = (origin: string) => targetHeadersFor(headers, origin);
   return (url: string, options?: FetchPageOptions): Promise<FetchResponse> => {
     if (typeof url !== "string" || !isHttpUrl(url)) {
       throw new TypeError("fetchPage requires a valid http:// or https:// URL");
@@ -75,7 +74,7 @@ function createFetchPage(binding: FetchPageBinding): FetchPage {
     return fetcher.fetch(url, format, {
       signal,
       headersFor: (origin) =>
-        mergeHeaders(configuredFor(origin), origin === asked ? extra : undefined),
+        mergeHeaders(targetHeadersFor(headers, origin), origin === asked ? extra : undefined),
     });
   };
 }

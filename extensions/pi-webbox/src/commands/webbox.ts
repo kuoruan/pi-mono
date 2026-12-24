@@ -35,16 +35,6 @@ const REPORTS = {
 
 const REPORTS_BY_ACTION = new Map<string, ReportRenderer>(Object.entries(REPORTS));
 
-/**
- * The renderer for a word, when it is one of the read-only subcommands.
- *
- * @param action - The word typed after `/webbox`.
- * @returns Its renderer, or `undefined` when it is `config` or not a subcommand.
- */
-function reportFor(action: string): ReportRenderer | undefined {
-  return REPORTS_BY_ACTION.get(action);
-}
-
 export function registerWebboxCommand(pi: ExtensionAPI, session: WebboxSession): void {
   pi.registerCommand(WEB_TOOLS_COMMAND_NAME, {
     description:
@@ -73,7 +63,7 @@ export function registerWebboxCommand(pi: ExtensionAPI, session: WebboxSession):
         ctx.ui.notify(formatOverview(current, session), "info");
         return;
       }
-      const report = reportFor(action);
+      const report = REPORTS_BY_ACTION.get(action);
       if (report) {
         // A typo must not start rewriting the file.
         if (rest.length > 0) return ctx.ui.notify(USAGE, "warning");

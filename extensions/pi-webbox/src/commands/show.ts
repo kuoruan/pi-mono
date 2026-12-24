@@ -41,27 +41,17 @@ import { SUBCOMMANDS } from "./subcommands.ts";
 type ProxyPath = "api" | "fetch";
 
 /**
- * Renders a secret resolved value as `*** (source)`, `invalid`, or `unset`.
+ * Renders a resolved value as masked/`set` (source), `invalid`, or `unset`.
  *
  * @param resolved - The value and the tier that supplied it.
+ * @param kind - Whether the value is secret or only shown as present.
  * @returns The display form.
  */
-function describeSecretValue(resolved: ResolvedValue): string {
+function describeResolvedValue(resolved: ResolvedValue, kind: "secret" | "presence"): string {
   if (resolved.problem) return `invalid (source: ${resolved.source})`;
   if (resolved.value === undefined) return "unset";
-  return `${maskApiKey(resolved.value)} (source: ${resolved.source})`;
-}
-
-/**
- * Renders a non-secret resolved value as `set (source)`, `invalid`, or `unset`.
- *
- * @param resolved - The value and the tier that supplied it.
- * @returns The display form.
- */
-function describePresentValue(resolved: ResolvedValue): string {
-  if (resolved.problem) return `invalid (source: ${resolved.source})`;
-  if (resolved.value === undefined) return "unset";
-  return `set (source: ${resolved.source})`;
+  const shown = kind === "secret" ? maskApiKey(resolved.value) : "set";
+  return `${shown} (source: ${resolved.source})`;
 }
 
 /**
@@ -313,13 +303,13 @@ function describeProviderRow(row: ResolvedProvider): string {
     );
 
   if (row.definition.connection?.apiKey && !unset("apiKey")) {
-    parts.push(`api key ${describeSecretValue(row.apiKey)}`);
+    parts.push(`api key ${describeResolvedValue(row.apiKey, "secret")}`);
   }
   for (const { tool, value } of row.baseUrls) {
     if (unset("baseUrl", tool)) continue;
     // A split declaration names the capability the URL serves; the shorthand
     // declares the provider's own endpoint, and nothing needs naming.
-    parts.push(`${tool ? `${tool} ` : ""}base URL ${describePresentValue(value)}`);
+    parts.push(`${tool ? `${tool} ` : ""}base URL ${describeResolvedValue(value, "presence")}`);
   }
   for (const option of row.options) {
     parts.push(`${option.name} ${describeOptionValue(option.value)}`);

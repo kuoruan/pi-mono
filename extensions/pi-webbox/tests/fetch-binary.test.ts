@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 
 import { resolveMaxDownloadSize } from "#src/config/fetch-limits.ts";
 import type { FetchDetails } from "#src/fetch/content.ts";
-import { formatByteSize, parseByteSize, parseByteSizeWithUnit } from "#src/support/bytes.ts";
+import { formatByteSize, parseByteSize } from "#src/support/bytes.ts";
 import type { BatchFetchDetails } from "#src/tools/web-fetch.ts";
 
 import { writeConfig } from "./support/config.ts";
@@ -242,13 +242,19 @@ describe("fetch download size limits", () => {
     expect(resolveMaxDownloadSize({ fetch: { maxDownloadSize: "10 MBs" } })).toBe(20 * 1024 * 1024);
     expect(parseByteSize("0.5KB")).toBe(512);
     expect(parseByteSize("1 GiB")).toBe(1024 ** 3);
+    expect(parseByteSize("1k")).toBe(1024);
+    expect(parseByteSize("1byte")).toBe(1);
+    expect(parseByteSize("1bytes")).toBe(1);
     expect(parseByteSize("0")).toBeUndefined();
     expect(parseByteSize("-1MB")).toBeUndefined();
     expect(parseByteSize("nope")).toBeUndefined();
-    expect(parseByteSizeWithUnit("1.5 MiB")).toBe(1.5 * 1024 * 1024);
-    expect(parseByteSizeWithUnit("350MB")).toBe(350 * 1024 * 1024);
-    expect(parseByteSizeWithUnit("350")).toBeUndefined();
-    expect(parseByteSizeWithUnit("nope")).toBeUndefined();
+    expect(parseByteSize("1.5 MiB", { requireUnit: true })).toBe(1.5 * 1024 * 1024);
+    expect(parseByteSize("350MB", { requireUnit: true })).toBe(350 * 1024 * 1024);
+    expect(parseByteSize("1k", { requireUnit: true })).toBe(1024);
+    expect(parseByteSize("1byte", { requireUnit: true })).toBe(1);
+    expect(parseByteSize("1bytes", { requireUnit: true })).toBe(1);
+    expect(parseByteSize("350", { requireUnit: true })).toBeUndefined();
+    expect(parseByteSize("nope", { requireUnit: true })).toBeUndefined();
     expect(formatByteSize(350 * 1024 * 1024)).toBe("350MB");
     expect(formatByteSize(1024)).toBe("1KB");
   });

@@ -134,6 +134,14 @@ export function createContentCache(
   });
 }
 
+function countLines(text: string): number {
+  let lines = 1;
+  for (let at = text.indexOf("\n"); at !== -1; at = text.indexOf("\n", at + 1)) {
+    lines++;
+  }
+  return lines;
+}
+
 function isContentId(value: string): boolean {
   return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
 }
@@ -272,7 +280,7 @@ export class ContentCache {
       createdAt,
       expiresAt: createdAt + this.#ttlMs,
       bytes,
-      lines: input.text.split("\n").length,
+      lines: countLines(input.text),
       ...(input.title !== undefined ? { title: input.title } : {}),
       ...(input.contentType !== undefined ? { contentType: input.contentType } : {}),
       ...(input.contentLength !== undefined ? { contentLength: input.contentLength } : {}),

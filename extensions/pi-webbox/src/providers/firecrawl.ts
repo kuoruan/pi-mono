@@ -60,18 +60,6 @@ interface FirecrawlScrapeResponse {
   error?: string;
 }
 
-/**
- * Whether this call asks Firecrawl for the page's own HTML. Firecrawl has no
- * unprocessed-body mode, so `raw` gets the raw HTML — the least processed thing
- * it returns — and every other format gets its Markdown.
- *
- * @param format - How the caller wants the body represented.
- * @returns True when the call asks for the page's own HTML.
- */
-function scrapeWantsHtml(format: FetchFormat): boolean {
-  return format === "raw";
-}
-
 export const FIRECRAWL_PROVIDER_META = {
   name: FIRECRAWL_PROVIDER_NAME,
   label: FIRECRAWL_PROVIDER_LABEL,
@@ -130,7 +118,9 @@ export const FIRECRAWL_PROVIDER_META = {
       const baseUrl = providerBaseUrl(context);
       const apiKey = providerApiKey(context);
       const request = providerRequest(context);
-      const wantsHtml = scrapeWantsHtml(format);
+      // Firecrawl has no unprocessed-body mode: `raw` gets the least processed
+      // HTML it returns, and every other format gets Markdown.
+      const wantsHtml = format === "raw";
       const res = await request(`${baseUrl}/v2/scrape`, {
         method: "POST",
         headers: {

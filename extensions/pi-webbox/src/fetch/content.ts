@@ -65,7 +65,6 @@ export interface FetchDetails {
 
 export interface FetchContentResult {
   text: string;
-  bodyText: string;
   details: FetchDetails;
 }
 
@@ -167,7 +166,6 @@ export async function assembleFetchResult(
     };
     return {
       text: formatFetchHeader(url, undefined, contentType) + notice,
-      bodyText: "",
       details,
     };
   }
@@ -176,7 +174,6 @@ export async function assembleFetchResult(
     maxLines: DEFAULT_MAX_LINES,
     maxBytes: DEFAULT_MAX_BYTES,
   });
-  const bodyLines = bodyText.split("\n");
   const details: FetchDetails = {
     url,
     title,
@@ -186,10 +183,7 @@ export async function assembleFetchResult(
     ...(pageCount !== undefined ? { pageCount } : {}),
     ...(finalUrl !== undefined ? { finalUrl } : {}),
     ...provenance,
-    preview: {
-      lines: bodyLines.slice(0, PREVIEW_LINES),
-      omittedLines: Math.max(0, bodyLines.length - PREVIEW_LINES),
-    },
+    preview: buildPreview(bodyText),
   };
 
   let output = truncation.content;
@@ -214,7 +208,22 @@ export async function assembleFetchResult(
 
   return {
     text: formatFetchHeader(url, title, contentType) + output,
-    bodyText,
     details,
   };
+}
+
+function buildPreview(bodyText: string): FetchPreview {
+  const lines: string[] = [];
+  let omittedLines = 0;
+  let start = 0;
+  for (;;) {
+    const end = bodyText.indexOf("\n", start);
+    if (lines.length < PREVIEW_LINES) {
+      lines.push(end === -1 ? bodyText.slice(start) : bodyText.slice(start, end));
+    } else {
+      omittedLines++;
+    }
+    if (end === -1) return { lines, omittedLines };
+    start = end + 1;
+  }
 }

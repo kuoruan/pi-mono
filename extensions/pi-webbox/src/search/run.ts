@@ -149,10 +149,6 @@ function preflightSearchFilters(
   throw invalidRequestError(`Provider "${providerName}" ${reason}`);
 }
 
-function searchFailureSummary(query: string, attempts: ProviderAttempt[]): string {
-  return `All search providers failed for "${query}": ${attemptSummary(attempts)}`;
-}
-
 function prepareSearchContext(
   caller: ProviderCaller,
   request: ParsedSearchRequest,
@@ -211,11 +207,15 @@ function terminalSearchFailure(
   if (!isFallbackEligible(failure.category) || index === ctx.chainNames.length - 1) {
     const finalError =
       index > 0
-        ? new FetchError(failure.category, searchFailureSummary(query, attempts ?? []), {
-            cause: failure,
-            provider: failure.provider,
-            status: failure.status,
-          })
+        ? new FetchError(
+            failure.category,
+            `All search providers failed for "${query}": ${attemptSummary(attempts ?? [])}`,
+            {
+              cause: failure,
+              provider: failure.provider,
+              status: failure.status,
+            },
+          )
         : failure;
     return { error: finalError };
   }

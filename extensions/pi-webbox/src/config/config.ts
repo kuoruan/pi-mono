@@ -79,17 +79,6 @@ function readConfigFile(path: string): WebToolsConfig {
 }
 
 /**
- * Writes a config file atomically.
- *
- * @param path - Absolute config file path.
- * @param config - Config value to persist.
- * @returns Whether the write succeeded.
- */
-function writeConfigFile(path: string, config: WebToolsConfig): boolean {
-  return saveJsonFile(path, config);
-}
-
-/**
  * Creates a config store over one root directory and environment view.
  *
  * @param options - Root override and environment view.
@@ -107,7 +96,7 @@ export function createConfigStore(
     paths,
     env,
     read: () => readConfigFile(paths.configFile),
-    write: (config) => writeConfigFile(paths.configFile, config),
+    write: (config) => saveJsonFile(paths.configFile, config),
   };
 }
 
@@ -118,7 +107,7 @@ export function createConfigStore(
  * @returns The parsed config.
  */
 export function readConfig(store?: ConfigStore): WebToolsConfig {
-  return (store ?? defaultConfigStore()).read();
+  return (store ?? createConfigStore()).read();
 }
 
 /**
@@ -129,9 +118,5 @@ export function readConfig(store?: ConfigStore): WebToolsConfig {
  * @returns Whether the write succeeded.
  */
 export function writeConfig(config: WebToolsConfig, store?: ConfigStore): boolean {
-  return (store ?? defaultConfigStore()).write(config);
-}
-
-function defaultConfigStore(): ConfigStore {
-  return createConfigStore();
+  return (store ?? createConfigStore()).write(config);
 }

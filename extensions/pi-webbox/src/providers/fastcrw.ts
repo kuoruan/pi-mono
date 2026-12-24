@@ -79,17 +79,6 @@ const SCRAPE_FORMATS: Record<FetchFormat, ScrapeFormat> = {
 };
 
 /**
- * Reads the search rows out of either documented envelope.
- *
- * @param data - The response's `data` field.
- * @returns The rows, or none when the body carried none.
- */
-function searchRows(data: FastcrwSearchResponse["data"]): FastcrwSearchRow[] {
-  if (!data) return [];
-  return Array.isArray(data) ? data : (data.results ?? []);
-}
-
-/**
  * The headers every request carries: JSON, plus the key when one resolved.
  *
  * @param apiKey - The resolved API key, if any.
@@ -147,11 +136,14 @@ export const FASTCRW_PROVIDER_META = {
       // `snippet` and `description` carry the same line; the
       // Firecrawl-compatible name is preferred.
       return {
-        results: toSearchResults(searchRows(raw.data), (row) => ({
-          title: row.title,
-          url: row.url,
-          snippet: row.snippet ?? row.description,
-        })),
+        results: toSearchResults(
+          Array.isArray(raw.data) ? raw.data : (raw.data?.results ?? []),
+          (row) => ({
+            title: row.title,
+            url: row.url,
+            snippet: row.snippet ?? row.description,
+          }),
+        ),
       };
     },
   },

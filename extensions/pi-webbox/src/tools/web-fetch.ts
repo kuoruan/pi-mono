@@ -166,50 +166,13 @@ function renderBatchFetchSummary(
     successText: "Fetched",
     partialText: `${successCount}/${total} fetched`,
   });
-  const summary = fitMetaParts(base, batchFetchMetaParts(details.items, theme), width);
+  const summary = fitMetaParts(base, fetchMetaParts(details, theme), width);
   if (!expanded) return summary;
   let text = summary;
   for (const item of details.items) {
     text += `\n  ${renderBatchFetchItem(item, theme, width)}`;
   }
   return text;
-}
-
-function batchFetchMetaParts(items: BatchFetchDetails["items"], theme: Theme): MetaPart[] {
-  const backends = new Set<string>();
-  let fallback = 0;
-  let cached = 0;
-  let truncated = 0;
-  let binary = 0;
-  for (const item of items) {
-    if (!item.ok) continue;
-    if (item.backend) backends.add(item.backend);
-    if (item.fallbackUsed === true) fallback++;
-    if (item.cached === true) cached++;
-    if (item.truncation?.truncated) truncated++;
-    if (item.savedPath) binary++;
-  }
-  const parts: MetaPart[] = [];
-  if (backends.size === 1) {
-    parts.push({ text: theme.fg("muted", [...backends][0]), priority: 4 });
-  }
-  if (fallback > 0) {
-    parts.push({ text: theme.fg("muted", `${fallback} fallback`), priority: 3 });
-  }
-  if (cached > 0) {
-    parts.push({ text: theme.fg("muted", `${cached} cached`), priority: 2 });
-  }
-  if (truncated > 0) {
-    parts.push({
-      text: theme.fg("warning", `${truncated} truncated`),
-      required: true,
-      priority: 0,
-    });
-  }
-  if (binary > 0) {
-    parts.push({ text: theme.fg("muted", `${binary} binary`), priority: 3 });
-  }
-  return parts;
 }
 
 function renderBatchFetchItem(
@@ -252,19 +215,55 @@ function renderSingleFetchSummary(
   return text;
 }
 
-function fetchMetaParts(details: FetchDetails, theme: Theme): MetaPart[] {
+function fetchMetaParts(details: FetchDetails | BatchFetchDetails, theme: Theme): MetaPart[] {
+  const batch = isBatchFetchDetails(details);
   const parts: MetaPart[] = [];
-  if (details.backend) parts.push({ text: theme.fg("muted", details.backend), priority: 4 });
-  if (details.fallbackUsed === true)
-    parts.push({ text: theme.fg("muted", "fallback"), priority: 3 });
-  if (details.cached === true) parts.push({ text: theme.fg("muted", "cached"), priority: 2 });
-  if (details.truncation?.truncated) {
-    parts.push({ text: theme.fg("warning", "truncated"), required: true, priority: 0 });
+  let backend: string | undefined;
+  let fallback = 0;
+  let cached = 0;
+  let truncated = 0;
+  let binary = 0;
+  let pages: number | undefined;
+  if (batch) {
+    const backends = new Set<string>();
+    for (const item of details.items) {
+      if (!item.ok) continue;
+      if (item.backend) backends.add(item.backend);
+      if (item.fallbackUsed === true) fallback++;
+      if (item.cached === true) cached++;
+      if (item.truncation?.truncated) truncated++;
+      if (item.savedPath) binary++;
+    }
+    if (backends.size === 1) backend = [...backends][0];
+  } else {
+    backend = details.backend;
+    fallback = details.fallbackUsed === true ? 1 : 0;
+    cached = details.cached === true ? 1 : 0;
+    truncated = details.truncation?.truncated ? 1 : 0;
+    binary = details.savedPath ? 1 : 0;
+    pages = details.pageCount;
   }
-  if (details.pageCount !== undefined) {
-    parts.push({ text: theme.fg("muted", formatCount(details.pageCount, "page")), priority: 2 });
+  const label = (count: number, unit: string): string => (batch ? `${count} ${unit}` : unit);
+  if (backend) parts.push({ text: theme.fg("muted", backend), priority: 4 });
+  if (fallback > 0) {
+    parts.push({ text: theme.fg("muted", label(fallback, "fallback")), priority: 3 });
   }
-  if (details.savedPath) parts.push({ text: theme.fg("muted", "binary"), priority: 3 });
+  if (cached > 0) {
+    parts.push({ text: theme.fg("muted", label(cached, "cached")), priority: 2 });
+  }
+  if (truncated > 0) {
+    parts.push({
+      text: theme.fg("warning", label(truncated, "truncated")),
+      required: true,
+      priority: 0,
+    });
+  }
+  if (pages !== undefined) {
+    parts.push({ text: theme.fg("muted", formatCount(pages, "page")), priority: 2 });
+  }
+  if (binary > 0) {
+    parts.push({ text: theme.fg("muted", label(binary, "binary")), priority: 3 });
+  }
   return parts;
 }
 

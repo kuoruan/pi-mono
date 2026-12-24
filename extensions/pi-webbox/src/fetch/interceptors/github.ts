@@ -51,10 +51,6 @@ function encodeGitHubPath(path: string): string {
   return path.split("/").map(encodeURIComponent).join("/");
 }
 
-function encodeGitHubRef(ref: string): string {
-  return encodeURIComponent(ref);
-}
-
 /** Everything needed to render one API fallback view. */
 interface ApiViewContext {
   owner: string;
@@ -280,7 +276,7 @@ export class GitHubInterceptor implements UrlInterceptor {
   ): Promise<string | null> {
     const stdout = await this.ghApi(
       [
-        `repos/${owner}/${repo}/git/trees/${encodeGitHubRef(ref)}?recursive=1`,
+        `repos/${owner}/${repo}/git/trees/${encodeURIComponent(ref)}?recursive=1`,
         "--jq",
         ".tree[].path",
       ],
@@ -302,7 +298,7 @@ export class GitHubInterceptor implements UrlInterceptor {
     signal?: AbortSignal,
   ): Promise<string | null> {
     const content = await this.fetchContentViaApi(
-      `readme?ref=${encodeGitHubRef(ref)}`,
+      `readme?ref=${encodeURIComponent(ref)}`,
       owner,
       repo,
       { signal },
@@ -357,7 +353,7 @@ export class GitHubInterceptor implements UrlInterceptor {
   ): Promise<FetchResponse | null> {
     const { owner, repo, ref, signal } = ctx;
     const content = await this.fetchContentViaApi(
-      `contents/${encodeGitHubPath(filePath)}?ref=${encodeGitHubRef(ref)}`,
+      `contents/${encodeGitHubPath(filePath)}?ref=${encodeURIComponent(ref)}`,
       owner,
       repo,
       {

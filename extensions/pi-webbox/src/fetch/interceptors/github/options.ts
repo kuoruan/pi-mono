@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import type { GitHubInterceptorOptions } from "#src/config/schema.ts";
-import { parseByteSizeWithUnit } from "#src/support/bytes.ts";
+import { parseByteSize } from "#src/support/bytes.ts";
 import { parseDuration } from "#src/support/duration.ts";
 
 export interface ResolvedGitHubOptions {
@@ -45,7 +45,7 @@ export function resolveGitHubOptions(
     const enabled = userConfig.enabled ?? true;
     const maxRepoSizeBytes =
       typeof userConfig.maxRepoSize === "string"
-        ? parseByteSizeWithUnit(userConfig.maxRepoSize)
+        ? parseByteSize(userConfig.maxRepoSize, { requireUnit: true })
         : undefined;
     const cloneTimeoutMs =
       typeof userConfig.cloneTimeout === "string"
