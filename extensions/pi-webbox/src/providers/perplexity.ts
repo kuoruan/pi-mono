@@ -27,7 +27,7 @@ export const PERPLEXITY_PROVIDER_META = {
   headers: { api: true },
   search: {
     filters: {
-      supported: ["recency", "includeDomains", "excludeDomains", "language", "region"],
+      supportedKeys: ["recency", "includeDomains", "excludeDomains", "language", "region"],
     },
     async run(query: string, context: SearchCallContext): Promise<SearchResponse> {
       const { maxResults, signal, filters } = context;

@@ -50,6 +50,13 @@ function importFrom(exports: Record<string, unknown>): (path: string) => unknown
   return (path) => exports[basename(path)];
 }
 
+function validateFilterBoundToProvider(
+  this: { marker: string },
+  filters: { region?: string },
+): string {
+  return `${this.marker}:${filters.region ?? "none"}`;
+}
+
 function searchOnly(
   name: string,
   calls: Array<{ query: string; context: SearchCallContext }> = [],
@@ -403,35 +410,35 @@ describe("loadProviderModules — skips and diagnostics", () => {
       /search\.filters must be an object when set/,
     ],
     [
-      "bad-search-filters-supported-type",
-      { name: "x", label: "X", search: { run: searchRun, filters: { supported: "recency" } } },
-      /search\.filters\.supported must be a non-empty array of filter keys/,
+      "bad-search-filters-supported-keys-type",
+      { name: "x", label: "X", search: { run: searchRun, filters: { supportedKeys: "recency" } } },
+      /search\.filters\.supportedKeys must be a non-empty array of filter keys/,
     ],
     [
-      "bad-search-filters-supported-empty",
-      { name: "x", label: "X", search: { run: searchRun, filters: { supported: [] } } },
-      /search\.filters\.supported must be a non-empty array of filter keys/,
+      "bad-search-filters-supported-keys-empty",
+      { name: "x", label: "X", search: { run: searchRun, filters: { supportedKeys: [] } } },
+      /search\.filters\.supportedKeys must be a non-empty array of filter keys/,
     ],
     [
-      "bad-search-filters-supported-unknown",
-      { name: "x", label: "X", search: { run: searchRun, filters: { supported: ["bogus"] } } },
-      /search\.filters\.supported entries must be one of: recency, includeDomains, excludeDomains, language, region/,
+      "bad-search-filters-supported-keys-unknown",
+      { name: "x", label: "X", search: { run: searchRun, filters: { supportedKeys: ["bogus"] } } },
+      /search\.filters\.supportedKeys entries must be one of: recency, includeDomains, excludeDomains, language, region/,
     ],
     [
-      "bad-search-filters-supported-duplicate",
+      "bad-search-filters-supported-keys-duplicate",
       {
         name: "x",
         label: "X",
-        search: { run: searchRun, filters: { supported: ["recency", "recency"] } },
+        search: { run: searchRun, filters: { supportedKeys: ["recency", "recency"] } },
       },
-      /search\.filters\.supported must not repeat "recency"/,
+      /search\.filters\.supportedKeys must not repeat "recency"/,
     ],
     [
       "bad-search-filters-validate",
       {
         name: "x",
         label: "X",
-        search: { run: searchRun, filters: { supported: ["recency"], validate: true } },
+        search: { run: searchRun, filters: { supportedKeys: ["recency"], validate: true } },
       },
       /search\.filters\.validate must be a function when set/,
     ],
@@ -673,8 +680,8 @@ describe("loadProviderModules — skips and diagnostics", () => {
   );
 
   it("rejects a filter key array whose iterator yields nothing", async () => {
-    const supported = ["recency"];
-    Object.defineProperty(supported, Symbol.iterator, {
+    const supportedKeys = ["recency"];
+    Object.defineProperty(supportedKeys, Symbol.iterator, {
       value: function* () {},
     });
     writeModules(["empty-iterator.ts"]);
@@ -682,14 +689,18 @@ describe("loadProviderModules — skips and diagnostics", () => {
       builtin: [],
       importModule: importFrom({
         "empty-iterator.ts": {
-          default: { name: "x", label: "X", search: { run: searchRun, filters: { supported } } },
+          default: {
+            name: "x",
+            label: "X",
+            search: { run: searchRun, filters: { supportedKeys } },
+          },
         },
       }),
     });
     expect(result.metas).toEqual([]);
     expect(result.diagnostics).toHaveLength(1);
     expect(result.diagnostics[0]?.reason).toBe(
-      "search.filters.supported must be a non-empty array of filter keys",
+      "search.filters.supportedKeys must be a non-empty array of filter keys",
     );
   });
 
@@ -783,11 +794,8 @@ describe("loadProviderModules — skips and diagnostics", () => {
       },
     });
     const policy: Record<string, unknown> = {};
-    const validate = function (this: { marker: string }, filters: { region?: string }) {
-      return `${this.marker}:${filters.region ?? "none"}`;
-    };
-    Object.defineProperty(policy, "supported", counted("supported", ["region"]));
-    Object.defineProperty(policy, "validate", counted("validate", validate));
+    Object.defineProperty(policy, "supportedKeys", counted("supportedKeys", ["region"]));
+    Object.defineProperty(policy, "validate", counted("validate", validateFilterBoundToProvider));
     const provider = {
       name: "filtered",
       label: "Filtered",
@@ -801,9 +809,9 @@ describe("loadProviderModules — skips and diagnostics", () => {
 
     expect(result.metas).toHaveLength(1);
     const filters = result.metas[0]?.search?.filters;
-    expect(filters?.supported).toEqual(["region"]);
+    expect(filters?.supportedKeys).toEqual(["region"]);
     expect(filters?.validate?.({ region: "us" })).toBe("mine:us");
-    expect(reads.get("supported")).toBe(1);
+    expect(reads.get("supportedKeys")).toBe(1);
     expect(reads.get("validate")).toBe(1);
   });
 

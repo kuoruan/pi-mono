@@ -114,7 +114,7 @@ export const FASTCRW_PROVIDER_META = {
   headers: { api: true },
   search: {
     filters: {
-      supported: ["recency", "includeDomains", "excludeDomains", "language"],
+      supportedKeys: ["recency", "includeDomains", "excludeDomains", "language"],
     },
     async run(query: string, context: SearchCallContext): Promise<SearchResponse> {
       const { maxResults, signal, filters } = context;

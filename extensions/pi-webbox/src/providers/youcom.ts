@@ -22,7 +22,7 @@ const YOUCOM_PROVIDER_NAME = "youcom";
 const YOUCOM_PROVIDER_LABEL = "You.com";
 
 const youcomFilter = defineSearchFilter(YOUCOM_PROVIDER_NAME, {
-  supported: ["recency", "includeDomains", "excludeDomains"],
+  additionalKeys: ["recency", "includeDomains", "excludeDomains"],
   language: {
     allowed: new Set([...SHARED_LANGUAGES, "el"]),
     uppercase: true,
@@ -57,7 +57,7 @@ export const YOUCOM_PROVIDER_META = {
   connection: { apiKey: { required: true, env: [YOUCOM_API_KEY_ENV_VAR, YDC_API_KEY_ENV_VAR] } },
   headers: { api: true },
   search: {
-    filters: youcomFilter.filters,
+    filters: youcomFilter.policy,
     async run(query: string, context: SearchCallContext): Promise<SearchResponse> {
       const { maxResults, signal, filters } = context;
       const { recency, includeDomains, excludeDomains, language, region } = filters;

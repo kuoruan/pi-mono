@@ -202,30 +202,30 @@ function readSearchFilters(
   if (!isRecord(value)) {
     return { ok: false, reason: `${path} must be an object when set` };
   }
-  const declared = value.supported;
+  const declared = value.supportedKeys;
   if (!Array.isArray(declared) || declared.length === 0) {
     return {
       ok: false,
-      reason: `${path}.supported must be a non-empty array of filter keys`,
+      reason: `${path}.supportedKeys must be a non-empty array of filter keys`,
     };
   }
-  const supported: SearchFilterKey[] = [];
+  const supportedKeys: SearchFilterKey[] = [];
   for (const entry of declared) {
     if (!isSearchFilterKey(entry)) {
       return {
         ok: false,
-        reason: `${path}.supported entries must be one of: ${SEARCH_FILTER_KEYS.join(", ")}`,
+        reason: `${path}.supportedKeys entries must be one of: ${SEARCH_FILTER_KEYS.join(", ")}`,
       };
     }
-    if (supported.includes(entry)) {
-      return { ok: false, reason: `${path}.supported must not repeat "${entry}"` };
+    if (supportedKeys.includes(entry)) {
+      return { ok: false, reason: `${path}.supportedKeys must not repeat "${entry}"` };
     }
-    supported.push(entry);
+    supportedKeys.push(entry);
   }
-  if (!hasSearchFilterKeys(supported)) {
+  if (!hasSearchFilterKeys(supportedKeys)) {
     return {
       ok: false,
-      reason: `${path}.supported must be a non-empty array of filter keys`,
+      reason: `${path}.supportedKeys must be a non-empty array of filter keys`,
     };
   }
   const validate = value.validate;
@@ -233,7 +233,7 @@ function readSearchFilters(
     return { ok: false, reason: `${path}.validate must be a function when set` };
   }
   const policy: SearchFilterPolicy = {
-    supported,
+    supportedKeys,
     ...(validate === undefined
       ? {}
       : {

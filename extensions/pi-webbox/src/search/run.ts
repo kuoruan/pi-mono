@@ -111,10 +111,10 @@ function preflightSearchFilters(
   filters: SearchFilters,
 ): void {
   const policy = findProvider(catalog, providerName)?.search?.filters;
-  const supported = new Set<SearchFilterKey>(policy?.supported ?? []);
+  const supportedKeys = new Set<SearchFilterKey>(policy?.supportedKeys ?? []);
   for (const key of SEARCH_FILTER_KEYS) {
     if (filters[key] === undefined) continue;
-    if (!supported.has(key)) {
+    if (!supportedKeys.has(key)) {
       throw invalidRequestError(
         `Provider "${providerName}" does not support ${FILTER_FIELD_LABELS[key]} filtering.`,
       );

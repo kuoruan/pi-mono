@@ -51,7 +51,7 @@ export const BAIDU_PROVIDER_META = {
   headers: { api: true },
   search: {
     filters: {
-      supported: ["recency", "includeDomains", "excludeDomains"],
+      supportedKeys: ["recency", "includeDomains", "excludeDomains"],
     },
     /**
      * @param query - The search query.

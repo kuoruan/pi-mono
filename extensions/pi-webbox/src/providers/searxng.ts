@@ -48,7 +48,7 @@ export const SEARXNG_PROVIDER_META = {
   headers: { api: true },
   search: {
     filters: {
-      supported: ["recency", "language"],
+      supportedKeys: ["recency", "language"],
     },
     async run(query: string, context: SearchCallContext): Promise<SearchResponse> {
       const { signal } = context;

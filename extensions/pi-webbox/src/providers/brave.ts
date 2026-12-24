@@ -20,7 +20,7 @@ const BRAVE_FRESHNESS: Record<NonNullable<SearchFilters["recency"]>, string> = {
 };
 
 const braveFilter = defineSearchFilter(BRAVE_PROVIDER_NAME, {
-  supported: ["recency", "region"],
+  additionalKeys: ["recency", "region"],
   language: {
     aliases: { zh: "zh-hans", ja: "jp" },
     allowed: new Set(SHARED_LANGUAGES),
@@ -43,7 +43,7 @@ export const BRAVE_PROVIDER_META = {
   connection: { apiKey: { required: true, env: [BRAVE_API_KEY_ENV_VAR] } },
   headers: { api: true },
   search: {
-    filters: braveFilter.filters,
+    filters: braveFilter.policy,
     async run(query: string, context: SearchCallContext): Promise<SearchResponse> {
       const { maxResults, signal, filters } = context;
       const { recency, language, region } = filters;

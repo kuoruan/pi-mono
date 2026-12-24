@@ -22,7 +22,7 @@ const DOUBAO_TIME_RANGE: Record<NonNullable<SearchFilters["recency"]>, string> =
 };
 
 const doubaoFilter = defineSearchFilter(DOUBAO_PROVIDER_NAME, {
-  supported: ["recency", "includeDomains"],
+  additionalKeys: ["recency", "includeDomains"],
   maxExcludeDomains: 5,
 });
 
@@ -51,7 +51,7 @@ export const DOUBAO_PROVIDER_META = {
   connection: { apiKey: { required: true, env: [DOUBAO_API_KEY_ENV_VAR] } },
   headers: { api: true },
   search: {
-    filters: doubaoFilter.filters,
+    filters: doubaoFilter.policy,
     /**
      * @param query - The search query.
      * @param context - The search options, credentials and cancellation.

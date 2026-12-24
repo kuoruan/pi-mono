@@ -17,7 +17,7 @@ const PARALLEL_PROVIDER_NAME = "parallel";
 const PARALLEL_PROVIDER_LABEL = "Parallel";
 
 const parallelFilter = defineSearchFilter(PARALLEL_PROVIDER_NAME, {
-  supported: ["recency", "includeDomains", "excludeDomains"],
+  additionalKeys: ["recency", "includeDomains", "excludeDomains"],
   region: {
     lowercase: true,
     allowed: new Set([...SHARED_LOCATIONS, "gr"]),
@@ -63,7 +63,7 @@ export const PARALLEL_PROVIDER_META = {
   connection: { apiKey: { required: true, env: [PARALLEL_API_KEY_ENV_VAR] } },
   headers: { api: true },
   search: {
-    filters: parallelFilter.filters,
+    filters: parallelFilter.policy,
     async run(query: string, context: SearchCallContext): Promise<SearchResponse> {
       const { maxResults, signal, filters } = context;
       const { recency, includeDomains, excludeDomains, region } = filters;

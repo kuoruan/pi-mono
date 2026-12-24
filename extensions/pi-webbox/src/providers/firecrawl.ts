@@ -29,7 +29,7 @@ const FIRECRAWL_TIME_RANGE: Record<NonNullable<SearchFilters["recency"]>, string
 };
 
 const firecrawlFilter = defineSearchFilter(FIRECRAWL_PROVIDER_NAME, {
-  supported: ["recency", "region"],
+  additionalKeys: ["recency", "region"],
   forbidIncludeWithExclude: true,
 });
 
@@ -83,7 +83,7 @@ export const FIRECRAWL_PROVIDER_META = {
   },
   headers: { api: true },
   search: {
-    filters: firecrawlFilter.filters,
+    filters: firecrawlFilter.policy,
     async run(query: string, context: SearchCallContext): Promise<SearchResponse> {
       const { maxResults, signal, filters } = context;
       const { recency, includeDomains, excludeDomains, region } = filters;

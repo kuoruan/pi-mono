@@ -157,7 +157,7 @@ export function isSearchFilterKey(value: unknown): value is SearchFilterKey {
  */
 export function hasSearchFilterKeys(
   keys: readonly SearchFilterKey[],
-): keys is SearchFilterPolicy["supported"] {
+): keys is SearchFilterPolicy["supportedKeys"] {
   return keys.length > 0;
 }
 
@@ -252,7 +252,7 @@ export interface AnswerCallContext extends AnswerContext, ProviderCallContext {}
 /** A provider's declared search-filter support and private constraints. */
 export interface SearchFilterPolicy {
   /** Filter keys the provider can honor; omit the policy when it honors none. */
-  readonly supported: readonly [SearchFilterKey, ...SearchFilterKey[]];
+  readonly supportedKeys: readonly [SearchFilterKey, ...SearchFilterKey[]];
   /** Returns why a filter set is rejected, or undefined when it is allowed. */
   validate?(filters: SearchFilters): string | undefined;
 }

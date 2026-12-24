@@ -102,8 +102,8 @@ interface RegionRule {
 }
 
 export interface SearchFilterRule {
-  /** Extra supported keys not implied by a constraint below. */
-  supported?: readonly SearchFilterKey[];
+  /** Additional filter keys supported beyond those implied by the constraints. */
+  additionalKeys?: readonly SearchFilterKey[];
   language?: LanguageRule;
   region?: RegionRule;
   maxIncludeDomains?: number;
@@ -113,7 +113,7 @@ export interface SearchFilterRule {
 
 export interface SearchFilter {
   /** Search operation filter policy derived from one declaration. */
-  filters: SearchFilterPolicy;
+  policy: SearchFilterPolicy;
   language(language: string): string;
   region(region: string): string;
 }
@@ -229,22 +229,22 @@ export function defineSearchFilter(providerName: string, rule: SearchFilterRule)
     return undefined;
   };
 
-  const supported = new Set<SearchFilterKey>(rule.supported ?? []);
-  if (rule.language) supported.add("language");
-  if (rule.region) supported.add("region");
+  const supportedKeys = new Set<SearchFilterKey>(rule.additionalKeys ?? []);
+  if (rule.language) supportedKeys.add("language");
+  if (rule.region) supportedKeys.add("region");
   if (rule.maxIncludeDomains !== undefined || rule.forbidIncludeWithExclude) {
-    supported.add("includeDomains");
+    supportedKeys.add("includeDomains");
   }
   if (rule.maxExcludeDomains !== undefined || rule.forbidIncludeWithExclude) {
-    supported.add("excludeDomains");
+    supportedKeys.add("excludeDomains");
   }
-  const ordered = SEARCH_FILTER_KEYS.filter((key) => supported.has(key));
+  const ordered = SEARCH_FILTER_KEYS.filter((key) => supportedKeys.has(key));
   if (!hasSearchFilterKeys(ordered)) {
     throw new Error(`Provider "${providerName}" search filter declaration has no supported keys`);
   }
 
   return {
-    filters: { supported: ordered, validate },
+    policy: { supportedKeys: ordered, validate },
     language: languageMapping,
     region: regionMapping,
   };

@@ -84,7 +84,7 @@ describe("the package's public surface", () => {
     const searchFilters: SearchFilters = { recency: "week", includeDomains: ["example.com"] };
     const filterKey: SearchFilterKey = "recency";
     const filterPolicy: SearchFilterPolicy = {
-      supported: ["recency", "includeDomains"],
+      supportedKeys: ["recency", "includeDomains"],
       validate: (filters) => (filters.region === "XX" ? "does not support XX" : undefined),
     };
     const headerUsage: ProviderHeaderUsage = { api: true };
@@ -201,7 +201,7 @@ describe("the package's public surface", () => {
     expect(fetcher.fetch).toEqual(expect.any(Function));
     expect(searchFilters.recency).toBe("week");
     expect(filterKey).toBe("recency");
-    expect(filterPolicy.supported).toEqual(["recency", "includeDomains"]);
+    expect(filterPolicy.supportedKeys).toEqual(["recency", "includeDomains"]);
     expect(headerUsage.api).toBe(true);
     expect(binary.extension).toBe(".bin");
     expect(proxy.kind).toBe("direct");

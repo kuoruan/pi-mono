@@ -69,7 +69,7 @@ export const JINA_PROVIDER_META = {
   },
   headers: { api: true },
   search: {
-    filters: jinaFilter.filters,
+    filters: jinaFilter.policy,
     async run(query: string, context: SearchCallContext): Promise<SearchResponse> {
       const { maxResults, signal, filters } = context;
       const { includeDomains, language, region } = filters;

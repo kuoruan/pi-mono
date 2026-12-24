@@ -130,7 +130,7 @@ describe("web_search filters", () => {
         name: "localized",
         label: "Localized",
         search: {
-          filters: { supported: ["language", "region"] },
+          filters: { supportedKeys: ["language", "region"] },
           async run(query, context) {
             return { results: [{ title: query, url: "https://example.com/", snippet: context.filters.language + ":" + context.filters.region }] };
           },
@@ -184,7 +184,7 @@ describe("web_search batch queries", () => {
         name: "flaky",
         label: "Flaky",
         search: {
-          filters: { supported: ["recency", "includeDomains"] },
+          filters: { supportedKeys: ["recency", "includeDomains"] },
           async run(query, context) {
             if (query === "bad") throw new Error("boom");
             return { results: [{ title: query, url: "https://example.com/" + query, snippet: context.filters.recency ?? "" }] };
@@ -390,7 +390,7 @@ describe("web_search filter policies", () => {
         label: "Gated",
         search: {
           filters: {
-            supported: ["region", "includeDomains"],
+            supportedKeys: ["region", "includeDomains"],
             validate(filters) {
               if (filters.region?.toLowerCase() === "xx") return 'does not support region code "xx".';
               filters.includeDomains?.push("mutated.example");
@@ -437,7 +437,7 @@ describe("web_search filter policies", () => {
         name: "badcheck",
         label: "Bad Check",
         search: {
-          filters: { supported: ["region"], validate() { return true; } },
+          filters: { supportedKeys: ["region"], validate() { return true; } },
           async run() { return { results: [] }; },
         },
       };`,
@@ -459,7 +459,7 @@ describe("web_search filter policies", () => {
         name: "badcheck",
         label: "Bad Check",
         search: {
-          filters: { supported: ["region"], validate() { throw new Error("boom"); } },
+          filters: { supportedKeys: ["region"], validate() { throw new Error("boom"); } },
           async run() { return { results: [] }; },
         },
       };`,
@@ -483,7 +483,7 @@ describe("web_search filter policies", () => {
         name: "badcheck",
         label: "Bad Check",
         search: {
-          filters: { supported: ["region"], async validate() { throw new Error("async boom"); } },
+          filters: { supportedKeys: ["region"], async validate() { throw new Error("async boom"); } },
           async run() { return { results: [] }; },
         },
       };`,

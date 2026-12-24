@@ -27,7 +27,7 @@ const KIMI_PROVIDER_LABEL = "Kimi";
 const KIMI_MAX_RESULTS = 20;
 
 const kimiFilter = defineSearchFilter(KIMI_PROVIDER_NAME, {
-  supported: ["recency"],
+  additionalKeys: ["recency"],
   maxIncludeDomains: 5,
 });
 
@@ -57,7 +57,7 @@ export const KIMI_PROVIDER_META = {
   },
   headers: { api: true },
   search: {
-    filters: kimiFilter.filters,
+    filters: kimiFilter.policy,
     /**
      * @param query - The search query.
      * @param context - The search options, credentials and cancellation.

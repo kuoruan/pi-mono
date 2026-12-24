@@ -109,7 +109,7 @@ interface SearchFilters {
 type SearchFilterKey = keyof SearchFilters;
 
 interface SearchFilterPolicy {
-  readonly supported: readonly [SearchFilterKey, ...SearchFilterKey[]];
+  readonly supportedKeys: readonly [SearchFilterKey, ...SearchFilterKey[]];
   validate?(filters: SearchFilters): string | undefined;
 }
 

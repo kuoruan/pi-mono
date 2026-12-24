@@ -25,7 +25,7 @@ const SERPER_TIME_RANGE: Record<NonNullable<SearchFilters["recency"]>, string> =
 };
 
 const serperFilter = defineSearchFilter(SERPER_PROVIDER_NAME, {
-  supported: ["recency"],
+  additionalKeys: ["recency"],
   language: { aliases: { zh: "zh-cn" } },
   region: { lowercase: true },
 });
@@ -73,7 +73,7 @@ export const SERPER_PROVIDER_META = {
   connection: { apiKey: { required: true, env: [SERPER_API_KEY_ENV_VAR] } },
   headers: { api: true },
   search: {
-    filters: serperFilter.filters,
+    filters: serperFilter.policy,
     async run(query: string, context: SearchCallContext): Promise<SearchResponse> {
       const { maxResults, signal, filters } = context;
       const { recency, language, region } = filters;

@@ -42,7 +42,7 @@ export const LINKUP_PROVIDER_META = {
   headers: { api: true },
   search: {
     filters: {
-      supported: ["recency", "includeDomains", "excludeDomains"],
+      supportedKeys: ["recency", "includeDomains", "excludeDomains"],
     },
     async run(query: string, context: SearchCallContext): Promise<SearchResponse> {
       const { maxResults, signal, filters } = context;

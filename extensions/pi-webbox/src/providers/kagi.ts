@@ -46,7 +46,7 @@ export const KAGI_PROVIDER_META = {
   headers: { api: true },
   search: {
     filters: {
-      supported: ["recency", "region"],
+      supportedKeys: ["recency", "region"],
     },
     async run(query: string, context: SearchCallContext): Promise<SearchResponse> {
       const { maxResults, signal, filters } = context;

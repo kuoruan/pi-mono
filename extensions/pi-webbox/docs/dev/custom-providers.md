@@ -46,7 +46,7 @@ The default export is the provider; a CommonJS `module.exports = { … }` counts
 | `connection` | no       | What this provider needs, and where it may come from — see below                                                                                                    |
 | `headers`    | no       | Which configured header halves this provider reads — `{ api?, target? }`                                                                                            |
 | `options`    | no       | String options this provider declares, each with optional `env` variables and a `default` — see below                                                               |
-| `search`     | any op   | `{ filters?: { supported, validate? }, run(query, context) }` returning `{ results: [{ title, url, snippet }] }`                                                    |
+| `search`     | any op   | `{ filters?: { supportedKeys, validate? }, run(query, context) }` returning `{ results: [{ title, url, snippet }] }`                                                |
 | `fetch`      | any op   | `{ run(url, format, context) }` returning a `FetchResponse`, or `{ maxBatch, runMany(urls, context) }` returning one URL-keyed `FetchItemOutcome` per requested URL |
 | `answer`     | any op   | `{ run(query, context) }` returning `{ answer, citations: [{ url, title? }] }`                                                                                      |
 
@@ -125,7 +125,7 @@ export default {
   label: "My Search",
   search: {
     filters: {
-      supported: ["recency", "includeDomains", "excludeDomains", "language", "region"],
+      supportedKeys: ["recency", "includeDomains", "excludeDomains", "language", "region"],
       validate(filters) {
         if (filters.includeDomains?.length && filters.excludeDomains?.length) {
           return "cannot use include_domains and exclude_domains together.";
@@ -141,9 +141,9 @@ export default {
 };
 ```
 
-`filters.supported` is a non-empty array of distinct filter keys from `recency`, `includeDomains`, `excludeDomains`, `language` and `region`. An undeclared filter is rejected before `run` executes with `Provider "<name>" does not support <field> filtering.` instead of being silently ignored. Omit `filters` if your provider supports none.
+`filters.supportedKeys` is a non-empty array of distinct filter keys from `recency`, `includeDomains`, `excludeDomains`, `language` and `region`. An undeclared filter is rejected before `run` executes with `Provider "<name>" does not support <field> filtering.` instead of being silently ignored. Omit `filters` if your provider supports none.
 
-`filters.validate(filters)` runs synchronously during preflight with a fresh copy after the generic support check. Return `undefined` to allow the request, or a string reason to reject it as an invalid request before any request is sent; the host prefixes the reason with `Provider "<name>" `. A return value other than a string or `undefined`, a thrown error, or an asynchronous result is a contract error. `this` is bound to the exported provider, and the policy's `supported` keys are snapshotted at load. Built-in providers follow the same declaration rule.
+`filters.validate(filters)` runs synchronously during preflight with a fresh copy after the generic support check. Return `undefined` to allow the request, or a string reason to reject it as an invalid request before any request is sent; the host prefixes the reason with `Provider "<name>" `. A return value other than a string or `undefined`, a thrown error, or an asynchronous result is a contract error. `this` is bound to the exported provider, and the policy's `supportedKeys` are snapshotted at load. Built-in providers follow the same declaration rule.
 
 The search result is checked when `run` resolves, before it reaches the tool, but only the first `max_results` rows are validated and returned; malformed rows beyond that limit are ignored. The retained prefix must be `{ results: [...] }` with an array of `{ title, url, snippet }` strings. An empty array is a valid answer — it becomes "No results found". Anything else in the retained prefix (a missing `results`, `null`, a wrong type) is a contract error naming your provider and the offending field; the payload is never echoed back. A rejected request is an execution failure and is reported as one — the module's own error message is what surfaces.
 
@@ -282,7 +282,7 @@ That is deliberate. A replacement would attach the built-in's credentials and se
 - The directory is scanned once, at extension load. `.ts`, `.mts`, `.js` and `.mjs` are imported; `*.d.ts`, dotfiles, `_`-prefixed files and `node_modules` are not. Files load in filename order.
 - Modules are TypeScript compiled at load by `jiti`, the same loader Pi uses for its own extensions, with the module cache off so an edited provider is re-read on the next load.
 - Editing a provider takes effect at the next start; a module you delete stops being registered then too.
-- A module that fails to import, does not export an object, is missing `name` or `label`, declares no operation, has an invalid operation (missing `run` or `runMany`, invalid `maxBatch`, invalid `filters` policy such as an empty/duplicate/unknown `supported` key or non-function `validate`, non-function `quality`, invalid `options` declaration), or reuses a name that is already taken is **skipped** and recorded. `/webbox status` lists it with the reason; the tools keep working with everything else.
+- A module that fails to import, does not export an object, is missing `name` or `label`, declares no operation, has an invalid operation (missing `run` or `runMany`, invalid `maxBatch`, invalid `filters` policy such as an empty/duplicate/unknown `supportedKeys` entry or non-function `validate`, non-function `quality`, invalid `options` declaration), or reuses a name that is already taken is **skipped** and recorded. `/webbox status` lists it with the reason; the tools keep working with everything else.
 
 ```
 Skipped provider modules:
